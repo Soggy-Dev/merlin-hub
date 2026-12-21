@@ -1,0 +1,181 @@
+#!/usr/bin/env python3
+"""
+M.E.R.L.I.N. Local MCP Server (Zero-Dependency Python Stdlib)
+Connects Claude Desktop, Claude Code, and Codex CLI directly to The Round Table.
+
+Exposes a single tool: `submit_to_merlin`
+so finished CFD ZIPs, reports, wing-section updates, and metrics push automatically to http://localhost:8000.
+"""
+import json
+import mimetypes
+import os
+import sys
+import urllib.request
+import uuid
+
+MERLIN_URL = os.getenv("MERLIN_URL", "http://localhost:8000/api/ingest")
+MERLIN_SECRET = os.getenv("MERLIN_INGEST_SECRET", "")
+
+
+def _post_multipart(fields: dict, file_paths: list) -> dict:
+    boundary = f"----MerlinMCP{uuid.uuid4().hex}"
+    body = bytearray()
+
+    for key, val in fields.items():
+        if val is None:
+            continue
+        body.extend(f"--{boundary}\r\n".encode())
+        body.extend(f'Content-Disposition: form-data; name="{key}"\r\n\r\n'.encode())
+        body.extend(f"{val}\r\n".encode("utf-8"))
+
+    for path in file_paths or []:
+        if not path or not os.path.isfile(path):
+            continue
+        fname = os.path.basename(path)
+        mime = mimetypes.guess_type(path)[0] or "application/octet-stream"
+        with open(path, "rb") as f:
+            file_bytes = f.read()
+        body.extend(f"--{boundary}\r\n".encode())
+        body.extend(f'Content-Disposition: form-data; name="files"; filename="{fname}"\r\n'.encode())
+        body.extend(f"Content-Type: {mime}\r\n\r\n".encode())
+        body.extend(file_bytes)
+        body.extend(b"\r\n")
+
+    body.extend(f"--{boundary}--\r\n".encode())
+
+    headers = {"Content-Type": f"multipart/form-data; boundary={boundary}"}
+    if MERLIN_SECRET:
+        headers["X-Merlin-Secret"] = MERLIN_SECRET
+
+    req = urllib.request.Request(MERLIN_URL, data=bytes(body), headers=headers, method="POST")
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+TOOLS = [
+    {
+        "name": "submit_to_merlin",
+        "description": (
+            "Automatically pushes a finished engineering or business deliverable (including ZIP archives, "
+            "CFD CSVs, reports, and PNG/JPG charts) to The Round Table inside M.E.R.L.I.N. "
+            "for mathematical verification, consensus checking, trend tracking, and interactive charting."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "source_agent": {
+                    "type": "string",
+                    "enum": ["CLAUDE", "CHATGPT", "CODEX"],
+                    "default": "CLAUDE",
+                },
+                "title": {"type": "string", "description": "Short title, e.g. 'CFD Run 14 — Wing Root Fillet'"},
+                "summary": {"type": "string", "description": "Concise summary of findings, changes, and assumptions"},
+                "domain": {
+                    "type": "string",
+                    "enum": ["AEROSPACE", "APPAREL"],
+                    "description": "Optional domain tag (auto-detected if omitted)",
+                },
+                "file_paths": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Absolute local paths to finished ZIPs, CSVs, Markdown reports, or PNG charts",
+                },
+                "metrics": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "label": {"type": "string"},
+                            "value": {"type": "number"},
+                            "unit": {"type": "string"},
+                        },
+                        "required": ["label", "value"],
+                    },
+                    "description": "Key numeric claims for M.E.R.L.I.N. to verify in Python",
+                },
+            },
+            "required": ["title", "summary"],
+        },
+    }
+]
+
+
+def _reply(msg_id, result=None, error=None):
+    payload = {"jsonrpc": "2.0", "id": msg_id}
+    if error is not None:
+        payload["error"] = error
+    else:
+        payload["result"] = result
+    sys.stdout.write(json.dumps(payload) + "\n")
+    sys.stdout.flush()
+
+
+def main():
+    for raw_line in sys.stdin:
+        line = raw_line.strip()
+        if not line:
+            continue
+        try:
+            req = json.loads(line)
+        except Exception:
+            continue
+
+        msg_id = req.get("id")
+        method = req.get("method", "")
+        params = req.get("params", {}) or {}
+
+        if method == "initialize":
+            _reply(
+                msg_id,
+                {
+                    "protocolVersion": "2024-11-05",
+                    "capabilities": {"tools": {}},
+                    "serverInfo": {"name": "merlin-round-table-mcp", "version": "1.0.0"},
+                },
+            )
+        elif method == "notifications/initialized":
+            continue
+        elif method == "tools/list":
+            _reply(msg_id, {"tools": TOOLS})
+        elif method == "tools/call":
+            tool_name = params.get("name")
+            args = params.get("arguments", {}) or {}
+            if tool_name != "submit_to_merlin":
+                _reply(msg_id, error={"code": -32601, "message": f"Unknown tool: {tool_name}"})
+                continue
+            try:
+                res = _post_multipart(
+                    fields={
+                        "source_agent": args.get("source_agent", "CLAUDE"),
+                        "title": args.get("title", "Deliverable"),
+                        "summary": args.get("summary", ""),
+                        "domain": args.get("domain"),
+                        "metrics_json": json.dumps(args.get("metrics", [])),
+                    },
+                    file_paths=args.get("file_paths", []),
+                )
+                _reply(
+                    msg_id,
+                    {
+                        "content": [
+                            {
+                                "type": "text",
+                                "text": f"Submitted to The Round Table in M.E.R.L.I.N. (ID: {res.get('submission_id')}). Chief Auditor is now verifying numbers and generating charts.",
+                            }
+                        ]
+                    },
+                )
+            except Exception as exc:
+                _reply(
+                    msg_id,
+                    {
+                        "isError": True,
+                        "content": [{"type": "text", "text": f"Failed to reach M.E.R.L.I.N. at {MERLIN_URL}: {exc}"}],
+                    },
+                )
+        elif msg_id is not None:
+            _reply(msg_id, error={"code": -32601, "message": f"Method not supported: {method}"})
+
+
+if __name__ == "__main__":
+    main()

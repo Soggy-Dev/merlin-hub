@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "merlin-round-table": {
+      "command": "python",
+      "args": ["C:\\path\\to\\merlin-hub\\mcp_server\\merlin_mcp.py"],
+      "env": {
+        "MERLIN_URL": "http://localhost:8000/api/ingest"
+      }
+    }
+  }
+}

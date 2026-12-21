@@ -1,0 +1,68 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "M.E.R.L.I.N. — The Round Table Push API",
+    "version": "1.0.0",
+    "description": "Paste this schema into a ChatGPT Custom GPT Action (replace servers[0].url with your Cloudflare Tunnel URL) so ChatGPT automatically sends finished order reports, website edits, and wing-section work to M.E.R.L.I.N."
+  },
+  "servers": [
+    {
+      "url": "https://REPLACE-WITH-YOUR-TUNNEL.trycloudflare.com"
+    }
+  ],
+  "paths": {
+    "/api/ingest/json": {
+      "post": {
+        "operationId": "submitToMerlin",
+        "summary": "Push finished deliverable and metrics to The Round Table in M.E.R.L.I.N.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["title", "summary"],
+                "properties": {
+                  "source_agent": {
+                    "type": "string",
+                    "default": "CHATGPT"
+                  },
+                  "title": {
+                    "type": "string",
+                    "description": "Short descriptive title of the finished task"
+                  },
+                  "summary": {
+                    "type": "string",
+                    "description": "Full summary of completed work, assumptions, and changes"
+                  },
+                  "domain": {
+                    "type": "string",
+                    "enum": ["AEROSPACE", "APPAREL"],
+                    "description": "Optional domain tag"
+                  },
+                  "metrics": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "label": { "type": "string" },
+                        "value": { "type": "number" },
+                        "unit": { "type": "string" }
+                      },
+                      "required": ["label", "value"]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Deliverable received by M.E.R.L.I.N."
+          }
+        }
+      }
+    }
+  }
+}

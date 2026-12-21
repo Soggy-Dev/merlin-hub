@@ -1,0 +1,73 @@
+# M.E.R.L.I.N. — Multi-agent Executive Reasoning, Logistics & Intelligence Network
+
+A locally hosted, open-source (**$0/month**) executive auditing, trend-tracking, and intelligence platform built around **The Round Table**—a collaborative frontier-model environment where independent AI models analyze problems, submit finished work, and have their numbers mathematically audited and cross-checked before decisions reach you.
+
+---
+
+## Architecture
+```text
+                  THE ROUND TABLE (Frontier Models & Repos)
+  Claude Desktop / Code (MCP) ──────┐
+  ChatGPT Web / Desktop (Action) ───┼──► M.E.R.L.I.N. FastAPI (/api/ingest)
+  GitHub Commits (Webhook/Poller) ──┤        │
+  Local inbox/ Folder Watcher ──────┘        ▼
+                                     1. Unpack ZIPs & parse CSVs (Pandas)
+                                     2. Local Vision Triage (Ollama Gemma 4 on GPU — $0)
+                                     3. M.E.R.L.I.N. Executive Auditor (Gemini Free Tier — $0)
+                                        • Re-runs math in Python sandbox
+                                        • Cross-checks Round Table consensus & conflicts
+                                        • Tracks multi-run trends in PostgreSQL
+                                        • Renders interactive Plotly.js charts
+                                        • Suggests next steps → HARD STOP (You decide)
+```
+
+---
+
+## Quick Start (Windows 11)
+1. Install and open **Docker Desktop** (wait until it says **Engine running**).
+2. Extract this repo to `C:\path\to\merlin-hub`, open PowerShell inside it, and run:
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File .\setup_windows.ps1
+   ```
+3. *(Optional)* Paste your free **Gemini API key** from [aistudio.google.com](https://aistudio.google.com) into `.env` (or leave blank to run 100% locally on Ollama Gemma 4).
+4. Open **[http://localhost:3000](http://localhost:3000)**.
+
+---
+
+## Connecting The Round Table (Automatic Push)
+
+### 1. Claude Desktop & Claude Code (Local MCP Server)
+Add the snippet from `mcp_server/claude_desktop_config.example.json` to your Claude config:
+- **Claude Desktop (Windows):** `%APPDATA%\Claude\claude_desktop_config.json`
+- **Claude Code:** Run `claude mcp add merlin-round-table python C:\path\to\merlin-hub\mcp_server\merlin_mcp.py`
+
+Then add one line to your Claude project instructions:
+> *"Whenever you finish a CFD run, report, or deliverable, call `submit_to_merlin` with the title, summary, key metrics, and file/ZIP paths."*
+
+### 2. ChatGPT Web & Desktop (Custom GPT Action + Free Cloudflare Tunnel)
+1. Start the built-in free Cloudflare tunnel:
+   ```powershell
+   docker compose --profile tunnel up -d
+   docker compose logs tunnel
+   ```
+2. Copy the `https://....trycloudflare.com` URL from the logs.
+3. In ChatGPT, create a **Custom GPT** → **Actions** → paste `connectors/chatgpt_action_schema.json` with your tunnel URL.
+4. Now whenever ChatGPT finishes order analysis, website edits, or wing-section work, it calls `submitToMerlin` automatically.
+
+### 3. Codex CLI / Local Scripts
+```powershell
+python connectors/push_to_merlin.py --agent CODEX --title "Wing Section B Rebuild" --summary "Updated Rib 4-6" --files wing_b.zip
+```
+
+### 4. GitHub Auto-Sync
+Add your repos to `.env`:
+```env
+GITHUB_REPOS=yourusername/aerospace-cfd,yourusername/apparel-store
+GITHUB_TOKEN=ghp_optional_for_private_repos
+```
+M.E.R.L.I.N. automatically ingests new commits and diffs every 60 seconds (or instantly via `POST /api/webhooks/github`).
+
+---
+
+## Contributing
+MIT Licensed. See [CONTRIBUTING.md](CONTRIBUTING.md) to help expand parsers, Round Table connectors, and HUD visualizations!
