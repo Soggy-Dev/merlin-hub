@@ -81,3 +81,22 @@ MIT Licensed. See [CONTRIBUTING.md](CONTRIBUTING.md) to help expand parsers, Rou
 - Audit context is the active baseline (**Set as baseline**) plus the immediately preceding run, not the full history.
 - `GET /api/audit/status` shows gating and per-model usage. `POST /api/submissions/{id}/audit` runs one audit on demand.
 - Backend tests: `docker compose exec backend python -m unittest discover -s tests -v`
+
+## Gemini custom connected app (remote MCP)
+
+The backend serves stateless Streamable HTTP MCP at `POST /mcp` (JSON responses; `GET` returns 405; no SSE or stdio needed).
+It is exposed only through the `mcp-gateway` + `tunnel` containers, which forward nothing except `POST /mcp...` and rate-limit it.
+
+| Token (in `.env`) | Scope | URL |
+|---|---|---|
+| `MERLIN_MCP_GEMINI_TOKEN` | read-only: `list_submissions`, `get_submission`, `get_latest_handoff`, `ack_handoff` (the only write: appends an acknowledgement) | `https://<tunnel-host>/mcp/<token>`, or `POST /mcp` with `Authorization: Bearer <token>` |
+| `MERLIN_MCP_TOKEN` | full, adds `submit_to_merlin` (ChatGPT / Claude) | `https://<tunnel-host>/mcp/<token>` |
+
+None of the tools can start an LLM audit. Responses contain hashes, sizes and URIs only; no file bytes and no chart JSON.
+The tunnel is a named Cloudflare tunnel: `docker compose --profile tunnel up -d` (token in `CLOUDFLARE_TUNNEL_TOKEN`; its public hostname must point at `http://mcp-gateway:8080`).
+For a throwaway ngrok URL instead: `ngrok http 8080` (needs the gateway port published), then use `https://<ngrok-host>/mcp/<token>`.
+
+Register a hand-off (local only, needs `X-Merlin-Secret`):
+`curl -X POST localhost:8000/api/handoffs -H "X-Merlin-Secret: $MERLIN_INGEST_SECRET" -H "Content-Type: application/json" -d '{"division":"AEROSPACE","title":"...","commit_sha":"<sha>","manifest_sha256":"<64 hex>","artifacts":[{"name":"a.step","sha256":"<64 hex>","size_bytes":1,"uri":"/uploads/..."}]}'`
+
+Check from a terminal: `curl -X POST <url> -H "Content-Type: application/json" -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'`

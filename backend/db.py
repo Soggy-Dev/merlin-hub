@@ -77,6 +77,35 @@ def looks_like_test(title: str) -> bool:
     return bool(_TEST_TITLE.search(title or ""))
 
 
+class HandoffRow(Base):
+    """A release hand-off between agents: what was built (commit + manifest hash) and which agents acknowledged it."""
+
+    __tablename__ = "handoffs"
+
+    id = Column(String(32), primary_key=True)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), index=True)
+    division = Column(String(32), nullable=False, index=True)
+    title = Column(String(256), nullable=False)
+    summary = Column(Text, default="")
+    commit_sha = Column(String(64), nullable=False)
+    manifest_sha256 = Column(String(64), nullable=False)
+    artifacts_json = Column(Text, default="[]")  # metadata only: [{name, sha256, size_bytes, uri}]
+    acks_json = Column(Text, default="[]")
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "id": self.id,
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+            "division": self.division,
+            "title": self.title,
+            "summary": self.summary,
+            "commit_sha": self.commit_sha,
+            "manifest_sha256": self.manifest_sha256,
+            "artifacts": json.loads(self.artifacts_json or "[]"),
+            "acks": json.loads(self.acks_json or "[]"),
+        }
+
+
 def init_db():
     Base.metadata.create_all(bind=engine)
     # create_all never alters an existing table, so add newer columns here.
@@ -300,5 +329,62 @@ def archive_bulk(kind: str) -> int:
             r.archived = True
         db.commit()
         return len(rows)
+    finally:
+        db.close()
+
+
+def create_handoff(data: Dict[str, Any]) -> Dict[str, Any]:
+    db = SessionLocal()
+    try:
+        row = HandoffRow(
+            id=data["id"],
+            division=data["division"],
+            title=data["title"],
+            summary=data.get("summary", ""),
+            commit_sha=data["commit_sha"],
+            manifest_sha256=data["manifest_sha256"],
+            artifacts_json=json.dumps(data.get("artifacts", [])),
+        )
+        db.add(row)
+        db.commit()
+        db.refresh(row)
+        return row.to_dict()
+    finally:
+        db.close()
+
+
+def get_latest_handoff(division: str) -> Optional[Dict[str, Any]]:
+    db = SessionLocal()
+    try:
+        row = (
+            db.query(HandoffRow).filter(HandoffRow.division == division).order_by(HandoffRow.created_at.desc()).first()
+        )
+        return row.to_dict() if row else None
+    finally:
+        db.close()
+
+
+def ack_handoff(handoff_id: str, agent: str, commit_sha: str, manifest_sha256: str) -> Optional[Dict[str, Any]]:
+    """Appends an acknowledgement (idempotent per agent+commit+manifest). Returns the ack, or None if the handoff is unknown."""
+    db = SessionLocal()
+    try:
+        row = db.query(HandoffRow).filter(HandoffRow.id == handoff_id).with_for_update().first()
+        if not row:
+            return None
+        acks = json.loads(row.acks_json or "[]")
+        for existing in acks:
+            if (existing["agent"], existing["commit_sha"], existing["manifest_sha256"]) == (agent, commit_sha, manifest_sha256):
+                return {**existing, "already_acknowledged": True}
+        ack = {
+            "agent": agent,
+            "commit_sha": commit_sha,
+            "manifest_sha256": manifest_sha256,
+            "acked_at": datetime.now(timezone.utc).isoformat(),
+            "matches_handoff": commit_sha == row.commit_sha and manifest_sha256 == row.manifest_sha256,
+        }
+        acks.append(ack)
+        row.acks_json = json.dumps(acks)
+        db.commit()
+        return {**ack, "already_acknowledged": False}
     finally:
         db.close()

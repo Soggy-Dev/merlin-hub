@@ -1,4 +1,5 @@
 import asyncio
+import hmac
 import json
 import os
 import shutil
@@ -13,9 +14,10 @@ from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+import mcp_tools
 import quota
 from auditor import deferred_retry_loop, process_submission, rebuild_unpacked
-from db import archive_bulk, delete_submission, get_submission, init_db, list_submissions, set_flags
+from db import archive_bulk, create_handoff, delete_submission, get_submission, init_db, list_submissions, set_flags
 from unpacker import UPLOAD_ROOT, unpack_submission_files
 from watchers import poll_github_repos_loop, watch_inbox_loop
 
@@ -117,6 +119,30 @@ def _verify_optional_secret(x_merlin_secret: Optional[str]):
         raise HTTPException(status_code=401, detail="Invalid X-Merlin-Secret header")
 
 
+def _require_strict_secret(x_merlin_secret: Optional[str]):
+    """For writes that are not part of normal ingest: the secret is mandatory, not optional."""
+    if not INGEST_SECRET:
+        raise HTTPException(status_code=503, detail="Set MERLIN_INGEST_SECRET to enable this endpoint")
+    if not x_merlin_secret or not hmac.compare_digest(x_merlin_secret, INGEST_SECRET):
+        raise HTTPException(status_code=401, detail="Invalid or missing X-Merlin-Secret header")
+
+
+class HandoffArtifact(BaseModel):
+    name: str = Field(..., max_length=256)
+    sha256: str = Field(..., pattern=r"^[0-9a-fA-F]{64}$")
+    size_bytes: int = Field(..., ge=0)
+    uri: str = Field(..., max_length=1024)
+
+
+class HandoffCreateRequest(BaseModel):
+    division: str = Field(..., pattern="^(AEROSPACE|APPAREL)$")
+    title: str = Field(..., max_length=256)
+    summary: str = ""
+    commit_sha: str = Field(..., pattern=r"^[0-9a-fA-F]{7,64}$")
+    manifest_sha256: str = Field(..., pattern=r"^[0-9a-fA-F]{64}$")
+    artifacts: List[HandoffArtifact] = Field(default_factory=list, max_length=200)
+
+
 class FlagsRequest(BaseModel):
     archived: Optional[bool] = None
     is_test: Optional[bool] = None
@@ -210,6 +236,20 @@ async def api_bulk_archive(req: BulkArchiveRequest, request: Request):
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
     return {"status": "archived", "kind": req.kind, "count": count}
+
+
+@app.post("/api/handoffs", status_code=201)
+async def api_create_handoff(req: HandoffCreateRequest, x_merlin_secret: Optional[str] = Header(default=None)):
+    """Registers a hand-off (metadata and hashes only). Requires X-Merlin-Secret; not reachable through the public MCP URL."""
+    _require_strict_secret(x_merlin_secret)
+    return create_handoff(
+        {
+            **req.model_dump(),
+            "id": uuid.uuid4().hex[:8],
+            "commit_sha": req.commit_sha.lower(),
+            "manifest_sha256": req.manifest_sha256.lower(),
+        }
+    )
 
 
 @app.get("/api/audit/status")
@@ -467,13 +507,28 @@ async def mcp_endpoint(request: Request, x_merlin_secret: Optional[str] = Header
         )
     if method == "ping":
         return _mcp_result(msg_id, {})
+    # The gateway stamps this header from the token that was used; a client cannot widen its own access with it.
+    readonly = request.headers.get("x-merlin-mcp-profile") == "readonly"
     if method == "tools/list":
-        return _mcp_result(msg_id, {"tools": [MCP_SUBMIT_TOOL]})
+        tools = list(mcp_tools.READ_TOOLS) if readonly else [MCP_SUBMIT_TOOL, *mcp_tools.READ_TOOLS]
+        return _mcp_result(msg_id, {"tools": tools})
     if method == "tools/call":
         args = params.get("arguments") or {}
-        if params.get("name") != "submit_to_merlin" or not isinstance(args, dict):
-            return _mcp_error(msg_id, -32602, "Unknown tool or invalid arguments")
-        return await _mcp_submit(msg_id, args)
+        name = params.get("name")
+        if not isinstance(args, dict):
+            return _mcp_error(msg_id, -32602, "Invalid arguments")
+        if name in mcp_tools.READ_TOOL_NAMES:
+            try:
+                data = await asyncio.to_thread(mcp_tools.call_read_tool, name, args)
+            except mcp_tools.ToolError as exc:
+                return _mcp_tool_text(msg_id, str(exc), True)
+            return _mcp_result(
+                msg_id,
+                {"content": [{"type": "text", "text": json.dumps(data, default=str)}], "structuredContent": data, "isError": False},
+            )
+        if name == "submit_to_merlin" and not readonly:
+            return await _mcp_submit(msg_id, args)
+        return _mcp_error(msg_id, -32602, "Unknown tool or invalid arguments")
     return _mcp_error(msg_id, -32601, f"Method not found: {method}")
 
 

@@ -51,19 +51,20 @@ services:
     depends_on:
       - backend
 
-  # Public entry point for the tunnel: forwards only POST /mcp/<MERLIN_MCP_TOKEN>, everything else is 404.
+  # Public entry point for the tunnel: forwards only POST /mcp/<token> (or Bearer on /mcp for the read-only token); everything else is 404.
   mcp-gateway:
     image: nginx:alpine
     container_name: merlin-mcp-gateway
     profiles: ["tunnel"]
     environment:
       - MERLIN_MCP_TOKEN=${MERLIN_MCP_TOKEN:-}
+      - MERLIN_MCP_GEMINI_TOKEN=${MERLIN_MCP_GEMINI_TOKEN:-}
     volumes:
       - ./gateway/templates:/etc/nginx/templates:ro
     entrypoint:
       - /bin/sh
       - -c
-      - 'test $${#MERLIN_MCP_TOKEN} -ge 32 || { echo "Set MERLIN_MCP_TOKEN (32+ chars) in .env"; exit 1; }; exec /docker-entrypoint.sh nginx -g "daemon off;"'
+      - 'test $${#MERLIN_MCP_TOKEN} -ge 32 || { echo "Set MERLIN_MCP_TOKEN (32+ chars) in .env"; exit 1; }; test $${#MERLIN_MCP_GEMINI_TOKEN} -ge 32 || { echo "Set MERLIN_MCP_GEMINI_TOKEN (32+ chars) in .env"; exit 1; }; test "$$MERLIN_MCP_TOKEN" != "$$MERLIN_MCP_GEMINI_TOKEN" || { echo "The two MCP tokens must differ"; exit 1; }; exec /docker-entrypoint.sh nginx -g "daemon off;"'
     depends_on:
       - backend
 
