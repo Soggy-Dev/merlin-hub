@@ -227,3 +227,8 @@ body:not(.has-cursor) .relic-cursor-dot {
     animation: none;
   }
 }
+
+/* God's Eye View fills the screen: hand back the real pointer. */
+body[data-portal="open"] .relic-cursor-ring, body[data-portal="open"] .relic-cursor-dot { display: none; }
+body[data-portal="open"], body[data-portal="open"] * { cursor: auto !important; }
+body[data-portal="open"] button { cursor: pointer !important; }

@@ -15,6 +15,7 @@ export default function BootSequence() {
   const [leaving, setLeaving] = useState(false);
 
   useEffect(() => {
+    if (location.pathname.startsWith("/hall")) return; // the new hall opens straight onto the scene
     if (sessionStorage.getItem("merlin-boot") || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     sessionStorage.setItem("merlin-boot", "1");
     setStep(0);

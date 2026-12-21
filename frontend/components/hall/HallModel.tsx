@@ -1,0 +1,323 @@
+"use client";
+
+import { useFrame, useLoader, useThree } from "@react-three/fiber";
+import { useEffect, useMemo, useRef } from "react";
+import * as THREE from "three";
+import Shader from "./Shader";
+import { DRACOLoader } from "three/examples/jsm/loaders/DRACOLoader.js";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import FLAMES from "./flames.json";
+import { FLAME_FRAG, FLAME_VERT, GLASS_FRAG, GLASS_VERT, SHAFT_FRAG, SHAFT_VERT } from "./shaders";
+import Post from "./Post";
+import type { Live } from "./live";
+import { HALL } from "./view";
+
+const LIGHT_SCALE = 2; // same as tools/blender/hall.py
+const TEX = "/hall/tex/";
+const SETS = { wall: "medieval_blocks_03", floor: "monastery_stone_floor", trim: "concrete_floor_worn_001", oak: "wood_table_worn" } as const;
+type SetName = keyof typeof SETS;
+
+const draco = new DRACOLoader().setDecoderPath("/draco/");
+
+function smoothNoise(t: number, seed: number) {
+  const h = (n: number) => { const s = Math.sin(n * 127.1 + seed * 311.7) * 43758.5453; return s - Math.floor(s); };
+  const i = Math.floor(t), f = t - i, u = f * f * (3 - 2 * f);
+  return h(i) + (h(i + 1) - h(i)) * u;
+}
+/** Around 1, the way a torch wavers. */
+const flicker = (t: number, seed: number) => 0.86 + 0.18 * smoothNoise(t * 4.1, seed) + 0.1 * smoothNoise(t * 9.7, seed + 5);
+
+function useMaterials() {
+  const names = Object.keys(SETS) as SetName[];
+  const urls = names.flatMap((n) => ["Diffuse", "nor_gl", "Rough"].map((k) => `${TEX}${SETS[n]}_${k}.webp`));
+  const maps = useLoader(THREE.TextureLoader, urls);
+  const [hallLight, furnitureLight] = useLoader(THREE.TextureLoader, ["/hall/light_hall.webp", "/hall/light_furniture.webp"]);
+  const aniso = useThree((s) => s.gl.capabilities.getMaxAnisotropy());
+
+  return useMemo(() => {
+    for (const t of [hallLight, furnitureLight]) {
+      t.flipY = false;
+      t.channel = 1;
+      t.colorSpace = THREE.SRGBColorSpace;
+      t.anisotropy = 4;
+      t.needsUpdate = true;
+    }
+    const set = (n: SetName, metres: number) => {
+      const i = names.indexOf(n) * 3;
+      const [map, normalMap, roughnessMap] = [0, 1, 2].map((k) => {
+        const t = maps[i + k].clone();
+        t.wrapS = t.wrapT = THREE.RepeatWrapping;
+        t.repeat.setScalar(1 / metres);
+        t.anisotropy = Math.min(aniso, 8);
+        t.colorSpace = k === 0 ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+        t.needsUpdate = true;
+        return t;
+      });
+      return { map, normalMap, roughnessMap };
+    };
+    const make = (light: THREE.Texture, p: THREE.MeshStandardMaterialParameters) =>
+      new THREE.MeshStandardMaterial({ vertexColors: true, lightMap: light, lightMapIntensity: LIGHT_SCALE * Math.PI, envMapIntensity: 0, ...p });
+    const n = (v: number) => new THREE.Vector2(v, v);
+    const forObject = (light: THREE.Texture): Record<string, THREE.MeshStandardMaterial> => ({
+      wall: make(light, { ...set("wall", 2.6), color: "#cbb9a2", normalScale: n(1.3) }),
+      vault: make(light, { ...set("wall", 2.2), color: "#a8937c", normalScale: n(1.1) }),
+      trim: make(light, { ...set("trim", 1.7), color: "#b09a7f", normalScale: n(1.2) }),
+      floor: make(light, { ...set("floor", 3.4), color: "#c4b39d", roughness: 0.82, normalScale: n(1.2) }),
+      oak_top: make(light, { ...set("oak", 1.5), color: "#a3a184", roughness: 0.78, envMapIntensity: 0.35, normalScale: n(0.9) }),
+      oak_chair: make(light, { ...set("oak", 1.1), color: "#7f7860", roughness: 0.85, envMapIntensity: 0.2 }),
+      iron: make(light, { color: "#4b4744", metalness: 0.9, roughness: 0.52, envMapIntensity: 1.3 }),
+      brass: make(light, { color: "#d0a050", metalness: 0.7, roughness: 0.34, envMapIntensity: 1.8 }),
+      leather: make(light, { color: "#4a1410", roughness: 0.62, envMapIntensity: 0.25 }),
+    });
+    const hall = forObject(hallLight), furniture = forObject(furnitureLight);
+    const hanging = {
+      iron: new THREE.MeshStandardMaterial({ color: "#3a3532", metalness: 0.85, roughness: 0.5, envMapIntensity: 1.5 }),
+      wax: new THREE.MeshStandardMaterial({ color: "#d9bf8c", roughness: 0.6, emissive: "#8a4a16", emissiveIntensity: 0.55 }),
+    } as Record<string, THREE.MeshStandardMaterial>;
+    const door = {
+      iron: new THREE.MeshStandardMaterial({ color: "#3d3936", metalness: 0.8, roughness: 0.5 }),
+      oak_chair: new THREE.MeshStandardMaterial({ ...set("oak", 1.1), color: "#8a7355", roughness: 0.85, vertexColors: true }),
+    } as Record<string, THREE.MeshStandardMaterial>;
+    return { Hall: hall, Furniture: furniture, Chandelier: hanging, Door: door };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [maps, hallLight, furnitureLight, aniso]);
+}
+
+/** Many flames in one draw call. */
+export function Flames({ at, still }: { at: { p: [number, number, number]; size: number }[]; still: boolean }) {
+  const uniforms = useMemo(() => ({ uTime: { value: 3 } }), []);
+  const geo = useMemo(() => {
+    const quad = new THREE.PlaneGeometry(6, 6);
+    const g = new THREE.InstancedBufferGeometry();
+    g.index = quad.index;
+    g.setAttribute("position", quad.getAttribute("position"));
+    g.setAttribute("aPos", new THREE.InstancedBufferAttribute(new Float32Array(at.flatMap((f) => f.p)), 3));
+    g.setAttribute("aInfo", new THREE.InstancedBufferAttribute(new Float32Array(at.flatMap((f, i) => [f.size, (i * 0.618) % 1])), 2));
+    g.instanceCount = at.length;
+    return g;
+  }, [at]);
+  useFrame((s) => { if (!still) uniforms.uTime.value = s.clock.elapsedTime; });
+  return (
+    <mesh geometry={geo} frustumCulled={false} renderOrder={2}>
+      <Shader vertexShader={FLAME_VERT} fragmentShader={FLAME_FRAG} uniforms={uniforms} transparent blending={THREE.AdditiveBlending} depthWrite={false} />
+    </mesh>
+  );
+}
+
+function Chandelier({ node, at, seed, still }: { node: THREE.Object3D; at: number[]; seed: number; still: boolean }) {
+  const ref = useRef<THREE.Group>(null);
+  const copy = useMemo(() => node.clone(), [node]);
+  const candles = useMemo(
+    () => Array.from({ length: 8 }, (_, i) => ({ p: [0.85 * Math.cos((Math.PI / 4) * i), 0.3, 0.85 * Math.sin((Math.PI / 4) * i)] as [number, number, number], size: 0.1 })),
+    [],
+  );
+  useFrame((s) => {
+    if (still || !ref.current) return;
+    const t = s.clock.elapsedTime;
+    ref.current.rotation.set(Math.sin(t * 0.62 + seed) * 0.022, Math.sin(t * 0.21 + seed) * 0.12, Math.cos(t * 0.55 + seed * 2) * 0.02);
+  });
+  // hangs from the vault: the pivot is high above the ring
+  return (
+    <group position={[at[0], at[1] + 6, -at[2]]} ref={ref}>
+      <group position={[0, -6, 0]}>
+        <primitive object={copy} />
+        <Flames at={candles} still={still} />
+      </group>
+    </group>
+  );
+}
+
+/** Heraldry drawn here: a tower under an orb for one house, a needle and thread for the other. */
+function bannerTexture(kind: "AEROSPACE" | "APPAREL") {
+  const c = document.createElement("canvas");
+  c.width = 512; c.height = 1152;
+  const g = c.getContext("2d")!;
+  g.fillStyle = kind === "AEROSPACE" ? "#1d3158" : "#571313";
+  g.fillRect(0, 0, 512, 1152);
+  for (let i = 0; i < 5200; i++) { // weave
+    g.fillStyle = `rgba(${i % 2 ? "255,230,190" : "0,0,0"},${0.02 + Math.random() * 0.035})`;
+    i % 3 ? g.fillRect(Math.random() * 512, Math.random() * 1152, 1.5, 26 + Math.random() * 60) : g.fillRect(Math.random() * 512, Math.random() * 1152, 26 + Math.random() * 60, 1.5);
+  }
+  const gold = "#b98b45";
+  g.strokeStyle = g.fillStyle = gold;
+  g.lineWidth = 12; g.strokeRect(30, 30, 452, 1092);
+  g.lineWidth = 4; g.strokeRect(50, 50, 412, 1052);
+  g.save(); g.translate(256, 480); g.lineJoin = g.lineCap = "round";
+  if (kind === "AEROSPACE") {
+    // a rocket climbing past a star
+    g.beginPath(); g.moveTo(0, -210); g.bezierCurveTo(62, -130, 58, -20, 46, 110); g.lineTo(-46, 110); g.bezierCurveTo(-58, -20, -62, -130, 0, -210); g.fill();
+    for (const s of [-1, 1]) { g.beginPath(); g.moveTo(s * 54, 10); g.lineTo(s * 124, 120); g.lineTo(s * 118, 176); g.lineTo(s * 50, 118); g.closePath(); g.fill(); }
+    g.fillStyle = "#1d3158"; g.beginPath(); g.arc(0, -62, 21, 0, 7); g.fill();
+    g.lineWidth = 11; for (const [x, l] of [[-28, 60], [0, 104], [28, 60]]) { g.beginPath(); g.moveTo(x, 142); g.lineTo(x, 142 + l); g.stroke(); }
+    g.fillStyle = gold; g.beginPath(); for (let i = 0; i < 8; i++) { const r = i % 2 ? 11 : 42, q = (i * Math.PI) / 4; g.lineTo(130 + r * Math.sin(q), -170 - r * Math.cos(q)); } g.closePath(); g.fill();
+  } else {
+    g.rotate(0.35); g.lineWidth = 17; g.beginPath(); g.moveTo(0, -210); g.lineTo(0, 235); g.stroke();
+    g.fillStyle = "#571313"; g.beginPath(); g.ellipse(0, -170, 7, 26, 0, 0, 7); g.fill();
+    g.beginPath(); g.moveTo(-12, 225); g.lineTo(12, 225); g.lineTo(0, 275); g.closePath(); g.fillStyle = gold; g.fill();
+    g.lineWidth = 8; g.beginPath(); g.moveTo(0, -170); g.bezierCurveTo(190, -230, 170, -20, 0, -20); g.bezierCurveTo(-190, -20, -170, 150, 0, 150); g.bezierCurveTo(120, 150, 130, 80, 90, 60); g.stroke();
+  }
+  g.restore();
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
+  return t;
+}
+
+function Banners({ still }: { still: boolean }) {
+  const time = useMemo(() => ({ value: 2 }), []);
+  const { mats, geo } = useMemo(() => {
+    const geo = new THREE.PlaneGeometry(1.25, 2.9, 14, 34);
+    const p = geo.getAttribute("position");
+    for (let i = 0; i < p.count; i++) { // swallow-tail hem
+      const v = (1.45 - p.getY(i)) / 2.9;
+      if (v > 0.8) p.setY(i, p.getY(i) + ((v - 0.8) / 0.2) * 0.42 * (1 - Math.abs(p.getX(i)) / 0.625));
+    }
+    const mats = (["AEROSPACE", "APPAREL"] as const).map((k) => {
+      const map = bannerTexture(k);
+      const m = new THREE.MeshStandardMaterial({ map, emissiveMap: map, emissive: "#ffb27a", emissiveIntensity: 0.3, roughness: 0.92, side: THREE.DoubleSide });
+      m.onBeforeCompile = (sh) => {
+        sh.uniforms.uTime = time;
+        const wave = `float drop=(1.45-position.y)/2.9; float ph=modelMatrix[3].z*1.7+modelMatrix[3].x;
+          float a=position.x*4.2+position.y*1.6+uTime*1.05+ph, b=position.y*2.7-uTime*0.8+ph*1.3;`;
+        sh.vertexShader = "uniform float uTime;\n" + sh.vertexShader
+          .replace("#include <beginnormal_vertex>", `${wave} vec3 objectNormal=normalize(vec3(-cos(a)*4.2*0.07*drop-cos(position.x*13.0)*0.22,-cos(b)*2.7*0.10*drop,1.0));`)
+          .replace("#include <begin_vertex>", `vec3 transformed=position; transformed.z+=(sin(a)*0.07+sin(b)*0.10)*drop+sin(position.x*13.0)*0.018;`);
+      };
+      return m;
+    });
+    return { mats, geo };
+  }, [time]);
+  useFrame((s) => { if (!still) time.value = s.clock.elapsedTime; });
+  const { halfWidth, firstPier, bay } = HALL;
+  return (
+    <>
+      {[2, 3, 4].flatMap((i) => [-1, 1].map((s) => (
+        <group key={`${i}${s}`} position={[s * (halfWidth - 1.35), 7.35, -(firstPier + bay * i) + 0.1]}>
+          <mesh geometry={geo} material={mats[s < 0 ? 0 : 1]} />
+          <mesh position={[s * 0.18, 1.47, 0]} rotation={[0, 0, Math.PI / 2]}>
+            <cylinderGeometry args={[0.028, 0.028, 1.75, 12]} />
+            <meshStandardMaterial color="#4a3a22" metalness={0.8} roughness={0.45} />
+          </mesh>
+        </group>
+      )))}
+    </>
+  );
+}
+
+function Windows({ still }: { still: boolean }) {
+  const time = useMemo(() => ({ value: 0 }), []);
+  useFrame((s) => { if (!still) time.value = s.clock.elapsedTime; });
+  const { halfWidth, firstPier, bay, bays } = HALL;
+  const end = -(firstPier + bay * bays) - 0.42;
+  const shaft = useMemo(() => {
+    // parallelogram in x-y: leaves the window and falls towards the middle of the floor
+    const g = new THREE.PlaneGeometry(1, 1, 12, 1), p = g.getAttribute("position");
+    for (let i = 0; i < p.count; i++) { const u = p.getX(i) + 0.5, v = p.getY(i) + 0.5; p.setXYZ(i, -u * 8.2, v * 3.3 - u * 5.2, 0); }
+    return g;
+  }, []);
+  return (
+    <>
+      {Array.from({ length: bays }, (_, i) => [-1, 1].map((s) => {
+        const z = -(firstPier + bay * (i + 0.5));
+        return (
+          <group key={`${i}${s}`} position={[s * (halfWidth + 0.42), 0, z]}>
+            <mesh position={[0, 5.2, 0]} rotation={[0, -s * Math.PI / 2, 0]}>
+              <planeGeometry args={[1.8, 4.1]} />
+              <Shader vertexShader={GLASS_VERT} fragmentShader={GLASS_FRAG} uniforms={{ uSize: { value: new THREE.Vector2(1.8, 4.1) }, uSeed: { value: i * 3 + s } }} />
+            </mesh>
+            {[-0.6, -0.3, 0, 0.3, 0.6].map((o) => (
+              <mesh key={o} geometry={shaft} position={[0, 3.6, o]} scale={[s, 1, 1]} renderOrder={1}>
+                <Shader vertexShader={SHAFT_VERT} fragmentShader={SHAFT_FRAG} uniforms={{ uTime: time, uSeed: { value: i + o * 7 + s * 3 } }} transparent blending={THREE.AdditiveBlending} depthWrite={false} side={THREE.DoubleSide} />
+              </mesh>
+            ))}
+          </group>
+        );
+      }))}
+      {([[0, 1.6, 5.1], [-2.5, 1.4, 4], [2.5, 1.4, 4]] as const).map(([x, w, h], i) => (
+        <mesh key={x} position={[x, 3.3 + h / 2, end]}>
+          <planeGeometry args={[w, h]} />
+          <Shader vertexShader={GLASS_VERT} fragmentShader={GLASS_FRAG} uniforms={{ uSize: { value: new THREE.Vector2(w, h) }, uSeed: { value: 40 + i } }} />
+        </mesh>
+      ))}
+    </>
+  );
+}
+
+export default function HallModel({ still, live, onReady }: { still: boolean; live: React.RefObject<Live>; onReady: () => void }) {
+  const gltf = useLoader(GLTFLoader, "/models/hall.glb", (l) => l.setDRACOLoader(draco));
+  const mats = useMaterials();
+  const { gl, scene } = useThree();
+  const orbLight = useRef<THREE.PointLight>(null);
+  const fires = useRef<(THREE.PointLight | null)[]>([]);
+
+  const { hall, furniture, chandelier, door } = useMemo(() => {
+    const out: Record<string, THREE.Object3D> = {};
+    for (const root of ["Hall", "Furniture", "Chandelier", "Door"] as const) {
+      const node = gltf.scene.getObjectByName(root)!;
+      node.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (!m.isMesh) return;
+        const was = m.material as THREE.Material;
+        const next = (mats[root] as Record<string, THREE.Material>)[was.name];
+        if (next) m.material = next;
+        m.receiveShadow = root === "Hall" || root === "Furniture";
+        m.castShadow = root === "Furniture";
+        const tint = m.geometry.getAttribute("color");
+        if (tint && !m.geometry.userData.tinted) { // one random grey per part -> gentle variation between boards and stones
+          const strong = was.name.startsWith("oak");
+          const a = new Float32Array(tint.count * 3);
+          for (let i = 0; i < tint.count; i++) a.fill(strong ? 0.62 + 0.62 * tint.getX(i) : 0.86 + 0.24 * tint.getX(i), i * 3, i * 3 + 3);
+          m.geometry.setAttribute("color", new THREE.BufferAttribute(a, 3));
+          m.geometry.userData.tinted = true;
+        }
+      });
+      out[root.toLowerCase()] = node;
+    }
+    return out as { hall: THREE.Object3D; furniture: THREE.Object3D; chandelier: THREE.Object3D; door: THREE.Object3D };
+  }, [gltf, mats]);
+
+  // Reflections for metal and polished oak: one capture of the real hall from above the table. Shadows are static too.
+  useEffect(() => {
+    const pm = new THREE.PMREMGenerator(gl);
+    const probe = new THREE.WebGLCubeRenderTarget(256, { type: THREE.HalfFloatType });
+    const cam = new THREE.CubeCamera(0.3, 60, probe);
+    cam.position.set(0, 2.2, -HALL.tableDistance + 1);
+    scene.add(cam);
+    gl.shadowMap.autoUpdate = false;
+    gl.shadowMap.needsUpdate = true;
+    const raf = requestAnimationFrame(() => {
+      cam.update(gl, scene);
+      scene.environment = pm.fromCubemap(probe.texture).texture;
+      scene.remove(cam);
+      gl.shadowMap.needsUpdate = true;
+      onReady();
+    });
+    return () => { cancelAnimationFrame(raf); scene.remove(cam); probe.dispose(); pm.dispose(); };
+  }, [gl, scene, onReady]);
+
+  const lit = useMemo(() => [...Object.values(mats.Hall), ...Object.values(mats.Furniture)], [mats]);
+  useFrame((s) => {
+    if (still) return;
+    const t = s.clock.elapsedTime;
+    const all = LIGHT_SCALE * Math.PI * (0.94 + 0.12 * (flicker(t * 0.6, 1) - 0.86) / 0.28);
+    for (const m of lit) m.lightMapIntensity = all;
+    fires.current.forEach((l, i) => l && (l.intensity = 9 * flicker(t, i * 3 + 2) ** 2));
+    if (orbLight.current) orbLight.current.intensity = 19 + 1.2 * Math.sin(t * 0.8);
+  });
+
+  const torches = useMemo(() => FLAMES.map((p) => ({ p: [p[0], p[1] - 0.1, p[2]] as [number, number, number], size: 0.36 })), []);
+  const near = FLAMES.slice(2, 6);
+  return (
+    <>
+      <primitive object={hall} />
+      <primitive object={furniture} />
+      {HALL.chandeliers.map((c, i) => <Chandelier key={i} node={chandelier} at={c} seed={i * 2.4} still={still} />)}
+      <Flames at={torches} still={still} />
+      <Banners still={still} />
+      <Post door={door} live={live} still={still} />
+      <Windows still={still} />
+      <pointLight ref={orbLight} position={[0, HALL.orbHeight, -HALL.tableDistance]} color="#ff8a35" intensity={19} distance={13} decay={2} castShadow shadow-mapSize={[1024, 1024]} shadow-bias={-0.002} shadow-normalBias={0.03} shadow-radius={5} />
+      {near.map((p, i) => <pointLight key={i} ref={(l) => { fires.current[i] = l; }} position={[p[0] * 0.94, p[1] + 0.2, p[2]]} color="#ff9040" intensity={9} distance={9} decay={2} />)}
+    </>
+  );
+}

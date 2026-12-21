@@ -1,0 +1,19 @@
+"""Web copies of the CC0 Poly Haven textures and the baked light maps.  python tools/blender/pack_textures.py <bake dir>"""
+import os, sys
+import numpy as np
+from PIL import Image
+from scipy.ndimage import gaussian_filter
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+OUT = os.path.join(ROOT, "frontend/public/hall"); SRC = os.path.join(ROOT, "design-refs/textures")
+SCALE = 2.0  # LIGHT_SCALE in hall.py and HallModel.tsx
+for name in ("light_hall", "light_furniture"):
+    a = np.load(os.path.join(sys.argv[1], name + ".npy")).astype(np.float32)
+    a = np.stack([gaussian_filter(a[..., c], .7) for c in range(3)], -1); v = np.clip(a / SCALE, 0, 1)
+    s = np.where(v <= .0031308, v * 12.92, 1.055 * v ** (1 / 2.4) - .055) * 255
+    s += np.random.default_rng(1).uniform(-.5, .5, s.shape[:2])[..., None]  # dither: most of the hall is near black
+    Image.fromarray(np.uint8(np.clip(s + .5, 0, 255))).save(os.path.join(OUT, name + ".webp"), quality=94, method=4)
+    print(name, a.shape, "clipped %.3f%%" % (100 * (a.max(-1) > SCALE).mean()))
+if "--maps" in sys.argv:
+    for t, size in (("medieval_blocks_03", 2048), ("monastery_stone_floor", 2048), ("concrete_floor_worn_001", 1024), ("wood_table_worn", 2048)):
+        for k in ("Diffuse", "nor_gl", "Rough"):
+            Image.open(os.path.join(SRC, f"{t}_{k}.jpg")).convert("RGB").resize((size, size), Image.LANCZOS).save(os.path.join(OUT, "tex", f"{t}_{k}.webp"), quality=88 if k == "nor_gl" else 80, method=4)
