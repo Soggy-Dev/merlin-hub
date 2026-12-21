@@ -13,8 +13,9 @@ from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from auditor import process_submission
-from db import delete_submission, get_submission, init_db, list_submissions, set_flags
+import quota
+from auditor import deferred_retry_loop, process_submission, rebuild_unpacked
+from db import archive_bulk, delete_submission, get_submission, init_db, list_submissions, set_flags
 from unpacker import UPLOAD_ROOT, unpack_submission_files
 from watchers import poll_github_repos_loop, watch_inbox_loop
 
@@ -40,6 +41,7 @@ async def trigger_ingest(
     domain: Optional[str],
     raw_files: List[Tuple[str, bytes]],
     metrics: List[dict],
+    is_test: bool = False,
 ) -> str:
     sub_id = uuid.uuid4().hex[:8]
     unpacked = unpack_submission_files(sub_id, source_agent, raw_files)
@@ -65,6 +67,7 @@ async def trigger_ingest(
             unpacked=unpacked,
             reported_metrics=metrics,
             event_cb=broadcast_event,
+            is_test=is_test,
         )
     )
     return sub_id
@@ -75,9 +78,11 @@ async def lifespan(app: FastAPI):
     init_db()
     inbox_task = asyncio.create_task(watch_inbox_loop(trigger_ingest))
     github_task = asyncio.create_task(poll_github_repos_loop(trigger_ingest))
+    retry_task = asyncio.create_task(deferred_retry_loop(broadcast_event))  # no-op unless MERLIN_AUTO_AUDIT is on
     yield
     inbox_task.cancel()
     github_task.cancel()
+    retry_task.cancel()
 
 
 app = FastAPI(
@@ -104,6 +109,7 @@ class JsonIngestRequest(BaseModel):
     summary: str = Field(..., description="Finished deliverable summary, findings, and assumptions")
     domain: Optional[str] = Field(default=None, description="Optional: AEROSPACE or APPAREL (auto-classified if omitted)")
     metrics: List[Dict] = Field(default_factory=list, description="List of {label, value, unit} numeric claims")
+    is_test: bool = Field(default=False, description="Tag as a test/smoke entry: stored, but never sent to an LLM for audit")
 
 
 def _verify_optional_secret(x_merlin_secret: Optional[str]):
@@ -114,6 +120,11 @@ def _verify_optional_secret(x_merlin_secret: Optional[str]):
 class FlagsRequest(BaseModel):
     archived: Optional[bool] = None
     is_test: Optional[bool] = None
+    is_baseline: Optional[bool] = None
+
+
+class BulkArchiveRequest(BaseModel):
+    kind: str = Field(..., description="quota_errors or tests")
 
 
 LOCAL_HOSTS = {"localhost", "127.0.0.1"}
@@ -132,8 +143,10 @@ async def health():
 
 
 @app.get("/api/submissions")
-async def api_list_submissions(domain: Optional[str] = None, archived: bool = False, include_test: bool = True):
-    return list_submissions(domain=domain, archived=archived, include_test=include_test)
+async def api_list_submissions(
+    domain: Optional[str] = None, archived: bool = False, include_test: bool = True, only_test: bool = False
+):
+    return list_submissions(domain=domain, archived=archived, include_test=include_test, only_test=only_test)
 
 
 @app.get("/api/submissions/{sub_id}")
@@ -147,10 +160,71 @@ async def api_get_submission(sub_id: str):
 @app.patch("/api/submissions/{sub_id}")
 async def api_update_submission(sub_id: str, req: FlagsRequest, request: Request):
     _require_local_origin(request)
-    item = set_flags(sub_id, archived=req.archived, is_test=req.is_test)
+    item = set_flags(sub_id, archived=req.archived, is_test=req.is_test, is_baseline=req.is_baseline)
     if not item:
         raise HTTPException(status_code=404, detail="Submission not found")
     return item
+
+
+AUDITS_IN_FLIGHT: Set[str] = set()
+
+
+async def _run_manual_audit(item: dict):
+    try:
+        await process_submission(
+            sub_id=item["id"],
+            source_agent=item["source_agent"],
+            title=item["title"],
+            summary=item["summary"],
+            domain_hint=item["domain"],
+            unpacked=rebuild_unpacked(item),
+            reported_metrics=item["metrics"],
+            event_cb=broadcast_event,
+            is_test=item["is_test"],
+            force=True,
+        )
+    finally:
+        AUDITS_IN_FLIGHT.discard(item["id"])
+
+
+@app.post("/api/submissions/{sub_id}/audit", status_code=202)
+async def api_run_audit(sub_id: str, request: Request):
+    """Explicit, per-submission audit. This is the only path that bypasses the test/duplicate/pause gates."""
+    _require_local_origin(request)
+    item = get_submission(sub_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="Submission not found")
+    if sub_id in AUDITS_IN_FLIGHT:
+        raise HTTPException(status_code=409, detail="An audit is already running for this submission")
+    AUDITS_IN_FLIGHT.add(sub_id)
+    asyncio.create_task(_run_manual_audit(item))
+    return {"status": "audit_started", "submission_id": sub_id}
+
+
+@app.post("/api/submissions/bulk-archive")
+async def api_bulk_archive(req: BulkArchiveRequest, request: Request):
+    """Quarantine many rows at once: kind 'quota_errors' (stored 429/5xx text) or 'tests'. Archived rows can be restored."""
+    _require_local_origin(request)
+    try:
+        count = archive_bulk(req.kind)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    return {"status": "archived", "kind": req.kind, "count": count}
+
+
+@app.get("/api/audit/status")
+async def api_audit_status():
+    """Current audit gating and per-model quota usage (no secrets)."""
+    from auditor import GEMINI_MODEL, LOCAL_VISION_MODEL, gemini_client
+
+    chain = quota.build_chain(GEMINI_MODEL, gemini_client is not None, LOCAL_VISION_MODEL)
+    return {
+        "auto_audit_enabled": quota.AUTO_AUDIT_ENABLED,
+        "gemini_configured": gemini_client is not None,
+        "models": quota.budget.snapshot([m.name for m in chain]),
+        "vision_models": [m.name for m in chain if m.vision],
+        "audits_in_flight": sorted(AUDITS_IN_FLIGHT),
+    }
 
 
 @app.delete("/api/submissions/{sub_id}")
@@ -174,6 +248,7 @@ async def ingest_multipart(
     summary: str = Form(""),
     domain: Optional[str] = Form(None),
     metrics_json: str = Form("[]"),
+    is_test: bool = Form(False),
     files: Optional[List[UploadFile]] = File(default=None),
     x_merlin_secret: Optional[str] = Header(default=None),
 ):
@@ -200,6 +275,7 @@ async def ingest_multipart(
         domain=domain.upper() if domain else None,
         raw_files=raw_files,
         metrics=metrics,
+        is_test=is_test,
     )
     return {"submission_id": sub_id, "status": "ingested", "file_count": len(raw_files)}
 
@@ -220,6 +296,7 @@ async def ingest_json(
         domain=req.domain.upper() if req.domain else None,
         raw_files=[],
         metrics=req.metrics,
+        is_test=req.is_test,
     )
     return {"submission_id": sub_id, "status": "ingested"}
 
@@ -286,6 +363,10 @@ MCP_SUBMIT_TOOL = {
                 },
                 "description": "Key numeric claims for M.E.R.L.I.N. to verify",
             },
+            "is_test": {
+                "type": "boolean",
+                "description": "Set true for test/smoke entries: they are stored but never sent to an LLM for audit",
+            },
         },
         "required": ["title", "summary"],
     },
@@ -312,7 +393,10 @@ async def _mcp_submit(msg_id, args: dict) -> JSONResponse:
     summary = args.get("summary")
     division = args.get("division")
     metrics = args.get("metrics") or []
+    is_test = args.get("is_test", False)
 
+    if not isinstance(is_test, bool):
+        return _mcp_tool_text(msg_id, "'is_test' must be a boolean.", True)
     if not isinstance(title, str) or not title.strip() or not isinstance(summary, str) or not summary.strip():
         return _mcp_tool_text(msg_id, "'title' and 'summary' are required non-empty strings.", True)
     if division:
@@ -332,10 +416,17 @@ async def _mcp_submit(msg_id, args: dict) -> JSONResponse:
             domain=division or None,
             raw_files=[],
             metrics=metrics,
+            is_test=is_test,
         )
     except Exception as exc:
         return _mcp_tool_text(msg_id, f"Ingest failed: {exc}", True)
-    return _mcp_tool_text(msg_id, f"Submitted to The Round Table in M.E.R.L.I.N. (ID: {sub_id}). Audit is running.")
+    if is_test:
+        note = "Tagged as a test entry; no LLM audit will run."
+    elif quota.AUTO_AUDIT_ENABLED:
+        note = "Audit is queued."
+    else:
+        note = "Auto-audit is paused; it is stored and waiting."
+    return _mcp_tool_text(msg_id, f"Submitted to The Round Table in M.E.R.L.I.N. (ID: {sub_id}). {note}")
 
 
 @app.post("/mcp")

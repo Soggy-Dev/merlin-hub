@@ -1,0 +1,244 @@
+"""
+Run inside the backend container:  docker compose exec backend python -m unittest discover -s tests -v
+No network, no database writes: the LLM clients and the DB layer are replaced with fakes.
+"""
+import asyncio
+import os
+import sys
+import unittest
+from types import SimpleNamespace
+from unittest import mock
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import auditor  # noqa: E402
+import quota  # noqa: E402
+
+
+class FakeAPIError(Exception):
+    def __init__(self, status_code, message, headers=None):
+        super().__init__(f"Error code: {status_code} - {message}")
+        self.status_code = status_code
+        self.response = SimpleNamespace(status_code=status_code, headers=headers or {})
+
+
+GOOD_REPLY = (
+    '{"audit_status": "VERIFIED", "executive_summary": "ok", "metrics": [], "discrepancies": [],'
+    ' "trends": [], "next_steps": [], "python_verification_code": "", "plotly_chart": null}'
+)
+
+
+class FakeCompletions:
+    """Pops one scripted outcome per call: an Exception is raised, a string is returned as the reply."""
+
+    def __init__(self, script):
+        self.script = list(script)
+        self.calls = []
+
+    async def create(self, **kwargs):
+        self.calls.append(kwargs)
+        outcome = self.script.pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=outcome))])
+
+
+def fake_client(script):
+    completions = FakeCompletions(script)
+    return SimpleNamespace(chat=SimpleNamespace(completions=completions)), completions
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+class ClassificationTests(unittest.TestCase):
+    def test_429_variants_are_quota_errors(self):
+        self.assertTrue(quota.is_quota_error(FakeAPIError(429, "quota")))
+        self.assertTrue(quota.is_quota_error(Exception("Error code: 429 - You exceeded your current quota")))
+        self.assertTrue(quota.is_quota_error(Exception("RESOURCE_EXHAUSTED: try later")))
+        self.assertFalse(quota.is_quota_error(FakeAPIError(400, "bad request")))
+
+    def test_5xx_is_transient_not_quota(self):
+        exc = FakeAPIError(503, "This model is currently overloaded")
+        self.assertTrue(quota.is_transient_provider_error(exc))
+        self.assertFalse(quota.is_quota_error(exc))
+
+    def test_retry_after_parsing(self):
+        self.assertEqual(quota.retry_after_seconds(FakeAPIError(429, "x", {"retry-after": "12"})), 12.0)
+        self.assertEqual(quota.retry_after_seconds(Exception("Please retry in 34.5s.")), 34.5)
+        self.assertIsNone(quota.retry_after_seconds(Exception("nothing here")))
+
+    def test_daily_quota_detection(self):
+        self.assertTrue(quota.is_daily_quota(Exception("GenerateRequestsPerDayPerProjectPerModel")))
+        self.assertFalse(quota.is_daily_quota(Exception("GenerateRequestsPerMinute")))
+
+
+class ChainTests(unittest.TestCase):
+    def setUp(self):
+        quota.budget = quota.ModelBudget()
+        auditor.quota.budget = quota.budget
+        self.chain = [quota.ModelChoice("primary", vision=True), quota.ModelChoice("fb-text", vision=False)]
+
+    def call(self, primary_script, fallback_script):
+        primary, p_calls = fake_client(primary_script)
+        fallback, f_calls = fake_client(fallback_script)
+        clients = {"primary": primary, "fb-text": fallback}
+
+        class Router:
+            chat = SimpleNamespace(completions=SimpleNamespace())
+
+        async def create(**kwargs):
+            return await clients[kwargs["model"]].chat.completions.create(**kwargs)
+
+        Router.chat.completions.create = staticmethod(create)
+        images = [{"filename": "cfd.png", "local_path": __file__}]
+        with mock.patch.object(auditor, "gemini_client", Router), mock.patch.object(
+            auditor, "image_to_data_url", return_value="data:image/png;base64,AAAA"
+        ):
+            return run(auditor._call_audit_chain(self.chain, "sys", "{}", images, "t1")), p_calls, f_calls
+
+    def test_429_falls_through_without_retry_loop(self):
+        # Retry-After far above the cap: no sleep, no second primary call, straight to the fallback.
+        (resp, model), p_calls, f_calls = self.call([FakeAPIError(429, "x", {"retry-after": "600"})], [GOOD_REPLY])
+        self.assertEqual(model.name, "fb-text")
+        self.assertEqual(len(p_calls.calls), 1)
+        self.assertEqual(len(f_calls.calls), 1)
+
+    def test_short_429_waits_once_then_gives_up(self):
+        sleeps = []
+
+        async def fake_sleep(seconds):
+            sleeps.append(seconds)
+
+        with mock.patch.object(auditor.asyncio, "sleep", fake_sleep):
+            (resp, model), p_calls, _ = self.call(
+                [FakeAPIError(429, "x", {"retry-after": "3"}), FakeAPIError(429, "x", {"retry-after": "3"})], [GOOD_REPLY]
+            )
+        self.assertEqual(sleeps, [3.0])  # exactly one bounded wait
+        self.assertEqual(len(p_calls.calls), 2)  # never a third attempt
+        self.assertEqual(model.name, "fb-text")
+
+    def test_all_models_exhausted_raises_deferred(self):
+        with self.assertRaises(quota.QuotaDeferred):
+            self.call([FakeAPIError(429, "x", {"retry-after": "600"})], [FakeAPIError(429, "x", {"retry-after": "600"})])
+
+    def test_images_only_reach_vision_models(self):
+        (_, model), p_calls, f_calls = self.call([FakeAPIError(429, "x", {"retry-after": "600"})], [GOOD_REPLY])
+        primary_user = p_calls.calls[0]["messages"][-1]["content"]
+        fallback_user = f_calls.calls[0]["messages"][-1]["content"]
+        self.assertIsInstance(primary_user, list)  # multimodal blocks
+        self.assertTrue(any(b["type"] == "image_url" for b in primary_user))
+        self.assertIsInstance(fallback_user, str)  # text only
+        self.assertNotIn("base64", fallback_user)
+
+    def test_daily_cap_skips_model_without_calling_it(self):
+        with mock.patch.dict(quota.DAILY_CAPS, {"primary": 1}):
+            quota.budget.record_call("primary")
+            (_, model), p_calls, f_calls = self.call([], [GOOD_REPLY])
+        self.assertEqual(model.name, "fb-text")
+        self.assertEqual(len(p_calls.calls), 0)
+
+    def test_unknown_model_id_is_skipped(self):
+        (_, model), _, _ = self.call([FakeAPIError(404, "model not found")], [GOOD_REPLY])
+        self.assertEqual(model.name, "fb-text")
+
+    def test_other_errors_still_raise(self):
+        with self.assertRaises(FakeAPIError):
+            self.call([FakeAPIError(401, "bad key")], [GOOD_REPLY])
+
+
+class ProcessSubmissionTests(unittest.TestCase):
+    """Drives process_submission end to end with a recording save_submission."""
+
+    def setUp(self):
+        quota.budget = quota.ModelBudget()
+        auditor.quota.budget = quota.budget
+        self.saved = []
+        self.llm_calls = []
+
+        async def forbidden(*a, **k):
+            self.llm_calls.append((a, k))
+            raise AssertionError("LLM must not be called")
+
+        self.patches = [
+            mock.patch.object(auditor, "save_submission", side_effect=lambda d: (self.saved.append(d), d)[1]),
+            mock.patch.object(auditor, "find_duplicate", return_value=None),
+            mock.patch.object(auditor, "get_recent_history_for_trends", return_value=[]),
+            mock.patch.object(auditor.ollama_client.chat.completions, "create", forbidden),
+        ]
+        for p in self.patches:
+            p.start()
+        self.addCleanup(lambda: [p.stop() for p in self.patches])
+
+    def submit(self, **kw):
+        base = dict(
+            sub_id="s1", source_agent="CLAUDE", title="CFD Run 14", summary="L/D 12.1",
+            domain_hint="AEROSPACE", unpacked={"files": [], "images": []}, reported_metrics=[],
+        )
+        base.update(kw)
+        return run(auditor.process_submission(**base))
+
+    def test_is_test_flag_skips_llm(self):
+        with mock.patch.object(quota, "AUTO_AUDIT_ENABLED", True):
+            rec = self.submit(is_test=True)
+        self.assertEqual(rec["audit_status"], "AUDIT_SKIPPED")
+        self.assertEqual(self.llm_calls, [])
+
+    def test_smoke_title_skips_llm(self):
+        with mock.patch.object(quota, "AUTO_AUDIT_ENABLED", True):
+            rec = self.submit(title="[SMOKE] gateway check")
+        self.assertEqual(rec["audit_status"], "AUDIT_SKIPPED")
+        self.assertEqual(self.llm_calls, [])
+
+    def test_duplicate_is_archived_and_skipped(self):
+        with mock.patch.object(quota, "AUTO_AUDIT_ENABLED", True), mock.patch.object(
+            auditor, "find_duplicate", return_value={"id": "orig01"}
+        ):
+            rec = self.submit()
+        self.assertEqual(rec["audit_status"], "AUDIT_SKIPPED")
+        self.assertTrue(rec["archived"])
+        self.assertIn("orig01", rec["executive_summary"])
+        self.assertEqual(self.llm_calls, [])
+
+    def test_paused_auto_audit_defers_without_llm(self):
+        with mock.patch.object(quota, "AUTO_AUDIT_ENABLED", False):
+            rec = self.submit()
+        self.assertEqual(rec["audit_status"], "AUDIT_DEFERRED")
+        self.assertEqual(self.llm_calls, [])
+
+    def test_429_everywhere_is_deferred_never_discrepancy(self):
+        err = FakeAPIError(429, "You exceeded your current quota", {"retry-after": "600"})
+        client, _ = fake_client([err, err])
+        triage_fail = mock.patch.object(auditor.ollama_client.chat.completions, "create", side_effect=Exception("no ollama"))
+        with mock.patch.object(quota, "AUTO_AUDIT_ENABLED", True), mock.patch.object(
+            auditor, "gemini_client", client
+        ), mock.patch.object(quota, "FALLBACK_MODELS", ["fb"]), triage_fail:
+            rec = self.submit()
+        self.assertEqual(rec["audit_status"], "AUDIT_DEFERRED")
+        self.assertEqual(rec["discrepancies"], [])
+        self.assertNotIn("DISCREPANCY_FOUND", str(rec["audit_status"]))
+
+    def test_other_provider_failure_is_unverified_not_discrepancy(self):
+        client, _ = fake_client([FakeAPIError(401, "API key not valid")])
+        triage_fail = mock.patch.object(auditor.ollama_client.chat.completions, "create", side_effect=Exception("no ollama"))
+        with mock.patch.object(quota, "AUTO_AUDIT_ENABLED", True), mock.patch.object(
+            auditor, "gemini_client", client
+        ), triage_fail:
+            rec = self.submit()
+        self.assertEqual(rec["audit_status"], "UNVERIFIED")
+        self.assertEqual(rec["discrepancies"], [])
+
+    def test_force_overrides_pause_and_test_gate(self):
+        client, calls = fake_client([GOOD_REPLY])
+        triage_fail = mock.patch.object(auditor.ollama_client.chat.completions, "create", side_effect=Exception("no ollama"))
+        with mock.patch.object(quota, "AUTO_AUDIT_ENABLED", False), mock.patch.object(
+            auditor, "gemini_client", client
+        ), triage_fail:
+            rec = self.submit(is_test=True, force=True)
+        self.assertEqual(rec["audit_status"], "VERIFIED")
+        self.assertEqual(len(calls.calls), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

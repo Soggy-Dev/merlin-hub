@@ -1,5 +1,6 @@
 import json
 import os
+import re
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
@@ -11,6 +12,10 @@ DATABASE_URL = os.getenv("DATABASE_URL", "postgresql://merlin:CHANGE_ME@localhos
 engine = create_engine(DATABASE_URL, pool_pre_ping=True)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 Base = declarative_base()
+
+
+# Statuses that mean "no LLM audit has happened for this row" (so it is never used as trend context).
+UNAUDITED_STATUSES = ("AUDIT_DEFERRED", "AUDIT_SKIPPED", "PENDING")
 
 
 class SubmissionRow(Base):
@@ -35,6 +40,9 @@ class SubmissionRow(Base):
     files_json = Column(Text, default="[]")
     archived = Column(Boolean, nullable=False, default=False, server_default="false")
     is_test = Column(Boolean, nullable=False, default=False, server_default="false")
+    is_baseline = Column(Boolean, nullable=False, default=False, server_default="false")  # one per domain
+    content_hash = Column(String(64), index=True)  # duplicate-drop detection
+    context_json = Column(Text, default="{}")  # CSV stats + text excerpts, kept so an audit can be re-run later
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -57,15 +65,27 @@ class SubmissionRow(Base):
             "files": json.loads(self.files_json or "[]"),
             "archived": self.archived,
             "is_test": self.is_test,
+            "is_baseline": self.is_baseline,
         }
+
+
+_TEST_TITLE = re.compile(r"^\s*\[(test|smoke)\]|\bsmoke[ _-]?test\b", re.IGNORECASE)
+
+
+def looks_like_test(title: str) -> bool:
+    """Titles that follow the test/smoke conventions are tagged is_test automatically."""
+    return bool(_TEST_TITLE.search(title or ""))
 
 
 def init_db():
     Base.metadata.create_all(bind=engine)
     # create_all never alters an existing table, so add newer columns here.
     with engine.begin() as conn:
-        for column in ("archived", "is_test"):
+        for column in ("archived", "is_test", "is_baseline"):
             conn.execute(text(f"ALTER TABLE submissions ADD COLUMN IF NOT EXISTS {column} BOOLEAN NOT NULL DEFAULT FALSE"))
+        conn.execute(text("ALTER TABLE submissions ADD COLUMN IF NOT EXISTS content_hash VARCHAR(64)"))
+        conn.execute(text("ALTER TABLE submissions ADD COLUMN IF NOT EXISTS context_json TEXT DEFAULT '{}'"))
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_submissions_content_hash ON submissions (content_hash)"))
 
 
 def save_submission(data: Dict[str, Any]) -> Dict[str, Any]:
@@ -73,10 +93,17 @@ def save_submission(data: Dict[str, Any]) -> Dict[str, Any]:
     try:
         row = db.query(SubmissionRow).filter(SubmissionRow.id == data["id"]).first()
         if not row:
-            # A "[TEST]" title prefix tags new entries; later changes go through set_flags.
-            is_test = data.get("title", "").lstrip().upper().startswith("[TEST]")
-            row = SubmissionRow(id=data["id"], is_test=is_test)
+            # Tags are set once at creation (explicit flag or title convention); later changes go through set_flags.
+            row = SubmissionRow(
+                id=data["id"],
+                is_test=bool(data.get("is_test")) or looks_like_test(data.get("title", "")),
+                archived=bool(data.get("archived")),
+            )
             db.add(row)
+        if data.get("content_hash"):
+            row.content_hash = data["content_hash"]
+        if data.get("context") is not None:
+            row.context_json = json.dumps(data["context"])
 
         row.source_agent = data.get("source_agent", "USER")
         row.domain = data.get("domain", "AEROSPACE")
@@ -102,12 +129,18 @@ def save_submission(data: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def list_submissions(
-    domain: Optional[str] = None, limit: int = 40, archived: bool = False, include_test: bool = True
+    domain: Optional[str] = None,
+    limit: int = 40,
+    archived: bool = False,
+    include_test: bool = True,
+    only_test: bool = False,
 ) -> List[Dict[str, Any]]:
     db = SessionLocal()
     try:
         q = db.query(SubmissionRow).filter(SubmissionRow.archived == archived)
-        if not include_test:
+        if only_test:
+            q = q.filter(SubmissionRow.is_test.is_(True))
+        elif not include_test:
             q = q.filter(SubmissionRow.is_test.is_(False))
         if domain and domain in ("AEROSPACE", "APPAREL"):
             q = q.filter(SubmissionRow.domain == domain)
@@ -126,7 +159,9 @@ def get_submission(sub_id: str) -> Optional[Dict[str, Any]]:
         db.close()
 
 
-def set_flags(sub_id: str, archived: Optional[bool] = None, is_test: Optional[bool] = None) -> Optional[Dict[str, Any]]:
+def set_flags(
+    sub_id: str, archived: Optional[bool] = None, is_test: Optional[bool] = None, is_baseline: Optional[bool] = None
+) -> Optional[Dict[str, Any]]:
     db = SessionLocal()
     try:
         row = db.query(SubmissionRow).filter(SubmissionRow.id == sub_id).first()
@@ -136,6 +171,12 @@ def set_flags(sub_id: str, archived: Optional[bool] = None, is_test: Optional[bo
             row.archived = archived
         if is_test is not None:
             row.is_test = is_test
+        if is_baseline is not None:
+            if is_baseline:  # only one active baseline per domain
+                db.query(SubmissionRow).filter(
+                    SubmissionRow.domain == row.domain, SubmissionRow.id != sub_id
+                ).update({"is_baseline": False})
+            row.is_baseline = is_baseline
         db.commit()
         db.refresh(row)
         return row.to_dict()
@@ -152,30 +193,112 @@ def delete_submission(sub_id: str) -> None:
         db.close()
 
 
-def get_recent_history_for_trends(domain: str, exclude_id: str, limit: int = 6) -> List[Dict[str, Any]]:
-    """Fetches compact historical runs for the same domain so M.E.R.L.I.N. can compute trends & cross-check Round Table consensus."""
+def _compact(r: "SubmissionRow", role: str) -> Dict[str, Any]:
+    return {
+        "role": role,  # "baseline" or "previous_run"
+        "id": r.id,
+        "created_at": r.created_at.isoformat() if r.created_at else None,
+        "source_agent": r.source_agent,
+        "title": r.title,
+        "audit_status": r.audit_status,
+        "summary": (r.summary or "")[:400],
+        "metrics": json.loads(r.metrics_json or "[]"),
+    }
+
+
+def get_recent_history_for_trends(domain: str, exclude_id: str, limit: int = 1) -> List[Dict[str, Any]]:
+    """
+    Scoped audit context: the active baseline for the domain plus the immediately preceding run(s).
+    Archived, test and never-audited (deferred/skipped) rows are excluded, so old exports are never replayed.
+    """
+    db = SessionLocal()
+    try:
+        live = db.query(SubmissionRow).filter(
+            SubmissionRow.domain == domain,
+            SubmissionRow.id != exclude_id,
+            SubmissionRow.archived.is_(False),
+            SubmissionRow.is_test.is_(False),
+            ~SubmissionRow.audit_status.in_(list(UNAUDITED_STATUSES)),
+        )
+        baseline = live.filter(SubmissionRow.is_baseline.is_(True)).first()
+        prior = live.order_by(SubmissionRow.created_at.desc()).limit(limit + 1).all()
+        prior = [r for r in prior if not baseline or r.id != baseline.id][:limit]
+        out = [_compact(baseline, "baseline")] if baseline else []
+        out += [_compact(r, "previous_run") for r in reversed(prior)]
+        return out
+    finally:
+        db.close()
+
+
+def find_duplicate(content_hash: str, exclude_id: str) -> Optional[Dict[str, Any]]:
+    """An existing, still-active submission with identical content."""
+    db = SessionLocal()
+    try:
+        row = (
+            db.query(SubmissionRow)
+            .filter(
+                SubmissionRow.content_hash == content_hash,
+                SubmissionRow.id != exclude_id,
+                SubmissionRow.archived.is_(False),
+            )
+            .order_by(SubmissionRow.created_at.asc())
+            .first()
+        )
+        return row.to_dict() if row else None
+    finally:
+        db.close()
+
+
+def list_deferred(limit: int) -> List[Dict[str, Any]]:
+    """Oldest active, non-test submissions still waiting for an audit."""
     db = SessionLocal()
     try:
         rows = (
             db.query(SubmissionRow)
-            .filter(SubmissionRow.domain == domain, SubmissionRow.id != exclude_id)
-            .filter(SubmissionRow.archived.is_(False), SubmissionRow.is_test.is_(False))
-            .order_by(SubmissionRow.created_at.desc())
+            .filter(
+                SubmissionRow.audit_status == "AUDIT_DEFERRED",
+                SubmissionRow.archived.is_(False),
+                SubmissionRow.is_test.is_(False),
+            )
+            .order_by(SubmissionRow.created_at.asc())
             .limit(limit)
             .all()
         )
-        compact = []
-        for r in reversed(rows):
-            compact.append(
-                {
-                    "id": r.id,
-                    "created_at": r.created_at.isoformat() if r.created_at else None,
-                    "source_agent": r.source_agent,
-                    "title": r.title,
-                    "summary": r.summary[:400],
-                    "metrics": json.loads(r.metrics_json or "[]"),
-                }
-            )
-        return compact
+        return [r.to_dict() for r in rows]
+    finally:
+        db.close()
+
+
+def get_context(sub_id: str) -> Dict[str, Any]:
+    db = SessionLocal()
+    try:
+        row = db.query(SubmissionRow).filter(SubmissionRow.id == sub_id).first()
+        return json.loads(row.context_json or "{}") if row else {}
+    finally:
+        db.close()
+
+
+_QUOTA_ERROR_TEXT = re.compile(r"Error code: (429|5\d\d)|RESOURCE_EXHAUSTED|exceeded your current quota", re.IGNORECASE)
+
+
+def archive_bulk(kind: str) -> int:
+    """Quarantines rows in one step. kind: 'quota_errors' (provider 429/5xx text stored as findings) or 'tests'."""
+    db = SessionLocal()
+    try:
+        q = db.query(SubmissionRow).filter(SubmissionRow.archived.is_(False))
+        if kind == "tests":
+            rows = q.filter(SubmissionRow.is_test.is_(True)).all()
+        elif kind == "quota_errors":
+            rows = [
+                r
+                for r in q.filter(SubmissionRow.audit_status.in_(["DISCREPANCY_FOUND", "UNVERIFIED", "AUDIT_DEFERRED"])).all()
+                if _QUOTA_ERROR_TEXT.search(f"{r.discrepancies_json or ''} {r.executive_summary or ''}")
+            ]
+        else:
+            raise ValueError(f"Unknown bulk kind: {kind}")
+        for r in rows:
+            r.archived = True
+        db.commit()
+        return len(rows)
     finally:
         db.close()

@@ -93,6 +93,10 @@ TOOLS = [
                     },
                     "description": "Key numeric claims for M.E.R.L.I.N. to verify in Python",
                 },
+                "is_test": {
+                    "type": "boolean",
+                    "description": "True for test/smoke entries: stored but never sent to an LLM for audit",
+                },
             },
             "required": ["title", "summary"],
         },
@@ -154,6 +158,7 @@ def main():
                         "summary": args.get("summary", ""),
                         "domain": args.get("domain"),
                         "metrics_json": json.dumps(args.get("metrics", [])),
+                        "is_test": "true" if args.get("is_test") else "false",
                     },
                     file_paths=args.get("file_paths", []),
                 )
@@ -163,7 +168,7 @@ def main():
                         "content": [
                             {
                                 "type": "text",
-                                "text": f"Submitted to The Round Table in M.E.R.L.I.N. (ID: {res.get('submission_id')}). Chief Auditor is now verifying numbers and generating charts.",
+                                "text": f"Submitted to The Round Table in M.E.R.L.I.N. (ID: {res.get('submission_id')}). It is stored; the Chief Auditor runs it unless it is a test entry or auto-audit is paused.",
                             }
                         ]
                     },

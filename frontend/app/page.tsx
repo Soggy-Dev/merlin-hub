@@ -17,6 +17,8 @@ import {
   Users,
 } from "lucide-react";
 import MerlinChart from "@/components/MerlinChart";
+import RoundTableHud from "@/components/RoundTableHud";
+import { statusStyle } from "@/components/status";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 const WS_URL = process.env.NEXT_PUBLIC_WS_URL || "ws://localhost:8000/ws";
@@ -41,7 +43,16 @@ interface Submission {
   files: string[];
   archived: boolean;
   is_test: boolean;
+  is_baseline: boolean;
 }
+
+interface AuditInfo {
+  auto_audit_enabled: boolean;
+  gemini_configured: boolean;
+  models: { model: string; calls_today: number; daily_cap: number | null; cooldown_seconds: number; available: boolean }[];
+}
+
+type TestView = "hide" | "show" | "only";
 
 export default function MerlinDashboard() {
   const [submissions, setSubmissions] = useState<Submission[]>([]);
@@ -53,9 +64,11 @@ export default function MerlinDashboard() {
   const [wsConnected, setWsConnected] = useState(false);
   const [showManualUpload, setShowManualUpload] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
-  const [showTests, setShowTests] = useState(false);
+  const [testView, setTestView] = useState<TestView>("hide");
+  const [showHud, setShowHud] = useState(true);
+  const [auditInfo, setAuditInfo] = useState<AuditInfo | null>(null);
   // The WebSocket handler is bound once, so it reads the current view from a ref.
-  const viewRef = useRef({ showArchived: false, showTests: false });
+  const viewRef = useRef({ showArchived: false, testView: "hide" as TestView });
 
   const [title, setTitle] = useState("");
   const [summary, setSummary] = useState("");
@@ -68,7 +81,7 @@ export default function MerlinDashboard() {
   async function refreshSubmissions(selectNewest = false) {
     try {
       const view = viewRef.current;
-      const query = `archived=${view.showArchived}&include_test=${view.showTests}`;
+      const query = `archived=${view.showArchived}&include_test=${view.testView !== "hide"}&only_test=${view.testView === "only"}`;
       const res = await fetch(`${API_URL}/api/submissions?${query}`);
       if (!res.ok) return;
       const data: Submission[] = await res.json();
@@ -84,32 +97,84 @@ export default function MerlinDashboard() {
 
   useEffect(() => {
     refreshSubmissions(true);
-    let ws: WebSocket;
+    refreshAuditInfo();
+    let ws: WebSocket | undefined;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    let disposed = false; // set on unmount so a closing socket cannot schedule a reconnect
     const connect = () => {
+      if (disposed) return;
       ws = new WebSocket(WS_URL);
       ws.onopen = () => setWsConnected(true);
       ws.onclose = () => {
         setWsConnected(false);
-        setTimeout(connect, 2500);
+        if (!disposed) retry = setTimeout(connect, 2500);
       };
       ws.onmessage = (msg) => {
         const evt = JSON.parse(msg.data);
         setLiveStatus(`[${evt.agent}] ${evt.message}`);
         if (evt.stage === "AUDIT_COMPLETE") {
           refreshSubmissions(true);
+          refreshAuditInfo();
+        } else if (evt.stage === "AUDIT_DEFERRED" || evt.stage === "AUDIT_SKIPPED") {
+          refreshSubmissions(); // keep the current selection
+          refreshAuditInfo();
         }
       };
     };
     connect();
-    return () => ws?.close();
+    return () => {
+      disposed = true;
+      if (retry) clearTimeout(retry);
+      ws?.close();
+    };
   }, []);
 
   useEffect(() => {
-    viewRef.current = { showArchived, showTests };
+    viewRef.current = { showArchived, testView };
     refreshSubmissions();
-  }, [showArchived, showTests]);
+  }, [showArchived, testView]);
 
-  async function changeSubmission(id: string, method: "PATCH" | "DELETE", body?: { archived?: boolean; is_test?: boolean }) {
+  // Read-only: reports gating and quota state, never starts an audit.
+  async function refreshAuditInfo() {
+    try {
+      const res = await fetch(`${API_URL}/api/audit/status`);
+      if (res.ok) setAuditInfo(await res.json());
+    } catch {
+      // Backend still starting up
+    }
+  }
+
+  async function runAudit(id: string) {
+    setLiveStatus(`Manual audit requested for #${id}...`);
+    try {
+      const res = await fetch(`${API_URL}/api/submissions/${id}/audit`, { method: "POST" });
+      if (!res.ok) setLiveStatus(`Audit request for #${id} failed (HTTP ${res.status})`);
+    } catch {
+      setLiveStatus(`Audit request for #${id} failed: backend unreachable`);
+    }
+  }
+
+  async function bulkArchive(kind: "quota_errors" | "tests", label: string) {
+    if (!window.confirm(`Archive ${label}? You can restore them from the archive view.`)) return;
+    try {
+      const res = await fetch(`${API_URL}/api/submissions/bulk-archive`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ kind }),
+      });
+      if (res.ok) {
+        const out = await res.json();
+        setLiveStatus(`Archived ${out.count} ${label}.`);
+      } else {
+        setLiveStatus(`Bulk archive failed (HTTP ${res.status})`);
+      }
+    } catch {
+      setLiveStatus("Bulk archive failed: backend unreachable");
+    }
+    await refreshSubmissions();
+  }
+
+  async function changeSubmission(id: string, method: "PATCH" | "DELETE", body?: { archived?: boolean; is_test?: boolean; is_baseline?: boolean }) {
     try {
       const res = await fetch(`${API_URL}/api/submissions/${id}`, {
         method,
@@ -211,6 +276,16 @@ export default function MerlinDashboard() {
           <span className="px-3 py-1.5 rounded-full border border-purple-500/30 bg-purple-500/10 text-purple-300 flex items-center gap-1.5">
             <GitBranch className="h-3.5 w-3.5" /> MCP + GitHub + Tunnel Ready
           </span>
+          {auditInfo && (
+            <span
+              title={auditInfo.models.map((m) => `${m.model}: ${m.calls_today}${m.daily_cap ? `/${m.daily_cap}` : ""} today${m.available ? "" : " (unavailable)"}`).join("\n")}
+              className={`px-3 py-1.5 rounded-full border flex items-center gap-1.5 ${
+                auditInfo.auto_audit_enabled ? "border-emerald-500/40 text-emerald-300" : "border-sky-500/40 text-sky-300"
+              }`}
+            >
+              <ShieldCheck className="h-3.5 w-3.5" /> Auto-audit {auditInfo.auto_audit_enabled ? "ON" : "PAUSED"}
+            </span>
+          )}
           <span
             className={`px-3 py-1.5 rounded-full border flex items-center gap-1.5 ${
               wsConnected ? "border-emerald-500/40 text-emerald-400" : "border-rose-500/40 text-rose-400"
@@ -239,10 +314,34 @@ export default function MerlinDashboard() {
         </div>
       </div>
 
-      <div className="max-w-7xl mx-auto mb-4 flex justify-end gap-4 text-xs text-slate-400">
+      <div className="max-w-7xl mx-auto mb-4 flex flex-wrap justify-end items-center gap-4 text-xs text-slate-400">
+        <button
+          onClick={() => bulkArchive("quota_errors", "old 429/error rows")}
+          className="px-2.5 py-1 rounded border border-slate-700 hover:bg-slate-800 text-slate-300"
+        >
+          Quarantine 429/error rows
+        </button>
+        <button
+          onClick={() => bulkArchive("tests", "all test entries")}
+          className="px-2.5 py-1 rounded border border-slate-700 hover:bg-slate-800 text-slate-300"
+        >
+          Archive all tests
+        </button>
+        <label className="flex items-center gap-1.5">
+          Test entries
+          <select
+            value={testView}
+            onChange={(e) => setTestView(e.target.value as TestView)}
+            className="bg-[#070c17] border border-slate-700 rounded px-1.5 py-0.5"
+          >
+            <option value="hide">Hidden</option>
+            <option value="show">Shown with real runs</option>
+            <option value="only">Tests only</option>
+          </select>
+        </label>
         <label className="flex items-center gap-1.5 cursor-pointer">
-          <input type="checkbox" checked={showTests} onChange={(e) => setShowTests(e.target.checked)} />
-          Show test entries
+          <input type="checkbox" checked={showHud} onChange={(e) => setShowHud(e.target.checked)} />
+          3D HUD
         </label>
         <label className="flex items-center gap-1.5 cursor-pointer">
           <input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} />
@@ -318,6 +417,12 @@ export default function MerlinDashboard() {
         </form>
       )}
 
+      {showHud && (
+        <div className="max-w-7xl mx-auto mb-6">
+          <RoundTableHud items={filtered} activeId={active?.id ?? null} onSelect={setSelectedId} />
+        </div>
+      )}
+
       {/* Main Split Grid */}
       <main className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Left: The Round Table Feed */}
@@ -356,11 +461,12 @@ export default function MerlinDashboard() {
                     </span>
                   </div>
                   <p className="text-sm font-medium text-slate-100 line-clamp-1">{item.title}</p>
-                  {item.is_test && <span className="inline-block text-[10px] px-2 py-0.5 rounded border border-slate-600 text-slate-400">TEST</span>}
+                  <div className="flex gap-1.5">
+                    {item.is_test && <span className="inline-block text-[10px] px-2 py-0.5 rounded border border-slate-600 text-slate-400">TEST</span>}
+                    {item.is_baseline && <span className="inline-block text-[10px] px-2 py-0.5 rounded border border-amber-500/50 text-amber-300">BASELINE</span>}
+                  </div>
                   <div className="flex items-center justify-between text-[11px]">
-                    <span className={item.audit_status === "VERIFIED" ? "text-emerald-400" : "text-amber-400"}>
-                      {item.audit_status}
-                    </span>
+                    <span className={statusStyle(item.audit_status).text}>{item.audit_status}</span>
                     <span className="text-slate-500">{item.files.length} file(s)</span>
                   </div>
                 </button>
@@ -387,11 +493,7 @@ export default function MerlinDashboard() {
                   </p>
                 </div>
                 <span
-                  className={`text-xs font-semibold px-3 py-1 rounded-full flex items-center gap-1.5 ${
-                    active.audit_status === "VERIFIED"
-                      ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/40"
-                      : "bg-amber-500/15 text-amber-300 border border-amber-500/40"
-                  }`}
+                  className={`text-xs font-semibold px-3 py-1 rounded-full flex items-center gap-1.5 ${statusStyle(active.audit_status).chip}`}
                 >
                   {active.audit_status === "VERIFIED" ? <CheckCircle2 className="h-3.5 w-3.5" /> : <AlertTriangle className="h-3.5 w-3.5" />}
                   {active.audit_status}
@@ -399,6 +501,21 @@ export default function MerlinDashboard() {
               </div>
 
               <div className="flex flex-wrap gap-2 text-xs">
+                {statusStyle(active.audit_status).needsAudit && !active.archived && (
+                  <button
+                    onClick={() => runAudit(active.id)}
+                    title="Calls the audit LLM for this one entry"
+                    className="px-3 py-1.5 rounded-lg border border-sky-500/50 text-sky-300 hover:bg-sky-500/10"
+                  >
+                    Run audit
+                  </button>
+                )}
+                <button
+                  onClick={() => changeSubmission(active.id, "PATCH", { is_baseline: !active.is_baseline })}
+                  className="px-3 py-1.5 rounded-lg border border-slate-700 hover:bg-slate-800"
+                >
+                  {active.is_baseline ? "Clear baseline" : "Set as baseline"}
+                </button>
                 <button
                   onClick={() => changeSubmission(active.id, "PATCH", { is_test: !active.is_test })}
                   className="px-3 py-1.5 rounded-lg border border-slate-700 hover:bg-slate-800"

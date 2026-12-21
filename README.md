@@ -71,3 +71,13 @@ M.E.R.L.I.N. automatically ingests new commits and diffs every 60 seconds (or in
 
 ## Contributing
 MIT Licensed. See [CONTRIBUTING.md](CONTRIBUTING.md) to help expand parsers, Round Table connectors, and HUD visualizations!
+
+## Audit gating and quota handling
+
+- `MERLIN_AUTO_AUDIT` (default `false`): while off, new submissions are stored as `AUDIT_DEFERRED` and **no LLM is called**. Use **Run audit** on one entry, or set it to `true`.
+- Test/smoke entries (`is_test: true`, or a `[TEST]` / `[SMOKE]` / "smoke test" title) and duplicate re-submissions are stored as `AUDIT_SKIPPED` and never audited automatically. Duplicates are archived.
+- HTTP 429 / `RESOURCE_EXHAUSTED` and provider 5xx outages become `AUDIT_DEFERRED`, never `DISCREPANCY_FOUND`. At most one short Retry-After wait per model, then the next model in `GEMINI_FALLBACK_MODELS` is tried. `MODEL_DAILY_CAPS` stops a model before its daily limit.
+- Fallback models get text-only prompts; images stay stored as artifacts and are listed by name/URL.
+- Audit context is the active baseline (**Set as baseline**) plus the immediately preceding run, not the full history.
+- `GET /api/audit/status` shows gating and per-model usage. `POST /api/submissions/{id}/audit` runs one audit on demand.
+- Backend tests: `docker compose exec backend python -m unittest discover -s tests -v`

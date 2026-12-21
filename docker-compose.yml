@@ -27,6 +27,10 @@ services:
       - DATABASE_URL=postgresql://merlin:CHANGE_ME@postgres:5432/merlin_hub
       - UPLOAD_ROOT=/app/uploads
       - INBOX_ROOT=/app/inbox
+      # Audit gating. MERLIN_AUTO_AUDIT=false (default) saves submissions as AUDIT_DEFERRED without calling any LLM.
+      - MERLIN_AUTO_AUDIT=${MERLIN_AUTO_AUDIT:-false}
+      - GEMINI_FALLBACK_MODELS=${GEMINI_FALLBACK_MODELS:-gemini-3.1-flash-lite,gemma-4-26b-it,gemma-4-31b-it}
+      - MODEL_DAILY_CAPS=${MODEL_DAILY_CAPS:-gemini-helium=20}
     volumes:
       - ./uploads:/app/uploads
       - ./inbox:/app/inbox

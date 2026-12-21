@@ -1,3 +1,5 @@
+import asyncio
+import hashlib
 import json
 import os
 import re
@@ -6,8 +8,17 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
 from openai import AsyncOpenAI
 
-from db import get_recent_history_for_trends, save_submission
+import quota
+from db import (
+    find_duplicate,
+    get_context,
+    get_recent_history_for_trends,
+    list_deferred,
+    looks_like_test,
+    save_submission,
+)
 from sandbox import image_to_data_url, run_verification_python
+from unpacker import UPLOAD_ROOT
 
 OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://host.docker.internal:11434/v1")
 LOCAL_VISION_MODEL = os.getenv("LOCAL_VISION_MODEL", "gemma4:e2b")
@@ -17,8 +28,10 @@ GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-helium")
 GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
 
 ollama_client = AsyncOpenAI(base_url=OLLAMA_BASE_URL, api_key="ollama-local")
+# max_retries=0: the SDK would otherwise silently re-send 429s. Retries are decided in _call_audit_chain,
+# which respects Retry-After, per-model daily caps and the fallback chain.
 gemini_client = (
-    AsyncOpenAI(base_url=GEMINI_BASE_URL, api_key=GEMINI_API_KEY)
+    AsyncOpenAI(base_url=GEMINI_BASE_URL, api_key=GEMINI_API_KEY, max_retries=0, timeout=120)
     if GEMINI_API_KEY and not GEMINI_API_KEY.startswith("AIza-your-")
     else None
 )
@@ -162,6 +175,118 @@ async def _emit(cb: EventCallback, sub_id: str, agent: str, domain: str, stage: 
         )
 
 
+def _keyword_domain(title: str, summary: str, files: List[str]) -> str:
+    blob = f"{title} {summary} {' '.join(files)}".lower()
+    apparel_kw = ["shirt", "hoodie", "apparel", "shopify", "order", "store", "checkout", "sku", "margin", "inventory", "website"]
+    aero_kw = ["cfd", "wing", "airfoil", "drag", "lift", "mach", "thrust", "propulsion", "rocket", "cad", "aerospace", "rib"]
+    apparel_hits = sum(1 for w in apparel_kw if w in blob)
+    aero_hits = sum(1 for w in aero_kw if w in blob)
+    return "APPAREL" if apparel_hits > aero_hits else "AEROSPACE"
+
+
+def compute_content_hash(title: str, summary: str, reported_metrics: List[Dict[str, Any]], unpacked: Dict[str, Any]) -> str:
+    """Stable fingerprint of what was submitted, used to drop duplicate re-submissions before any LLM call."""
+    parts = [
+        " ".join((title or "").split()).lower(),
+        " ".join((summary or "").split()).lower(),
+        json.dumps(reported_metrics, sort_keys=True, default=str),
+        json.dumps(sorted(os.path.basename(f) for f in unpacked.get("files", []))),
+        json.dumps(unpacked.get("csv_summaries", []), sort_keys=True, default=str),
+        json.dumps(unpacked.get("text_excerpts", []), sort_keys=True, default=str),
+    ]
+    return hashlib.sha256("\x1f".join(parts).encode("utf-8")).hexdigest()
+
+
+def rebuild_unpacked(record: Dict[str, Any]) -> Dict[str, Any]:
+    """Reconstructs the audit inputs of a stored submission (for manual or deferred re-audits)."""
+    images = []
+    for img in record.get("images", []):
+        rel = str(img.get("url", "")).removeprefix("/uploads/")
+        path = os.path.abspath(os.path.join(UPLOAD_ROOT, rel))
+        if path.startswith(UPLOAD_ROOT + os.sep) and os.path.exists(path):  # stay inside the uploads folder
+            images.append({**img, "local_path": path})
+        else:
+            images.append(dict(img))
+    context = get_context(record["id"])
+    return {
+        "files": record.get("files", []),
+        "images": images,
+        "csv_summaries": context.get("csv_summaries", []),
+        "text_excerpts": context.get("text_excerpts", []),
+    }
+
+
+def _chat_messages(model: quota.ModelChoice, system: str, payload_json: str, images: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    # Text-only models (every fallback unless listed in GEMINI_VISION_MODELS) never see image bytes:
+    # the payload still lists each attachment by filename/url, and the local visual notes describe it.
+    user_content = _build_multimodal_content(payload_json, images) if model.vision else payload_json
+    if model.name.lower().startswith("gemma"):  # Gemma endpoints reject a system role
+        if isinstance(user_content, str):
+            return [{"role": "user", "content": f"{system}\n\n{user_content}"}]
+        user_content = [{"type": "text", "text": system}] + user_content
+    else:
+        return [{"role": "system", "content": system}, {"role": "user", "content": user_content}]
+    return [{"role": "user", "content": user_content}]
+
+
+async def _call_audit_chain(
+    chain: List[quota.ModelChoice], system: str, payload_json: str, images: List[Dict[str, Any]], sub_id: str
+) -> Tuple[Any, quota.ModelChoice]:
+    """
+    Tries each model once its quota allows. A 429 never loops: at most AUDIT_429_RETRIES_PER_MODEL short waits,
+    then the model goes into cooldown and the next fallback is used. Raises QuotaDeferred when none can run.
+    """
+    last_reason = "no model is currently within its quota"
+    for model in chain:
+        if not quota.budget.available(model.name):
+            last_reason = f"{model.name} is at its daily cap or cooling down"
+            continue
+        client = ollama_client if model.local else gemini_client
+        waits = 0
+        while True:
+            quota.budget.record_call(model.name)
+            kwargs: Dict[str, Any] = {}
+            if not model.name.lower().startswith("gemma"):
+                kwargs["response_format"] = {"type": "json_object"}
+            try:
+                resp = await client.chat.completions.create(
+                    model=model.name,
+                    messages=_chat_messages(model, system, payload_json, images),
+                    temperature=0.1,
+                    max_tokens=16384,
+                    **kwargs,
+                )
+                return resp, model
+            except Exception as exc:
+                if quota.is_quota_error(exc):
+                    wait = quota.retry_after_seconds(exc)
+                    if quota.is_daily_quota(exc):
+                        quota.budget.cooldown(model.name, quota.seconds_until_daily_reset())
+                    elif wait is not None and wait <= quota.MAX_429_WAIT_SECONDS and waits < quota.MAX_429_RETRIES_PER_MODEL:
+                        waits += 1
+                        print(f"[auditor] {sub_id}: {model.name} 429, waiting {wait:.0f}s once", flush=True)
+                        await asyncio.sleep(wait)
+                        continue
+                    else:
+                        quota.budget.cooldown(model.name, wait or quota.DEFAULT_COOLDOWN_SECONDS)
+                    last_reason = f"{model.name} quota exhausted (HTTP 429)"
+                    print(f"[auditor] {sub_id}: {last_reason}; trying next model", flush=True)
+                    break
+                if quota.is_model_unavailable(exc):
+                    quota.budget.cooldown(model.name, quota.seconds_until_daily_reset())
+                    last_reason = f"{model.name} was not found by the provider (check the model ID)"
+                    print(f"[auditor] {sub_id}: {last_reason}; trying next model", flush=True)
+                    break
+                if quota.is_transient_provider_error(exc):
+                    quota.budget.cooldown(model.name, 60)
+                    last_reason = f"{model.name} temporarily unavailable"
+                    print(f"[auditor] {sub_id}: {last_reason}; trying next model", flush=True)
+                    break
+                raise
+    raise quota.QuotaDeferred(last_reason, quota.budget.next_available_in([m.name for m in chain]))
+
+
+
 async def process_submission(
     sub_id: str,
     source_agent: str,
@@ -171,20 +296,74 @@ async def process_submission(
     unpacked: Dict[str, Any],
     reported_metrics: List[Dict[str, Any]],
     event_cb: EventCallback = None,
+    is_test: bool = False,
+    force: bool = False,
 ) -> Dict[str, Any]:
     """
-    M.E.R.L.I.N. Human-in-the-Loop Audit Pipeline ($0/month):
-      1. Local Gemma 4 (RTX 5060) classifies domain (handles Round Table crossover like ChatGPT wing rebuilds)
-         and inspects CFD contours / wing diagrams / screenshots locally for $0.
-      2. Loads recent historical Round Table runs from PostgreSQL for the same domain.
-      3. M.E.R.L.I.N. Chief Auditor (Gemini Free Tier, or local Gemma 4 fallback if no key) verifies numbers in
-         the local Python sandbox, checks Round Table consensus/discrepancies, computes trends, generates an
-         interactive Plotly.js chart, and recommends next steps.
-      4. HARD STOP: Saves to PostgreSQL and broadcasts to HUD. Never auto-prompts external agents.
+    M.E.R.L.I.N. Human-in-the-Loop Audit Pipeline.
+
+    Gates (all checked BEFORE any LLM call, skipped only when force=True from a manual "Run audit"):
+      - test/smoke entries and duplicate re-submissions are saved as AUDIT_SKIPPED;
+      - while MERLIN_AUTO_AUDIT is off, everything else is saved as AUDIT_DEFERRED.
+    Then:
+      1. Local Gemma 4 classifies the domain and reads attached images.
+      2. Scoped context is loaded: the active baseline + the immediately preceding run.
+      3. The Chief Auditor runs through the model chain (primary -> fallbacks). Quota exhaustion (429) and
+         provider outages produce AUDIT_DEFERRED, never DISCREPANCY_FOUND.
+      4. HARD STOP: save + broadcast. Never auto-prompts external agents.
     """
     images = unpacked.get("images", [])
     csv_summaries = unpacked.get("csv_summaries", [])
     text_excerpts = unpacked.get("text_excerpts", [])
+    public_images = [{k: v for k, v in img.items() if k != "local_path"} for img in images]
+    content_hash = compute_content_hash(title, summary, reported_metrics, unpacked)
+    context = {"csv_summaries": csv_summaries, "text_excerpts": text_excerpts}
+
+    async def finish_without_llm(status: str, stage: str, note: str, next_step: str, archived: bool = False) -> Dict[str, Any]:
+        domain = domain_hint if domain_hint in ("AEROSPACE", "APPAREL") else _keyword_domain(title, summary, unpacked.get("files", []))
+        record = save_submission(
+            {
+                "id": sub_id,
+                "source_agent": source_agent,
+                "domain": domain,
+                "title": title,
+                "summary": summary,
+                "audit_status": status,
+                "executive_summary": note,
+                "metrics": reported_metrics,
+                "discrepancies": [],
+                "trends": [],
+                "next_steps": [next_step],
+                "python_verification_output": "",
+                "plotly_chart": None,
+                "images": public_images,
+                "files": unpacked.get("files", []),
+                "is_test": is_test,
+                "archived": archived,
+                "content_hash": content_hash,
+                "context": context,
+            }
+        )
+        await _emit(event_cb, sub_id, "MERLIN_GATE", domain, stage, f"{status}: {title} ({note})", record)
+        return record
+
+    if not force:
+        if is_test or looks_like_test(title):
+            return await finish_without_llm(
+                "AUDIT_SKIPPED", "AUDIT_SKIPPED", "test/smoke entry: no LLM audit was run.",
+                "Use Run audit on this entry if you really want it audited.",
+            )
+        original = find_duplicate(content_hash, sub_id)
+        if original:
+            return await finish_without_llm(
+                "AUDIT_SKIPPED", "AUDIT_SKIPPED", f"duplicate of #{original['id']}: archived, no LLM audit was run.",
+                f"Open #{original['id']} for the audit of this content.", archived=True,
+            )
+        if not quota.AUTO_AUDIT_ENABLED:
+            return await finish_without_llm(
+                "AUDIT_DEFERRED", "AUDIT_DEFERRED", "auto-audit is paused (MERLIN_AUTO_AUDIT is off): no LLM call was made.",
+                "Press Run audit to audit it now, or enable MERLIN_AUTO_AUDIT.",
+            )
 
     # Step 1: Free Local Gemma 4 Triage & Visual Read
     await _emit(
@@ -221,12 +400,7 @@ async def process_submission(
         visual_notes = str(parsed_triage.get("visual_notes", "")).strip()
     except Exception:
         if not domain_hint:
-            blob = f"{title} {summary} {' '.join(unpacked.get('files', []))}".lower()
-            apparel_kw = ["shirt", "hoodie", "apparel", "shopify", "order", "store", "checkout", "sku", "margin", "inventory", "website"]
-            aero_kw = ["cfd", "wing", "airfoil", "drag", "lift", "mach", "thrust", "propulsion", "rocket", "cad", "aerospace", "rib"]
-            apparel_hits = sum(1 for w in apparel_kw if w in blob)
-            aero_hits = sum(1 for w in aero_kw if w in blob)
-            domain = "APPAREL" if apparel_hits > aero_hits else "AEROSPACE"
+            domain = _keyword_domain(title, summary, unpacked.get("files", []))
 
     await _emit(
         event_cb,
@@ -238,12 +412,11 @@ async def process_submission(
         {"domain": domain, "visual_notes": visual_notes},
     )
 
-    # Step 2: Pull historical Round Table runs from PostgreSQL for trend analysis & cross-checking
-    history = get_recent_history_for_trends(domain=domain, exclude_id=sub_id, limit=6)
+    # Step 2: Scoped context: active baseline + immediately preceding run (not the full history)
+    history = get_recent_history_for_trends(domain=domain, exclude_id=sub_id, limit=1)
 
-    # Step 3: M.E.R.L.I.N. Chief Auditor (Gemini Free Tier) — or local Gemma 4 fallback if GEMINI_API_KEY is blank
-    auditor_client = gemini_client or ollama_client
-    auditor_model = GEMINI_MODEL if gemini_client else LOCAL_VISION_MODEL
+    # Step 3: M.E.R.L.I.N. Chief Auditor through the model chain
+    chain = quota.build_chain(GEMINI_MODEL, gemini_client is not None, LOCAL_VISION_MODEL)
     auditor_label = "MERLIN_GEMINI" if gemini_client else "MERLIN_LOCAL"
 
     await _emit(
@@ -252,7 +425,7 @@ async def process_submission(
         auditor_label,
         domain,
         "AUDITING",
-        f"M.E.R.L.I.N. is verifying numbers in Python, cross-checking {len(history)} prior Round Table run(s), and building interactive charts...",
+        f"M.E.R.L.I.N. is verifying numbers in Python and cross-checking {len(history)} baseline/prior run(s)...",
     )
 
     audit_system = (
@@ -262,9 +435,10 @@ async def process_submission(
         "Your tasks:\n"
         "1. Extract key numeric metrics from the summary, reported_metrics, and unpacked CSV stats.\n"
         "2. Write a short pure-Python verification script (standard library / numpy only) that double-checks any derived math (e.g. L/D = Cl/Cd, profit margins, deltas vs prior runs) and prints PASS or FAIL per check.\n"
-        "3. Cross-check against `recent_domain_history` from The Round Table (e.g., flag if a recent wing-section rebuild conflicts with a CFD run, or compare Run N vs Run N-1, or Week N vs Week N-1).\n"
-        "4. Output a Plotly.js JSON object (`data` and `layout`) styled for a dark HUD (#0a0f1c paper_bgcolor/plot_bgcolor, cyan #22d3ee / emerald #10b981 / amber #f59e0b) charting the current data or trend across historical runs. Set to null only if there is zero numeric data.\n"
-        "5. Provide 2-4 crisp, actionable `next_steps` for the founder to decide on.\n\n"
+        "3. Cross-check against `recent_domain_history`, which holds only the active baseline and the immediately preceding run (e.g., flag if a wing-section rebuild conflicts with a CFD run, or compare Run N vs Run N-1).\n"
+        "4. Output a Plotly.js JSON object (`data` and `layout`) styled for a dark HUD (#0a0f1c paper_bgcolor/plot_bgcolor, cyan #22d3ee / emerald #10b981 / amber #f59e0b) charting the current data or trend across the provided runs. Set to null only if there is zero numeric data.\n"
+        "5. Provide 2-4 crisp, actionable `next_steps` for the founder to decide on.\n"
+        "Attachments listed under `attachments` may not be visible to you; rely on `local_visual_notes` for them and do not report them as missing.\n\n"
         "Return ONLY valid JSON matching:\n"
         "{\n"
         '  "audit_status": "VERIFIED" or "MISMATCH_DETECTED" or "DISCREPANCY_FOUND",\n'
@@ -287,20 +461,13 @@ async def process_submission(
         "reported_metrics": reported_metrics,
         "unpacked_csv_summaries": csv_summaries,
         "text_excerpts": text_excerpts[:4],
+        "attachments": [{"filename": img.get("filename"), "url": img.get("url")} for img in public_images],
         "recent_domain_history": history,
     }
 
+    deferred_reason: Optional[str] = None
     try:
-        resp = await auditor_client.chat.completions.create(
-            model=auditor_model,
-            messages=[
-                {"role": "system", "content": audit_system},
-                {"role": "user", "content": _build_multimodal_content(json.dumps(audit_payload, indent=2), images)},
-            ],
-            temperature=0.1,
-            max_tokens=16384,
-            response_format={"type": "json_object"},
-        )
+        resp, used_model = await _call_audit_chain(chain, audit_system, json.dumps(audit_payload, indent=2), images, sub_id)
         try:
             parsed = _extract_json(resp.choices[0].message.content or "")
         except ValueError as exc:  # includes json.JSONDecodeError
@@ -311,27 +478,38 @@ async def process_submission(
             parsed = _unverified_result("the auditor's reply was cut off.", reported_metrics)
             if partial:
                 parsed["executive_summary"] += f" Partial reply: {partial}"
-    except Exception as exc:
+        parsed.setdefault("executive_summary", "")
+        if used_model.name != chain[0].name:
+            parsed["executive_summary"] += f" (Audited by fallback model {used_model.name}.)"
+    except quota.QuotaDeferred as exc:
+        deferred_reason = exc.reason
+        minutes = int((exc.retry_after_seconds or 0) // 60) + 1
         parsed = {
-            "audit_status": "DISCREPANCY_FOUND",
-            "executive_summary": f"M.E.R.L.I.N. encountered an error while auditing output: {str(exc)}",
+            "audit_status": "AUDIT_DEFERRED",
+            "executive_summary": f"Audit deferred: {exc.reason}. Nothing was checked yet, so there are no findings. Quota should free up in about {minutes} min.",
             "metrics": reported_metrics,
-            "discrepancies": [str(exc)],
+            "discrepancies": [],
             "trends": [],
-            "next_steps": ["Check GEMINI_API_KEY in .env or ensure Ollama gemma4:e2b is running."],
+            "next_steps": ["Press Run audit later, or let the deferred-audit retry pick it up (needs MERLIN_AUTO_AUDIT=true)."],
             "python_verification_code": "",
             "plotly_chart": None,
         }
+    except Exception as exc:
+        # Any other provider/transport failure is an audit that did not happen, not a finding about the work.
+        print(f"[auditor] {sub_id}: audit call failed: {type(exc).__name__}: {exc}", flush=True)
+        parsed = _unverified_result(f"the audit call failed ({type(exc).__name__}).", reported_metrics)
+        parsed["next_steps"] = ["Check GEMINI_API_KEY in .env or ensure Ollama gemma4:e2b is running, then press Run audit."]
 
-    py_code = parsed.get("python_verification_code", "")
-    ok, py_out = run_verification_python(py_code)
-    status = parsed.get("audit_status", "UNVERIFIED")
-    discrepancies = parsed.get("discrepancies", [])
-    if not ok:
-        status = "DISCREPANCY_FOUND"
-        discrepancies.append(f"Python sandbox check flagged an error: {py_out}")
-
-    public_images = [{k: v for k, v in img.items() if k != "local_path"} for img in images]
+    if deferred_reason:
+        status, py_out, discrepancies = "AUDIT_DEFERRED", "", []
+    else:
+        py_code = parsed.get("python_verification_code", "")
+        ok, py_out = run_verification_python(py_code)
+        status = parsed.get("audit_status", "UNVERIFIED")
+        discrepancies = parsed.get("discrepancies", [])
+        if not ok:
+            status = "DISCREPANCY_FOUND"
+            discrepancies.append(f"Python sandbox check flagged an error: {py_out}")
 
     record = save_submission(
         {
@@ -351,6 +529,9 @@ async def process_submission(
             "plotly_chart": parsed.get("plotly_chart"),
             "images": public_images,
             "files": unpacked.get("files", []),
+            "is_test": is_test,
+            "content_hash": content_hash,
+            "context": context,
         }
     )
 
@@ -359,8 +540,40 @@ async def process_submission(
         sub_id,
         auditor_label,
         domain,
-        "AUDIT_COMPLETE",
-        f"Audit finished ({status}): {title}",
+        "AUDIT_DEFERRED" if deferred_reason else "AUDIT_COMPLETE",
+        f"{'Audit deferred' if deferred_reason else 'Audit finished'} ({status}): {title}",
         record,
     )
     return record
+
+
+async def deferred_retry_loop(event_cb: EventCallback = None):
+    """
+    Re-audits AUDIT_DEFERRED submissions, oldest first, a couple per tick, only while auto-audit is on and
+    at least one model is within its quota. Stops a tick at the first submission that defers again.
+    """
+    if not quota.AUTO_AUDIT_ENABLED:
+        return
+    while True:
+        await asyncio.sleep(quota.DEFERRED_RETRY_SECONDS)
+        try:
+            chain = quota.build_chain(GEMINI_MODEL, gemini_client is not None, LOCAL_VISION_MODEL)
+            if not any(quota.budget.available(m.name) for m in chain):
+                continue
+            for record in list_deferred(quota.DEFERRED_MAX_PER_TICK):
+                result = await process_submission(
+                    sub_id=record["id"],
+                    source_agent=record["source_agent"],
+                    title=record["title"],
+                    summary=record["summary"],
+                    domain_hint=record["domain"],
+                    unpacked=rebuild_unpacked(record),
+                    reported_metrics=record["metrics"],
+                    event_cb=event_cb,
+                    is_test=record["is_test"],
+                    force=True,
+                )
+                if result["audit_status"] == "AUDIT_DEFERRED":
+                    break
+        except Exception as exc:
+            print(f"[auditor] deferred retry tick failed: {type(exc).__name__}: {exc}", flush=True)
