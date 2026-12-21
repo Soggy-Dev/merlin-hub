@@ -17,7 +17,7 @@ import {
   Users,
 } from "lucide-react";
 import MerlinChart from "@/components/MerlinChart";
-import RoundTableHud from "@/components/RoundTableHud";
+import RoundTableStage from "@/components/RoundTableStage";
 import { statusStyle } from "@/components/status";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
@@ -242,13 +242,13 @@ export default function MerlinDashboard() {
 
   return (
     <div
-      className="min-h-screen bg-[#060b14] text-slate-100 p-6"
+      className="min-h-screen bg-[#070605] text-slate-100 p-6"
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
     >
       {dragging && (
-        <div className="pointer-events-none fixed inset-3 z-50 flex items-center justify-center rounded-2xl border-2 border-dashed border-amber-400 bg-[#060b14]/80 text-amber-300 text-sm font-semibold">
+        <div className="pointer-events-none fixed inset-3 z-50 flex items-center justify-center rounded-2xl border-2 border-dashed border-amber-400 bg-[#070605]/80 text-amber-300 text-sm font-semibold">
           Drop files to add them to Manual Drop
         </div>
       )}
@@ -259,7 +259,7 @@ export default function MerlinDashboard() {
             <Compass className="h-5 w-5 text-amber-300" />
           </div>
           <div>
-            <h1 className="text-xl font-bold tracking-widest text-amber-300">M.E.R.L.I.N.</h1>
+            <h1 className="font-display text-xl font-bold tracking-[0.3em] text-amber-300">M.E.R.L.I.N.</h1>
             <p className="text-xs text-slate-400">
               Multi-agent Executive Reasoning, Logistics &amp; Intelligence Network • The Round Table
             </p>
@@ -297,7 +297,7 @@ export default function MerlinDashboard() {
       </header>
 
       {/* Live Telemetry Bar */}
-      <div className="max-w-7xl mx-auto mb-5 px-4 py-2.5 rounded-xl bg-[#0c1424] border border-slate-800 flex items-center justify-between gap-4 text-xs">
+      <div className="max-w-7xl mx-auto mb-5 px-4 py-2.5 rounded-xl bg-[#100d0a] border border-slate-800 flex items-center justify-between gap-4 text-xs">
         <span className="text-slate-300 truncate font-mono">{liveStatus}</span>
         <div className="flex gap-1.5 shrink-0">
           {(["ALL", "AEROSPACE", "APPAREL"] as const).map((tab) => (
@@ -332,7 +332,7 @@ export default function MerlinDashboard() {
           <select
             value={testView}
             onChange={(e) => setTestView(e.target.value as TestView)}
-            className="bg-[#070c17] border border-slate-700 rounded px-1.5 py-0.5"
+            className="bg-[#0b0907] border border-slate-700 rounded px-1.5 py-0.5"
           >
             <option value="hide">Hidden</option>
             <option value="show">Shown with real runs</option>
@@ -341,7 +341,7 @@ export default function MerlinDashboard() {
         </label>
         <label className="flex items-center gap-1.5 cursor-pointer">
           <input type="checkbox" checked={showHud} onChange={(e) => setShowHud(e.target.checked)} />
-          3D HUD
+          3D hall
         </label>
         <label className="flex items-center gap-1.5 cursor-pointer">
           <input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} />
@@ -353,13 +353,13 @@ export default function MerlinDashboard() {
       {showManualUpload && (
         <form
           onSubmit={handleManualSubmit}
-          className="max-w-7xl mx-auto mb-6 p-4 rounded-2xl bg-[#0c1424] border border-amber-400/40 space-y-3"
+          className="max-w-7xl mx-auto mb-6 p-4 rounded-2xl bg-[#100d0a] border border-amber-400/40 space-y-3"
         >
           <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
             <select
               value={agent}
               onChange={(e) => setAgent(e.target.value)}
-              className="bg-[#070c17] border border-slate-700 rounded-xl px-3 py-2 text-sm"
+              className="bg-[#0b0907] border border-slate-700 rounded-xl px-3 py-2 text-sm"
             >
               <option value="CLAUDE">Round Table: Claude</option>
               <option value="CHATGPT">Round Table: ChatGPT</option>
@@ -371,7 +371,7 @@ export default function MerlinDashboard() {
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder="Title (e.g. CFD Run 14 Results)"
-              className="sm:col-span-3 bg-[#070c17] border border-slate-700 rounded-xl px-3 py-2 text-sm"
+              className="sm:col-span-3 bg-[#0b0907] border border-slate-700 rounded-xl px-3 py-2 text-sm"
             />
           </div>
           <textarea
@@ -379,7 +379,7 @@ export default function MerlinDashboard() {
             onChange={(e) => setSummary(e.target.value)}
             rows={2}
             placeholder="Paste summary or report notes..."
-            className="w-full bg-[#070c17] border border-slate-700 rounded-xl px-3 py-2 text-sm"
+            className="w-full bg-[#0b0907] border border-slate-700 rounded-xl px-3 py-2 text-sm"
           />
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -419,14 +419,14 @@ export default function MerlinDashboard() {
 
       {showHud && (
         <div className="max-w-7xl mx-auto mb-6">
-          <RoundTableHud items={filtered} activeId={active?.id ?? null} onSelect={setSelectedId} />
+          <RoundTableStage items={filtered} activeId={active?.id ?? null} onSelect={setSelectedId} />
         </div>
       )}
 
       {/* Main Split Grid */}
       <main className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Left: The Round Table Feed */}
-        <section className="lg:col-span-4 bg-[#0c1424] border border-slate-800 rounded-2xl p-4 flex flex-col h-[760px]">
+        <section className="lg:col-span-4 relic-panel p-4 flex flex-col h-[760px]">
           <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-300 mb-3 flex items-center gap-2">
             <Users className="h-4 w-4 text-amber-300" /> The Round Table ({filtered.length})
           </h2>
@@ -448,7 +448,7 @@ export default function MerlinDashboard() {
                   className={`w-full text-left p-3.5 rounded-xl border transition space-y-1.5 ${
                     active?.id === item.id
                       ? "bg-slate-800/80 border-amber-400/60"
-                      : "bg-[#070c17] border-slate-800/80 hover:border-slate-700"
+                      : "bg-[#0b0907] border-slate-800/80 hover:border-slate-700"
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
@@ -476,7 +476,7 @@ export default function MerlinDashboard() {
         </section>
 
         {/* Right: M.E.R.L.I.N. Executive Counsel & Audit */}
-        <section className="lg:col-span-8 bg-[#0c1424] border border-slate-800 rounded-2xl p-5 flex flex-col h-[760px] overflow-y-auto space-y-5">
+        <section className="lg:col-span-8 relic-panel p-5 flex flex-col h-[760px] overflow-y-auto space-y-5">
           {!active ? (
             <div className="flex-1 flex flex-col items-center justify-center text-slate-500 text-sm text-center px-8">
               <ShieldCheck className="h-10 w-10 mb-3 opacity-30" />
@@ -543,7 +543,7 @@ export default function MerlinDashboard() {
               </div>
 
               {/* Executive Counsel */}
-              <div className="bg-[#070c17] border border-slate-800 rounded-xl p-4">
+              <div className="bg-[#0b0907] border border-slate-800 rounded-xl p-4">
                 <h3 className="text-xs uppercase tracking-wider text-amber-300 mb-2">M.E.R.L.I.N. Executive Counsel</h3>
                 <p className="text-sm leading-relaxed text-slate-200 whitespace-pre-wrap">{active.executive_summary}</p>
               </div>
@@ -573,7 +573,7 @@ export default function MerlinDashboard() {
               {/* Trends & Human-in-the-Loop Next Steps */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {active.trends && active.trends.length > 0 && (
-                  <div className="bg-[#070c17] border border-slate-800 rounded-xl p-4">
+                  <div className="bg-[#0b0907] border border-slate-800 rounded-xl p-4">
                     <h3 className="text-xs uppercase tracking-wider text-cyan-300 mb-2 flex items-center gap-1.5">
                       <TrendingUp className="h-3.5 w-3.5" /> Trends Across Runs
                     </h3>
@@ -586,7 +586,7 @@ export default function MerlinDashboard() {
                 )}
 
                 {active.next_steps && active.next_steps.length > 0 && (
-                  <div className="bg-[#070c17] border border-slate-800 rounded-xl p-4">
+                  <div className="bg-[#0b0907] border border-slate-800 rounded-xl p-4">
                     <h3 className="text-xs uppercase tracking-wider text-emerald-300 mb-2 flex items-center gap-1.5">
                       <ArrowRight className="h-3.5 w-3.5" /> Suggested Next Steps (Your Call)
                     </h3>
@@ -601,7 +601,7 @@ export default function MerlinDashboard() {
 
               {/* Unpacked Visuals */}
               {active.images && active.images.length > 0 && (
-                <div className="bg-[#070c17] border border-slate-800 rounded-xl p-4">
+                <div className="bg-[#0b0907] border border-slate-800 rounded-xl p-4">
                   <h3 className="text-xs uppercase tracking-wider text-slate-400 mb-3">
                     Unpacked Visual Artifacts ({active.images.length})
                   </h3>
@@ -630,7 +630,7 @@ export default function MerlinDashboard() {
 
               {/* Python Sandbox Math Verification */}
               {active.python_verification_output && (
-                <div className="bg-[#070c17] border border-slate-800 rounded-xl p-4">
+                <div className="bg-[#0b0907] border border-slate-800 rounded-xl p-4">
                   <h3 className="text-xs uppercase tracking-wider text-slate-400 mb-2">Python Sandbox Verification</h3>
                   <pre className="text-xs font-mono text-emerald-300 whitespace-pre-wrap overflow-x-auto">
                     {active.python_verification_output}

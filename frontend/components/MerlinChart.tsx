@@ -20,8 +20,8 @@ export default function MerlinChart({ spec }: MerlinChartProps) {
       if (cancelled || !containerRef.current) return;
 
       const mergedLayout = {
-        paper_bgcolor: "#0a0f1c",
-        plot_bgcolor: "#0a0f1c",
+        paper_bgcolor: "#0b0907",
+        plot_bgcolor: "#0b0907",
         font: { color: "#cbd5e1" },
         margin: { t: 40, r: 20, b: 45, l: 55 },
         autosize: true,
@@ -40,7 +40,7 @@ export default function MerlinChart({ spec }: MerlinChartProps) {
   }, [spec]);
 
   return (
-    <div className="w-full rounded-xl border border-slate-800 bg-[#0a0f1c] p-3">
+    <div className="w-full rounded-xl border border-slate-800 bg-[#0b0907] p-3">
       <div ref={containerRef} className="w-full h-[350px]" />
     </div>
   );

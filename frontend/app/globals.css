@@ -108,3 +108,121 @@ body {
     animation: none;
   }
 }
+
+/* ===== Arthurian relic theme: stone, brass, rose gold, with a cold sci-fi core ===== */
+body {
+  background:
+    radial-gradient(ellipse at 50% -10%, rgba(185, 138, 78, 0.10), transparent 55%),
+    radial-gradient(ellipse at 50% 120%, rgba(94, 230, 255, 0.05), transparent 50%),
+    #070605;
+}
+.font-display {
+  font-family: var(--font-display), Georgia, serif;
+}
+
+/* Brass-framed panel with corner studs */
+.relic-panel {
+  position: relative;
+  background: linear-gradient(180deg, rgba(22, 18, 13, 0.92), rgba(12, 10, 8, 0.96));
+  border: 1px solid #4a3a24;
+  border-radius: 3px;
+  box-shadow: 0 0 0 1px #0b0907, 0 0 0 2px rgba(185, 138, 78, 0.22), 0 12px 40px rgba(0, 0, 0, 0.55);
+}
+.relic-panel::before,
+.relic-panel::after {
+  content: "";
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  border: 2px solid #b98a4e;
+  pointer-events: none;
+  z-index: 5;
+}
+.relic-panel::before {
+  top: -2px;
+  left: -2px;
+  border-right: 0;
+  border-bottom: 0;
+}
+.relic-panel::after {
+  bottom: -2px;
+  right: -2px;
+  border-left: 0;
+  border-top: 0;
+}
+
+/* 3D scene labels (drei <Html>) */
+.scene-label {
+  font-family: var(--font-display), serif;
+  font-size: 15px;
+  letter-spacing: 0.22em;
+  color: #e3bb86;
+  padding: 3px 12px;
+  border: 1px solid rgba(185, 138, 78, 0.6);
+  background: rgba(8, 6, 4, 0.8);
+  white-space: nowrap;
+  user-select: none;
+}
+.scene-label b {
+  color: #5ee6ff;
+  margin-left: 6px;
+}
+
+/* Custom cursor: hides the system pointer only after the first mouse move on a fine pointer */
+body.has-cursor,
+body.has-cursor * {
+  cursor: none !important;
+}
+.relic-cursor-ring,
+.relic-cursor-dot {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 200;
+  pointer-events: none;
+  will-change: transform;
+}
+.relic-cursor-ring {
+  width: 34px;
+  height: 34px;
+  border: 1.5px solid rgba(207, 154, 94, 0.9);
+  box-shadow: 0 0 12px rgba(94, 230, 255, 0.25), inset 0 0 8px rgba(94, 230, 255, 0.12);
+  mix-blend-mode: normal;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.relic-cursor-dot {
+  width: 4px;
+  height: 4px;
+  background: #5ee6ff;
+  box-shadow: 0 0 8px #5ee6ff;
+  border-radius: 9999px;
+}
+body.cursor-hot .relic-cursor-ring {
+  border-color: #5ee6ff;
+  box-shadow: 0 0 18px rgba(94, 230, 255, 0.55), inset 0 0 10px rgba(94, 230, 255, 0.25);
+}
+body:not(.has-cursor) .relic-cursor-ring,
+body:not(.has-cursor) .relic-cursor-dot {
+  display: none;
+}
+
+/* Boot intro orb */
+.boot-orb {
+  width: 64px;
+  height: 64px;
+  border-radius: 9999px;
+  background: radial-gradient(circle at 35% 30%, #ffffff, #5ee6ff 45%, #0a5a70 100%);
+  box-shadow: 0 0 60px 12px rgba(94, 230, 255, 0.45);
+  animation: boot-pulse 1.6s ease-in-out infinite;
+}
+@keyframes boot-pulse {
+  50% {
+    transform: scale(1.12);
+    box-shadow: 0 0 90px 20px rgba(94, 230, 255, 0.6);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .boot-orb {
+    animation: none;
+  }
+}
