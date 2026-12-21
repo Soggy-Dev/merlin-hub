@@ -3,21 +3,17 @@
 Responses carry metadata only: names, SHA-256 hashes, sizes and URIs. File bytes (images, STEP files, ZIPs)
 and Plotly chart JSON are never inlined.
 """
-import hashlib
-import json
-import os
 import re
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List
 
-from db import HandoffRow, ack_handoff, get_latest_handoff, get_submission, list_submissions
-from unpacker import UPLOAD_ROOT
+from artifacts import path_for
+from db import ack_handoff, get_latest_handoff, get_submission, list_submissions
 
 DIVISIONS = ("AEROSPACE", "APPAREL")
 _HEX = re.compile(r"^[0-9a-fA-F]+$")
 _AGENT = re.compile(r"^[A-Za-z0-9_.-]{1,32}$")
 _ID = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 MAX_LIST = 50
-_hash_cache: Dict[Tuple[str, float, int], str] = {}
 
 
 def _tool(name: str, description: str, properties: Dict[str, Any], required: List[str], read_only: bool) -> Dict[str, Any]:
@@ -51,7 +47,7 @@ READ_TOOLS: List[Dict[str, Any]] = [
     ),
     _tool(
         "get_latest_handoff",
-        "Get the most recent release hand-off for a division: commit, manifest hash, artifact hashes/sizes/URIs and who has acknowledged it.",
+        "Get the active release hand-off for a division: commit, manifest hash, artifact hashes/sizes/URIs, raw script paths and who has acknowledged it. is_test marks a test release, not real engineering data.",
         {"division": {"type": "string", "enum": list(DIVISIONS)}},
         ["division"],
         True,
@@ -70,25 +66,6 @@ READ_TOOLS: List[Dict[str, Any]] = [
     ),
 ]
 READ_TOOL_NAMES = {t["name"] for t in READ_TOOLS}
-
-
-def artifact_info(name: str, uri: str) -> Dict[str, Any]:
-    """Name, size and SHA-256 of a stored upload. The file itself is never read into the response."""
-    info: Dict[str, Any] = {"name": name, "uri": uri, "size_bytes": None, "sha256": None}
-    rel = str(uri).removeprefix("/uploads/")
-    path = os.path.abspath(os.path.join(UPLOAD_ROOT, rel))
-    if not path.startswith(UPLOAD_ROOT + os.sep) or not os.path.isfile(path):
-        return info
-    stat = os.stat(path)
-    key = (path, stat.st_mtime, stat.st_size)
-    if key not in _hash_cache:
-        digest = hashlib.sha256()
-        with open(path, "rb") as f:
-            for chunk in iter(lambda: f.read(1 << 20), b""):
-                digest.update(chunk)
-        _hash_cache[key] = digest.hexdigest()
-    info.update(size_bytes=stat.st_size, sha256=_hash_cache[key])
-    return info
 
 
 def _brief(item: Dict[str, Any]) -> Dict[str, Any]:
@@ -119,13 +96,17 @@ def _detail(item: Dict[str, Any]) -> Dict[str, Any]:
         next_steps=item["next_steps"],
         files=item["files"],
         has_chart=bool(item["plotly_chart"]),  # chart JSON is omitted
-        artifacts=[artifact_info(img.get("filename", ""), img.get("url", "")) for img in item["images"]],
+        artifacts=item["artifacts"],
     )
     return out
 
 
 def _handoff_view(row: Dict[str, Any]) -> Dict[str, Any]:
-    return row  # already metadata-only: hashes, sizes, URIs
+    """Metadata only: hashes, sizes, URIs. available=False means a file listed here is no longer on disk."""
+    artifacts = [
+        {**a, "available": None if a.get("storage") == "external" else path_for(a["uri"]) is not None} for a in row["artifacts"]
+    ]
+    return {**row, "file_count": len(artifacts), "artifacts": artifacts}
 
 
 class ToolError(Exception):

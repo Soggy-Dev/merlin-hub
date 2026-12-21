@@ -40,6 +40,20 @@
                     "enum": ["AEROSPACE", "APPAREL"],
                     "description": "Optional domain tag"
                   },
+                  "files": {
+                    "type": "array",
+                    "maxItems": 20,
+                    "description": "Raw scripts, logs and small text files, complete and never shortened. STEP files cannot be sent here.",
+                    "items": {
+                      "type": "object",
+                      "required": ["name", "content"],
+                      "properties": {
+                        "name": { "type": "string" },
+                        "content": { "type": "string" },
+                        "encoding": { "type": "string", "enum": ["utf-8", "base64"], "default": "utf-8" }
+                      }
+                    }
+                  },
                   "metrics": {
                     "type": "array",
                     "items": {

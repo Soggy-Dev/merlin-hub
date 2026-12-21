@@ -14,7 +14,7 @@ from merlin_mcp import _post_multipart
 
 def main():
     parser = argparse.ArgumentParser(description="Push finished work directly into The Round Table (M.E.R.L.I.N.)")
-    parser.add_argument("--agent", default="CHATGPT", choices=["CLAUDE", "CHATGPT", "CODEX", "USER"])
+    parser.add_argument("--agent", required=True, choices=["CLAUDE", "CHATGPT", "CODEX", "USER"])
     parser.add_argument("--title", required=True)
     parser.add_argument("--summary", default="")
     parser.add_argument("--domain", default=None, choices=["AEROSPACE", "APPAREL"])

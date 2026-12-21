@@ -7,6 +7,23 @@ inbox/*
 !inbox/.gitkeep
 uploads/*
 !uploads/.gitkeep
+handoffs/*
+!handoffs/.gitkeep
+
+# CAD and mesh binaries: keep them in handoffs/ or a GitHub release. If one must be versioned,
+# "git add -f" stores it through Git LFS (.gitattributes).
+*.step
+*.stp
+*.iges
+*.igs
+*.stl
+*.x_t
+*.x_b
+*.sldprt
+*.sldasm
+*.msh
+*.cas.h5
+*.dat.h5
 
 # Python
 __pycache__/

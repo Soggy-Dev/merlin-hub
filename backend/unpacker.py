@@ -2,12 +2,12 @@ import json
 import os
 import re
 import uuid
-import zipfile
 from typing import Any, Dict, List, Tuple
 
 import pandas as pd
 
-UPLOAD_ROOT = os.path.abspath(os.getenv("UPLOAD_ROOT", "/app/uploads"))
+from artifacts import UPLOAD_ROOT, describe, extract_zip, uri_for
+
 os.makedirs(UPLOAD_ROOT, exist_ok=True)
 
 IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".webp")
@@ -59,6 +59,7 @@ def unpack_submission_files(
     os.makedirs(sub_dir, exist_ok=True)
 
     saved_paths: List[Tuple[str, str]] = []
+    archives: List[Tuple[str, str]] = []  # original ZIPs: stored and listed as artifacts next to their contents
 
     for orig_name, content in raw_files:
         clean = safe_filename(orig_name)
@@ -68,29 +69,27 @@ def unpack_submission_files(
 
         if clean.lower().endswith(".zip"):
             extract_dir = os.path.join(sub_dir, f"zip_{uuid.uuid4().hex[:6]}")
-            os.makedirs(extract_dir, exist_ok=True)
             try:
-                with zipfile.ZipFile(dest, "r") as zf:
-                    for member in zf.infolist():
-                        if member.is_dir() or "__MACOSX" in member.filename:
-                            continue
-                        member_clean = safe_filename(member.filename)
-                        out_path = os.path.join(extract_dir, member_clean)
-                        with zf.open(member) as src, open(out_path, "wb") as out:
-                            out.write(src.read())
-                        saved_paths.append((member.filename, out_path))
-            except Exception:
+                saved_paths.extend(extract_zip(dest, extract_dir))
+                archives.append((orig_name, dest))
+            except Exception as exc:
+                print(f"[unpacker] {orig_name} stored without unpacking: {type(exc).__name__}: {exc}", flush=True)
                 saved_paths.append((orig_name, dest))
         else:
             saved_paths.append((orig_name, dest))
 
+    return {**catalog(saved_paths, source_agent), "artifacts": [describe(n, p) for n, p in saved_paths + archives]}
+
+
+def catalog(saved_paths: List[Tuple[str, str]], source_agent: str) -> Dict[str, Any]:
+    """Reads what an audit can use (CSV stats, text excerpts, images) from files already on disk."""
     images: List[Dict[str, Any]] = []
     csv_summaries: List[Dict[str, Any]] = []
     text_excerpts: List[Dict[str, str]] = []
     file_manifest: List[str] = []
 
     for display_name, abs_path in saved_paths:
-        rel_url = "/uploads/" + os.path.relpath(abs_path, UPLOAD_ROOT).replace("\\", "/")
+        rel_url = uri_for(abs_path)
         file_manifest.append(display_name)
         lower = abs_path.lower()
 

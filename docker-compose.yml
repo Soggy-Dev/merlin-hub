@@ -27,6 +27,7 @@ services:
       - DATABASE_URL=postgresql://merlin:CHANGE_ME@postgres:5432/merlin_hub
       - UPLOAD_ROOT=/app/uploads
       - INBOX_ROOT=/app/inbox
+      - HANDOFF_ROOT=/app/handoffs
       # Audit gating. MERLIN_AUTO_AUDIT=false (default) saves submissions as AUDIT_DEFERRED without calling any LLM.
       - MERLIN_AUTO_AUDIT=${MERLIN_AUTO_AUDIT:-false}
       - GEMINI_FALLBACK_MODELS=${GEMINI_FALLBACK_MODELS:-gemini-3.1-flash-lite,gemma-4-26b-it,gemma-4-31b-it}
@@ -34,6 +35,7 @@ services:
     volumes:
       - ./uploads:/app/uploads
       - ./inbox:/app/inbox
+      - ./handoffs:/app/handoffs
     depends_on:
       postgres:
         condition: service_healthy
@@ -58,13 +60,14 @@ services:
     profiles: ["tunnel"]
     environment:
       - MERLIN_MCP_TOKEN=${MERLIN_MCP_TOKEN:-}
+      - MERLIN_MCP_CLAUDE_TOKEN=${MERLIN_MCP_CLAUDE_TOKEN:-}
       - MERLIN_MCP_GEMINI_TOKEN=${MERLIN_MCP_GEMINI_TOKEN:-}
     volumes:
       - ./gateway/templates:/etc/nginx/templates:ro
     entrypoint:
       - /bin/sh
       - -c
-      - 'test $${#MERLIN_MCP_TOKEN} -ge 32 || { echo "Set MERLIN_MCP_TOKEN (32+ chars) in .env"; exit 1; }; test $${#MERLIN_MCP_GEMINI_TOKEN} -ge 32 || { echo "Set MERLIN_MCP_GEMINI_TOKEN (32+ chars) in .env"; exit 1; }; test "$$MERLIN_MCP_TOKEN" != "$$MERLIN_MCP_GEMINI_TOKEN" || { echo "The two MCP tokens must differ"; exit 1; }; exec /docker-entrypoint.sh nginx -g "daemon off;"'
+      - 'test $${#MERLIN_MCP_TOKEN} -ge 32 || { echo "Set MERLIN_MCP_TOKEN (32+ chars) in .env"; exit 1; }; test $${#MERLIN_MCP_GEMINI_TOKEN} -ge 32 || { echo "Set MERLIN_MCP_GEMINI_TOKEN (32+ chars) in .env"; exit 1; }; test $${#MERLIN_MCP_CLAUDE_TOKEN} -ge 32 || { echo "Set MERLIN_MCP_CLAUDE_TOKEN (32+ chars) in .env"; exit 1; }; test "$$MERLIN_MCP_TOKEN" != "$$MERLIN_MCP_GEMINI_TOKEN" && test "$$MERLIN_MCP_TOKEN" != "$$MERLIN_MCP_CLAUDE_TOKEN" && test "$$MERLIN_MCP_CLAUDE_TOKEN" != "$$MERLIN_MCP_GEMINI_TOKEN" || { echo "The three MCP tokens must differ"; exit 1; }; exec /docker-entrypoint.sh nginx -g "daemon off;"'
     depends_on:
       - backend
 

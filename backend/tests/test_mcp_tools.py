@@ -3,10 +3,12 @@ import os
 import sys
 import tempfile
 import unittest
+import zipfile
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import artifacts  # noqa: E402
 import mcp_tools  # noqa: E402
 
 
@@ -15,15 +17,33 @@ class ArtifactTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             os.makedirs(os.path.join(root, "abc"))
             data = b"STEP-DATA" * 1000
-            with open(os.path.join(root, "abc", "part.step"), "wb") as f:
+            path = os.path.join(root, "abc", "pod v2.step")
+            with open(path, "wb") as f:
                 f.write(data)
-            with mock.patch.object(mcp_tools, "UPLOAD_ROOT", os.path.abspath(root)):
-                info = mcp_tools.artifact_info("part.step", "/uploads/abc/part.step")
+            with mock.patch.object(artifacts, "UPLOAD_ROOT", os.path.abspath(root)):
+                info = artifacts.describe("pod v2.step", path)
                 self.assertEqual(info["sha256"], hashlib.sha256(data).hexdigest())
                 self.assertEqual(info["size_bytes"], len(data))
-                self.assertEqual(set(info), {"name", "uri", "size_bytes", "sha256"})
-                escaped = mcp_tools.artifact_info("x", "/uploads/../../etc/passwd")
-                self.assertIsNone(escaped["sha256"])  # path traversal is not followed
+                self.assertEqual(set(info), {"name", "uri", "size_bytes", "sha256", "kind"})
+                self.assertEqual(info["uri"], "/uploads/abc/pod%20v2.step")
+                self.assertEqual(artifacts.path_for(info["uri"]), path)
+                self.assertIsNone(artifacts.path_for("/uploads/../../etc/passwd"))  # path traversal is not followed
+                self.assertIsNone(artifacts.path_for("/uploads/%2e%2e/%2e%2e/etc/passwd"))
+
+    def test_zip_keeps_same_named_scripts_and_refuses_escapes(self):
+        with tempfile.TemporaryDirectory() as root:
+            good, bad = os.path.join(root, "good.zip"), os.path.join(root, "bad.zip")
+            with zipfile.ZipFile(good, "w") as z:
+                z.writestr("a/run.py", "one")
+                z.writestr("b/run.py", "two")
+            out = artifacts.extract_zip(good, os.path.join(root, "out"))
+            self.assertEqual(sorted(open(p).read() for _, p in out), ["one", "two"])
+            with zipfile.ZipFile(bad, "w") as z:
+                z.writestr("ok.txt", "x")
+                z.writestr("../evil.txt", "x")
+            with self.assertRaises(ValueError):
+                artifacts.extract_zip(bad, os.path.join(root, "out2"))
+            self.assertFalse(os.path.exists(os.path.join(root, "out2")))
 
 
 class ValidationTests(unittest.TestCase):

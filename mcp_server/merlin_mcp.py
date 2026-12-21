@@ -18,6 +18,10 @@ MERLIN_SECRET = os.getenv("MERLIN_INGEST_SECRET", "")
 
 
 def _post_multipart(fields: dict, file_paths: list) -> dict:
+    missing = [p for p in file_paths or [] if not p or not os.path.isfile(p)]
+    if missing:  # sending the entry without them would store file_count 0 and look like success
+        raise FileNotFoundError(f"Nothing was submitted. Not found: {', '.join(map(str, missing))}")
+
     boundary = f"----MerlinMCP{uuid.uuid4().hex}"
     body = bytearray()
 
@@ -29,8 +33,6 @@ def _post_multipart(fields: dict, file_paths: list) -> dict:
         body.extend(f"{val}\r\n".encode("utf-8"))
 
     for path in file_paths or []:
-        if not path or not os.path.isfile(path):
-            continue
         fname = os.path.basename(path)
         mime = mimetypes.guess_type(path)[0] or "application/octet-stream"
         with open(path, "rb") as f:
@@ -48,7 +50,7 @@ def _post_multipart(fields: dict, file_paths: list) -> dict:
         headers["X-Merlin-Secret"] = MERLIN_SECRET
 
     req = urllib.request.Request(MERLIN_URL, data=bytes(body), headers=headers, method="POST")
-    with urllib.request.urlopen(req, timeout=30) as resp:
+    with urllib.request.urlopen(req, timeout=300) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
 
@@ -78,7 +80,7 @@ TOOLS = [
                 "file_paths": {
                     "type": "array",
                     "items": {"type": "string"},
-                    "description": "Absolute local paths to finished ZIPs, CSVs, Markdown reports, or PNG charts",
+                    "description": "Absolute local paths to the raw scripts, ZIPs, CSVs, STEP files, reports or charts. Every path must exist.",
                 },
                 "metrics": {
                     "type": "array",
@@ -168,7 +170,7 @@ def main():
                         "content": [
                             {
                                 "type": "text",
-                                "text": f"Submitted to The Round Table in M.E.R.L.I.N. (ID: {res.get('submission_id')}). It is stored; the Chief Auditor runs it unless it is a test entry or auto-audit is paused.",
+                                "text": f"Submitted to The Round Table in M.E.R.L.I.N. (ID: {res.get('submission_id')}) with {res.get('file_count', 0)} file(s). It is stored; the Chief Auditor runs it unless it is a test entry or auto-audit is paused.",
                             }
                         ]
                     },
@@ -178,7 +180,7 @@ def main():
                     msg_id,
                     {
                         "isError": True,
-                        "content": [{"type": "text", "text": f"Failed to reach M.E.R.L.I.N. at {MERLIN_URL}: {exc}"}],
+                        "content": [{"type": "text", "text": str(exc) if isinstance(exc, FileNotFoundError) else f"Failed to reach M.E.R.L.I.N. at {MERLIN_URL}: {exc}"}],
                     },
                 )
         elif msg_id is not None:

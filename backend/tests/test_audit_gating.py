@@ -11,6 +11,9 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import httpx  # noqa: E402
+import openai  # noqa: E402
+
 import auditor  # noqa: E402
 import quota  # noqa: E402
 
@@ -63,6 +66,18 @@ class ClassificationTests(unittest.TestCase):
         exc = FakeAPIError(503, "This model is currently overloaded")
         self.assertTrue(quota.is_transient_provider_error(exc))
         self.assertFalse(quota.is_quota_error(exc))
+
+    def test_timeouts_and_dropped_connections_are_transient(self):
+        request = httpx.Request("POST", "https://example.com")
+        for exc in (
+            openai.APITimeoutError(request=request),
+            openai.APIConnectionError(request=request),
+            httpx.ReadTimeout("slow"),
+            TimeoutError(),
+            FakeAPIError(408, "request timeout"),
+        ):
+            self.assertTrue(quota.is_transient_provider_error(exc), repr(exc))
+        self.assertFalse(quota.is_transient_provider_error(FakeAPIError(401, "bad key")))
 
     def test_retry_after_parsing(self):
         self.assertEqual(quota.retry_after_seconds(FakeAPIError(429, "x", {"retry-after": "12"})), 12.0)

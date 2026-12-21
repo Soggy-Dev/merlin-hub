@@ -42,6 +42,7 @@ class SubmissionRow(Base):
     is_test = Column(Boolean, nullable=False, default=False, server_default="false")
     is_baseline = Column(Boolean, nullable=False, default=False, server_default="false")  # one per domain
     content_hash = Column(String(64), index=True)  # duplicate-drop detection
+    artifacts_json = Column(Text, default="[]")  # [{name, size_bytes, sha256, uri, kind}] for every stored file
     context_json = Column(Text, default="{}")  # CSV stats + text excerpts, kept so an audit can be re-run later
 
     def to_dict(self) -> Dict[str, Any]:
@@ -63,6 +64,7 @@ class SubmissionRow(Base):
             "plotly_chart": json.loads(self.plotly_chart_json or "null"),
             "images": json.loads(self.images_json or "[]"),
             "files": json.loads(self.files_json or "[]"),
+            "artifacts": json.loads(self.artifacts_json or "[]"),
             "archived": self.archived,
             "is_test": self.is_test,
             "is_baseline": self.is_baseline,
@@ -91,6 +93,13 @@ class HandoffRow(Base):
     manifest_sha256 = Column(String(64), nullable=False)
     artifacts_json = Column(Text, default="[]")  # metadata only: [{name, sha256, size_bytes, uri}]
     acks_json = Column(Text, default="[]")
+    revision = Column(String(64))
+    run_id = Column(String(64))
+    iteration_id = Column(String(128))
+    manifest_uri = Column(Text)
+    submission_id = Column(String(32))
+    is_test = Column(Boolean, nullable=False, default=False, server_default="false")
+    is_active = Column(Boolean, nullable=False, default=False, server_default="false")  # at most one per division
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -103,6 +112,13 @@ class HandoffRow(Base):
             "manifest_sha256": self.manifest_sha256,
             "artifacts": json.loads(self.artifacts_json or "[]"),
             "acks": json.loads(self.acks_json or "[]"),
+            "revision": self.revision,
+            "run_id": self.run_id,
+            "iteration_id": self.iteration_id,
+            "manifest_uri": self.manifest_uri,
+            "submission_id": self.submission_id,
+            "is_test": self.is_test,
+            "is_active": self.is_active,
         }
 
 
@@ -115,6 +131,50 @@ def init_db():
         conn.execute(text("ALTER TABLE submissions ADD COLUMN IF NOT EXISTS content_hash VARCHAR(64)"))
         conn.execute(text("ALTER TABLE submissions ADD COLUMN IF NOT EXISTS context_json TEXT DEFAULT '{}'"))
         conn.execute(text("CREATE INDEX IF NOT EXISTS ix_submissions_content_hash ON submissions (content_hash)"))
+        conn.execute(text("ALTER TABLE submissions ADD COLUMN IF NOT EXISTS artifacts_json TEXT DEFAULT '[]'"))
+        for column, kind in (
+            ("revision", "VARCHAR(64)"),
+            ("run_id", "VARCHAR(64)"),
+            ("iteration_id", "VARCHAR(128)"),
+            ("manifest_uri", "TEXT"),
+            ("submission_id", "VARCHAR(32)"),
+            ("is_test", "BOOLEAN NOT NULL DEFAULT FALSE"),
+        ):
+            conn.execute(text(f"ALTER TABLE handoffs ADD COLUMN IF NOT EXISTS {column} {kind}"))
+        had_active = conn.execute(
+            text("SELECT 1 FROM information_schema.columns WHERE table_name = 'handoffs' AND column_name = 'is_active'")
+        ).first()
+        if not had_active:  # first upgrade: the newest hand-off per division was the current one until now
+            conn.execute(text("ALTER TABLE handoffs ADD COLUMN is_active BOOLEAN NOT NULL DEFAULT FALSE"))
+            conn.execute(
+                text(
+                    "UPDATE handoffs SET is_active = TRUE WHERE id IN "
+                    "(SELECT DISTINCT ON (division) id FROM handoffs ORDER BY division, created_at DESC)"
+                )
+            )
+        conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ux_handoffs_active ON handoffs (division) WHERE is_active"))
+        conn.execute(
+            text("CREATE UNIQUE INDEX IF NOT EXISTS ux_handoffs_run ON handoffs (revision, run_id) WHERE revision IS NOT NULL")
+        )
+
+
+def backfill_artifacts(scan) -> int:
+    """Records name/size/hash/uri for entries that stored files before artifacts were tracked. scan(sub_id) -> artifacts."""
+    db = SessionLocal()
+    try:
+        rows = db.query(SubmissionRow).filter(SubmissionRow.files_json != "[]").all()
+        count = 0
+        for row in rows:
+            if json.loads(row.artifacts_json or "[]"):
+                continue
+            found = scan(row.id)
+            if found:
+                row.artifacts_json = json.dumps(found)
+                count += 1
+        db.commit()
+        return count
+    finally:
+        db.close()
 
 
 def save_submission(data: Dict[str, Any]) -> Dict[str, Any]:
@@ -149,6 +209,8 @@ def save_submission(data: Dict[str, Any]) -> Dict[str, Any]:
         row.plotly_chart_json = json.dumps(data.get("plotly_chart"))
         row.images_json = json.dumps(data.get("images", []))
         row.files_json = json.dumps(data.get("files", []))
+        if data.get("artifacts"):  # a re-audit without them must never erase what was stored
+            row.artifacts_json = json.dumps(data["artifacts"])
 
         db.commit()
         db.refresh(row)
@@ -334,8 +396,12 @@ def archive_bulk(kind: str) -> int:
 
 
 def create_handoff(data: Dict[str, Any]) -> Dict[str, Any]:
+    """Stores a hand-off and makes it the active one for its division. Earlier hand-offs are kept as history."""
     db = SessionLocal()
     try:
+        # One publisher per division at a time, so two can never both become active.
+        db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:d))"), {"d": "handoff:" + data["division"]})
+        db.query(HandoffRow).filter(HandoffRow.division == data["division"], HandoffRow.is_active.is_(True)).update({"is_active": False})
         row = HandoffRow(
             id=data["id"],
             division=data["division"],
@@ -344,6 +410,13 @@ def create_handoff(data: Dict[str, Any]) -> Dict[str, Any]:
             commit_sha=data["commit_sha"],
             manifest_sha256=data["manifest_sha256"],
             artifacts_json=json.dumps(data.get("artifacts", [])),
+            revision=data.get("revision"),
+            run_id=data.get("run_id"),
+            iteration_id=data.get("iteration_id"),
+            manifest_uri=data.get("manifest_uri"),
+            submission_id=data.get("submission_id"),
+            is_test=bool(data.get("is_test")),
+            is_active=True,
         )
         db.add(row)
         db.commit()
@@ -357,9 +430,58 @@ def get_latest_handoff(division: str) -> Optional[Dict[str, Any]]:
     db = SessionLocal()
     try:
         row = (
-            db.query(HandoffRow).filter(HandoffRow.division == division).order_by(HandoffRow.created_at.desc()).first()
+            db.query(HandoffRow).filter(HandoffRow.division == division, HandoffRow.is_active.is_(True)).first()
         )
         return row.to_dict() if row else None
+    finally:
+        db.close()
+
+
+def find_handoff(revision: str, run_id: str) -> Optional[Dict[str, Any]]:
+    db = SessionLocal()
+    try:
+        row = db.query(HandoffRow).filter(HandoffRow.revision == revision, HandoffRow.run_id == run_id).first()
+        return row.to_dict() if row else None
+    finally:
+        db.close()
+
+
+def get_handoff(handoff_id: str) -> Optional[Dict[str, Any]]:
+    db = SessionLocal()
+    try:
+        row = db.query(HandoffRow).filter(HandoffRow.id == handoff_id).first()
+        return row.to_dict() if row else None
+    finally:
+        db.close()
+
+
+def list_handoffs(division: Optional[str] = None, limit: int = 100) -> List[Dict[str, Any]]:
+    """Iteration history, newest first."""
+    db = SessionLocal()
+    try:
+        q = db.query(HandoffRow)
+        if division:
+            q = q.filter(HandoffRow.division == division)
+        return [r.to_dict() for r in q.order_by(HandoffRow.created_at.desc()).limit(limit).all()]
+    finally:
+        db.close()
+
+
+def set_handoff_active(handoff_id: str, active: bool) -> Optional[Dict[str, Any]]:
+    """Rolls back to an earlier hand-off (active=True) or withdraws the current one (active=False). Deletes nothing."""
+    db = SessionLocal()
+    try:
+        row = db.query(HandoffRow).filter(HandoffRow.id == handoff_id).first()
+        if not row:
+            return None
+        db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:d))"), {"d": "handoff:" + row.division})
+        if active:
+            db.query(HandoffRow).filter(HandoffRow.division == row.division, HandoffRow.id != row.id).update({"is_active": False})
+            db.flush()
+        row.is_active = active
+        db.commit()
+        db.refresh(row)
+        return row.to_dict()
     finally:
         db.close()
 

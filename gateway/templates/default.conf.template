@@ -1,6 +1,8 @@
 # Public entry point behind the tunnel. Only POST /mcp... is forwarded; every other path is 404.
-# Two secrets, two scopes (the X-Merlin-Mcp-Profile header is set here, overriding anything a client sends):
-#   MERLIN_MCP_TOKEN         full access  (ChatGPT / Claude: includes submit_to_merlin)   POST /mcp/<token>
+# One secret per agent. X-Merlin-Mcp-Profile (scope) and X-Merlin-Mcp-Agent (who submitted) are set here from the
+# token used, overriding anything a client sends:
+#   MERLIN_MCP_TOKEN         full access  (ChatGPT: includes submit_to_merlin)            POST /mcp/<token>
+#   MERLIN_MCP_CLAUDE_TOKEN  full access  (Claude: includes submit_to_merlin)             POST /mcp/<token>
 #   MERLIN_MCP_GEMINI_TOKEN  read-only    (Gemini: list/get/handoff/ack, no submit)        POST /mcp/<token>
 #                                                          or  POST /mcp  with  Authorization: Bearer <token>
 limit_req_zone $binary_remote_addr zone=mcp_rl:1m rate=10r/s;
@@ -22,6 +24,20 @@ server {
         proxy_set_header Connection "";
         proxy_set_header Authorization "";
         proxy_set_header X-Merlin-Mcp-Profile "full";
+        proxy_set_header X-Merlin-Mcp-Agent "CHATGPT";
+        proxy_read_timeout 60s;
+        proxy_pass $backend/mcp;
+    }
+
+    location = /mcp/${MERLIN_MCP_CLAUDE_TOKEN} {
+        if ($request_method != POST) { return 405; }
+        limit_req zone=mcp_rl burst=20 nodelay;
+        set $backend http://backend:8000;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Authorization "";
+        proxy_set_header X-Merlin-Mcp-Profile "full";
+        proxy_set_header X-Merlin-Mcp-Agent "CLAUDE";
         proxy_read_timeout 60s;
         proxy_pass $backend/mcp;
     }
@@ -34,6 +50,7 @@ server {
         proxy_set_header Connection "";
         proxy_set_header Authorization "";
         proxy_set_header X-Merlin-Mcp-Profile "readonly";
+        proxy_set_header X-Merlin-Mcp-Agent "GEMINI";
         proxy_read_timeout 60s;
         proxy_pass $backend/mcp;
     }
@@ -47,6 +64,7 @@ server {
         proxy_set_header Connection "";
         proxy_set_header Authorization "";
         proxy_set_header X-Merlin-Mcp-Profile "readonly";
+        proxy_set_header X-Merlin-Mcp-Agent "GEMINI";
         proxy_read_timeout 60s;
         proxy_pass $backend/mcp;
     }

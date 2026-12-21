@@ -18,7 +18,7 @@ from db import (
     save_submission,
 )
 from sandbox import image_to_data_url, run_verification_python
-from unpacker import UPLOAD_ROOT
+from artifacts import path_for
 
 OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://host.docker.internal:11434/v1")
 LOCAL_VISION_MODEL = os.getenv("LOCAL_VISION_MODEL", "gemma4:e2b")
@@ -194,6 +194,8 @@ def compute_content_hash(title: str, summary: str, reported_metrics: List[Dict[s
         json.dumps(unpacked.get("csv_summaries", []), sort_keys=True, default=str),
         json.dumps(unpacked.get("text_excerpts", []), sort_keys=True, default=str),
     ]
+    if unpacked.get("artifacts"):  # same text but different files is a new iteration, not a duplicate
+        parts.append(json.dumps(sorted(a["sha256"] for a in unpacked["artifacts"])))
     return hashlib.sha256("\x1f".join(parts).encode("utf-8")).hexdigest()
 
 
@@ -201,15 +203,15 @@ def rebuild_unpacked(record: Dict[str, Any]) -> Dict[str, Any]:
     """Reconstructs the audit inputs of a stored submission (for manual or deferred re-audits)."""
     images = []
     for img in record.get("images", []):
-        rel = str(img.get("url", "")).removeprefix("/uploads/")
-        path = os.path.abspath(os.path.join(UPLOAD_ROOT, rel))
-        if path.startswith(UPLOAD_ROOT + os.sep) and os.path.exists(path):  # stay inside the uploads folder
+        path = path_for(img.get("url", ""))
+        if path:
             images.append({**img, "local_path": path})
         else:
             images.append(dict(img))
     context = get_context(record["id"])
     return {
         "files": record.get("files", []),
+        "artifacts": record.get("artifacts", []),
         "images": images,
         "csv_summaries": context.get("csv_summaries", []),
         "text_excerpts": context.get("text_excerpts", []),
@@ -338,6 +340,7 @@ async def process_submission(
                 "plotly_chart": None,
                 "images": public_images,
                 "files": unpacked.get("files", []),
+                "artifacts": unpacked.get("artifacts", []),
                 "is_test": is_test,
                 "archived": archived,
                 "content_hash": content_hash,
@@ -529,6 +532,7 @@ async def process_submission(
             "plotly_chart": parsed.get("plotly_chart"),
             "images": public_images,
             "files": unpacked.get("files", []),
+            "artifacts": unpacked.get("artifacts", []),
             "is_test": is_test,
             "content_hash": content_hash,
             "context": context,

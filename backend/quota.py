@@ -10,6 +10,9 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional
 
+import httpx
+import openai
+
 
 def env_flag(name: str, default: bool = False) -> bool:
     raw = os.getenv(name)
@@ -77,8 +80,13 @@ def is_quota_error(exc: BaseException) -> bool:
 
 
 def is_transient_provider_error(exc: BaseException) -> bool:
-    """Provider overloaded or briefly down (5xx). Worth deferring, never a content discrepancy."""
+    """Provider overloaded, briefly down (5xx), timed out or unreachable. Worth deferring, never a content discrepancy."""
+    # APIConnectionError covers APITimeoutError; neither carries a status code.
+    if isinstance(exc, (openai.APIConnectionError, httpx.TransportError, TimeoutError, ConnectionError)):
+        return True
     code = _status_code(exc)
+    if code == 408:
+        return True
     return (code is not None and 500 <= code < 600) or bool(re.search(r"Error code: 5\d\d", str(exc)))
 
 

@@ -1,0 +1,13 @@
+# CAD and mesh files are git-ignored; one that is force-added goes to Git LFS, never into normal history.
+*.step filter=lfs diff=lfs merge=lfs -text
+*.stp filter=lfs diff=lfs merge=lfs -text
+*.iges filter=lfs diff=lfs merge=lfs -text
+*.igs filter=lfs diff=lfs merge=lfs -text
+*.stl filter=lfs diff=lfs merge=lfs -text
+*.x_t filter=lfs diff=lfs merge=lfs -text
+*.x_b filter=lfs diff=lfs merge=lfs -text
+*.sldprt filter=lfs diff=lfs merge=lfs -text
+*.sldasm filter=lfs diff=lfs merge=lfs -text
+*.msh filter=lfs diff=lfs merge=lfs -text
+*.cas.h5 filter=lfs diff=lfs merge=lfs -text
+*.dat.h5 filter=lfs diff=lfs merge=lfs -text

@@ -1,24 +1,39 @@
 import asyncio
+import base64
 import hmac
 import json
 import os
 import shutil
 import uuid
 from contextlib import asynccontextmanager
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Literal, Optional, Set, Tuple
 from urllib.parse import urlparse
 
 from fastapi import FastAPI, File, Form, Header, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
+import handoffs
 import mcp_tools
 import quota
+from artifacts import HANDOFF_ROOT, scan_upload_folder
 from auditor import deferred_retry_loop, process_submission, rebuild_unpacked
-from db import archive_bulk, create_handoff, delete_submission, get_submission, init_db, list_submissions, set_flags
-from unpacker import UPLOAD_ROOT, unpack_submission_files
+from db import (
+    archive_bulk,
+    backfill_artifacts,
+    create_handoff,
+    delete_submission,
+    get_handoff,
+    get_submission,
+    init_db,
+    list_handoffs,
+    list_submissions,
+    set_flags,
+    set_handoff_active,
+)
+from unpacker import UPLOAD_ROOT, catalog, unpack_submission_files
 from watchers import poll_github_repos_loop, watch_inbox_loop
 
 INGEST_SECRET = os.getenv("MERLIN_INGEST_SECRET", "").strip()
@@ -46,8 +61,32 @@ async def trigger_ingest(
     is_test: bool = False,
 ) -> str:
     sub_id = uuid.uuid4().hex[:8]
-    unpacked = unpack_submission_files(sub_id, source_agent, raw_files)
+    unpacked = await asyncio.to_thread(unpack_submission_files, sub_id, source_agent, raw_files)
+    await _start_processing(sub_id, source_agent, title, summary, domain, unpacked, metrics, is_test)
+    return sub_id
 
+
+async def register_handoff_submission(data: Dict[str, Any], files: List[Tuple[str, str]], artifacts: List[dict]) -> str:
+    """The Round Table entry for a published bundle. Its files stay in handoffs/; nothing is copied."""
+    unpacked = {**await asyncio.to_thread(catalog, files, data["source_agent"]), "artifacts": artifacts}
+    unpacked["files"] = [a["name"] for a in artifacts]  # includes files held in a release, not only local ones
+    summary = data["summary"] or f"Hand-off {data['revision']}/{data['run_id']}."
+    await _start_processing(
+        data["submission_id"], data["source_agent"], data["title"], summary, data["division"], unpacked, [], data["is_test"]
+    )
+    return data["submission_id"]
+
+
+async def _start_processing(
+    sub_id: str,
+    source_agent: str,
+    title: str,
+    summary: str,
+    domain: Optional[str],
+    unpacked: Dict[str, Any],
+    metrics: List[dict],
+    is_test: bool,
+):
     await broadcast_event(
         {
             "submission_id": sub_id,
@@ -72,18 +111,20 @@ async def trigger_ingest(
             is_test=is_test,
         )
     )
-    return sub_id
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
+    backfill_artifacts(scan_upload_folder)
     inbox_task = asyncio.create_task(watch_inbox_loop(trigger_ingest))
     github_task = asyncio.create_task(poll_github_repos_loop(trigger_ingest))
+    handoff_task = asyncio.create_task(handoffs.watch_handoffs_loop(register_handoff_submission))
     retry_task = asyncio.create_task(deferred_retry_loop(broadcast_event))  # no-op unless MERLIN_AUTO_AUDIT is on
     yield
     inbox_task.cancel()
     github_task.cancel()
+    handoff_task.cancel()
     retry_task.cancel()
 
 
@@ -103,15 +144,46 @@ app.add_middleware(
 
 os.makedirs(UPLOAD_ROOT, exist_ok=True)
 app.mount("/uploads", StaticFiles(directory=UPLOAD_ROOT), name="uploads")
+os.makedirs(HANDOFF_ROOT, exist_ok=True)
+app.mount("/handoffs", StaticFiles(directory=HANDOFF_ROOT), name="handoffs")
+
+
+class InlineFile(BaseModel):
+    name: str = Field(..., min_length=1, max_length=200, description="File name, e.g. 'build_bracket.py'")
+    content: str = Field(..., description="The complete file, not an excerpt")
+    encoding: Literal["utf-8", "base64"] = "utf-8"
+
+
+MAX_INLINE_FILES = 20
+MAX_INLINE_BYTES = 8 * 1024 * 1024  # the public gateway stops at 1 MB per request; STEP files go through handoffs/
+
+
+def _decode_inline(files: List[InlineFile]) -> List[Tuple[str, bytes]]:
+    """Files sent inside a JSON body. Raises ValueError rather than storing a partial set."""
+    if len(files) > MAX_INLINE_FILES:
+        raise ValueError(f"At most {MAX_INLINE_FILES} inline files.")
+    out = []
+    for f in files:
+        try:
+            data = f.content.encode("utf-8") if f.encoding == "utf-8" else base64.b64decode(f.content, validate=True)
+        except ValueError:
+            raise ValueError(f"{f.name}: content is not valid {f.encoding}.")
+        if not data:
+            raise ValueError(f"{f.name}: file is empty.")
+        out.append((f.name, data))
+    if sum(len(d) for _, d in out) > MAX_INLINE_BYTES:
+        raise ValueError("Inline files are too large. Put them in handoffs/<revision>/<run_id>/ instead.")
+    return out
 
 
 class JsonIngestRequest(BaseModel):
-    source_agent: str = Field(default="CHATGPT", description="CLAUDE, CHATGPT, CODEX, GITHUB, or USER")
+    source_agent: str = Field(default="UNKNOWN", description="CLAUDE, CHATGPT, CODEX, GITHUB, or USER")
     title: str = Field(..., description="Short title e.g. 'CFD Run 14 Results' or 'Weekly Apparel Orders + Wing Section B'")
     summary: str = Field(..., description="Finished deliverable summary, findings, and assumptions")
     domain: Optional[str] = Field(default=None, description="Optional: AEROSPACE or APPAREL (auto-classified if omitted)")
     metrics: List[Dict] = Field(default_factory=list, description="List of {label, value, unit} numeric claims")
     is_test: bool = Field(default=False, description="Tag as a test/smoke entry: stored, but never sent to an LLM for audit")
+    files: List[InlineFile] = Field(default_factory=list, description="Raw scripts, logs and small text files, sent whole")
 
 
 def _verify_optional_secret(x_merlin_secret: Optional[str]):
@@ -140,7 +212,16 @@ class HandoffCreateRequest(BaseModel):
     summary: str = ""
     commit_sha: str = Field(..., pattern=r"^[0-9a-fA-F]{7,64}$")
     manifest_sha256: str = Field(..., pattern=r"^[0-9a-fA-F]{64}$")
-    artifacts: List[HandoffArtifact] = Field(default_factory=list, max_length=200)
+    artifacts: List[HandoffArtifact] = Field(..., min_length=1, max_length=200)
+
+
+class HandoffPublishRequest(BaseModel):
+    revision: str = Field(..., description="Folder under handoffs/, e.g. REV-A")
+    run_id: str = Field(..., description="Folder under handoffs/<revision>/, one per iteration")
+
+
+class HandoffActiveRequest(BaseModel):
+    is_active: bool
 
 
 class FlagsRequest(BaseModel):
@@ -252,6 +333,41 @@ async def api_create_handoff(req: HandoffCreateRequest, x_merlin_secret: Optiona
     )
 
 
+@app.post("/api/handoffs/publish", status_code=201)
+async def api_publish_handoff(req: HandoffPublishRequest, x_merlin_secret: Optional[str] = Header(default=None)):
+    """Checks and hashes handoffs/<revision>/<run_id>/, writes its manifest.json and makes it the active hand-off."""
+    _require_strict_secret(x_merlin_secret)
+    try:
+        return await handoffs.publish(req.revision, req.run_id, register_handoff_submission)
+    except handoffs.HandoffError as exc:
+        raise HTTPException(status_code=409 if exc.conflict else 422, detail=str(exc))
+
+
+@app.get("/api/handoffs")
+async def api_list_handoffs(division: Optional[Literal["AEROSPACE", "APPAREL"]] = None):
+    """Every published iteration, newest first."""
+    return list_handoffs(division)
+
+
+@app.get("/api/handoffs/{handoff_id}/verify")
+async def api_verify_handoff(handoff_id: str):
+    """Re-hashes the files on disk and compares them with the published hand-off."""
+    row = get_handoff(handoff_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="Hand-off not found")
+    return await asyncio.to_thread(handoffs.verify, row)
+
+
+@app.patch("/api/handoffs/{handoff_id}")
+async def api_set_handoff_active(handoff_id: str, req: HandoffActiveRequest, x_merlin_secret: Optional[str] = Header(default=None)):
+    """Goes back to an earlier hand-off, or withdraws the active one. The record and files are kept."""
+    _require_strict_secret(x_merlin_secret)
+    row = set_handoff_active(handoff_id, req.is_active)
+    if not row:
+        raise HTTPException(status_code=404, detail="Hand-off not found")
+    return row
+
+
 @app.get("/api/audit/status")
 async def api_audit_status():
     """Current audit gating and per-model quota usage (no secrets)."""
@@ -329,16 +445,20 @@ async def ingest_json(
     Clean JSON push endpoint designed specifically for ChatGPT Custom GPT Actions (Web & Desktop).
     """
     _verify_optional_secret(x_merlin_secret)
+    try:
+        raw_files = _decode_inline(req.files)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
     sub_id = await trigger_ingest(
         source_agent=req.source_agent.upper(),
         title=req.title,
         summary=req.summary,
         domain=req.domain.upper() if req.domain else None,
-        raw_files=[],
+        raw_files=raw_files,
         metrics=req.metrics,
         is_test=req.is_test,
     )
-    return {"submission_id": sub_id, "status": "ingested"}
+    return {"submission_id": sub_id, "status": "ingested", "file_count": len(raw_files)}
 
 
 @app.post("/api/webhooks/github")
@@ -373,16 +493,39 @@ async def github_webhook(request: Request):
 MCP_PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 MCP_ALLOWED_ORIGIN_HOSTS = {"localhost", "127.0.0.1", "chatgpt.com", "chat.openai.com"}
 MCP_DIVISIONS = ("AEROSPACE", "APPAREL")
+# Who is calling. The gateway stamps X-Merlin-Mcp-Agent from the token that was used, so an agent cannot claim another's work.
+MCP_AGENTS = {"CLAUDE", "CHATGPT", "GEMINI"}
+
+
+def _mcp_agent(request: Request) -> str:
+    agent = request.headers.get("x-merlin-mcp-agent", "").upper()
+    return agent if agent in MCP_AGENTS else "UNKNOWN"
 
 MCP_SUBMIT_TOOL = {
     "name": "submit_to_merlin",
     "description": (
         "Push a finished engineering or business deliverable to The Round Table inside M.E.R.L.I.N. "
-        "for mathematical verification, consensus checking, trend tracking, and charting."
+        "for mathematical verification, consensus checking, trend tracking, and charting. "
+        "Attach the raw scripts behind the work in 'files'; an entry without files stores text only. "
+        "STEP and other large files cannot be sent here: they are published from the handoffs/<revision>/<run_id>/ folder."
     ),
     "inputSchema": {
         "type": "object",
         "properties": {
+            "files": {
+                "type": "array",
+                "maxItems": MAX_INLINE_FILES,
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "name": {"type": "string", "description": "File name, e.g. 'build_bracket.py'"},
+                        "content": {"type": "string", "description": "The complete file, never shortened"},
+                        "encoding": {"type": "string", "enum": ["utf-8", "base64"], "description": "Default utf-8"},
+                    },
+                    "required": ["name", "content"],
+                },
+                "description": "Raw scripts, logs and small text files. The whole request must stay under 1 MB.",
+            },
             "title": {"type": "string", "description": "Short title, e.g. 'CFD Run 14 Results'"},
             "summary": {"type": "string", "description": "Concise summary of findings, changes, and assumptions"},
             "division": {
@@ -428,7 +571,7 @@ def _mcp_tool_text(msg_id, text: str, is_error: bool = False) -> JSONResponse:
     return _mcp_result(msg_id, {"content": [{"type": "text", "text": text}], "isError": is_error})
 
 
-async def _mcp_submit(msg_id, args: dict) -> JSONResponse:
+async def _mcp_submit(msg_id, args: dict, source_agent: str) -> JSONResponse:
     title = args.get("title")
     summary = args.get("summary")
     division = args.get("division")
@@ -448,13 +591,23 @@ async def _mcp_submit(msg_id, args: dict) -> JSONResponse:
     ):
         return _mcp_tool_text(msg_id, "'metrics' must be a list of objects with 'label' and 'value'.", True)
 
+    files = args.get("files") or []
+    try:
+        if not isinstance(files, list):
+            raise ValueError("'files' must be a list.")
+        raw_files = _decode_inline([InlineFile.model_validate(f) for f in files])
+    except ValidationError:
+        return _mcp_tool_text(msg_id, "Each item in 'files' needs 'name' and 'content' text; 'encoding' is utf-8 or base64.", True)
+    except ValueError as exc:
+        return _mcp_tool_text(msg_id, str(exc), True)
+
     try:
         sub_id = await trigger_ingest(
-            source_agent="CHATGPT",
+            source_agent=source_agent,
             title=title,
             summary=summary,
             domain=division or None,
-            raw_files=[],
+            raw_files=raw_files,
             metrics=metrics,
             is_test=is_test,
         )
@@ -466,7 +619,7 @@ async def _mcp_submit(msg_id, args: dict) -> JSONResponse:
         note = "Audit is queued."
     else:
         note = "Auto-audit is paused; it is stored and waiting."
-    return _mcp_tool_text(msg_id, f"Submitted to The Round Table in M.E.R.L.I.N. (ID: {sub_id}). {note}")
+    return _mcp_tool_text(msg_id, f"Submitted to The Round Table in M.E.R.L.I.N. (ID: {sub_id}) from {source_agent} with {len(raw_files)} file(s). {note}")
 
 
 @app.post("/mcp")
@@ -527,7 +680,7 @@ async def mcp_endpoint(request: Request, x_merlin_secret: Optional[str] = Header
                 {"content": [{"type": "text", "text": json.dumps(data, default=str)}], "structuredContent": data, "isError": False},
             )
         if name == "submit_to_merlin" and not readonly:
-            return await _mcp_submit(msg_id, args)
+            return await _mcp_submit(msg_id, args, _mcp_agent(request))
         return _mcp_error(msg_id, -32602, "Unknown tool or invalid arguments")
     return _mcp_error(msg_id, -32601, f"Method not found: {method}")
 

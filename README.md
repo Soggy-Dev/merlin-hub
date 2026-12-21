@@ -90,13 +90,46 @@ It is exposed only through the `mcp-gateway` + `tunnel` containers, which forwar
 | Token (in `.env`) | Scope | URL |
 |---|---|---|
 | `MERLIN_MCP_GEMINI_TOKEN` | read-only: `list_submissions`, `get_submission`, `get_latest_handoff`, `ack_handoff` (the only write: appends an acknowledgement) | `https://<tunnel-host>/mcp/<token>`, or `POST /mcp` with `Authorization: Bearer <token>` |
-| `MERLIN_MCP_TOKEN` | full, adds `submit_to_merlin` (ChatGPT / Claude) | `https://<tunnel-host>/mcp/<token>` |
+| `MERLIN_MCP_TOKEN` | full, adds `submit_to_merlin`; saved as `CHATGPT` | `https://<tunnel-host>/mcp/<token>` |
+| `MERLIN_MCP_CLAUDE_TOKEN` | full, adds `submit_to_merlin`; saved as `CLAUDE` | `https://<tunnel-host>/mcp/<token>` |
 
 None of the tools can start an LLM audit. Responses contain hashes, sizes and URIs only; no file bytes and no chart JSON.
 The tunnel is a named Cloudflare tunnel: `docker compose --profile tunnel up -d` (token in `CLOUDFLARE_TUNNEL_TOKEN`; its public hostname must point at `http://mcp-gateway:8080`).
 For a throwaway ngrok URL instead: `ngrok http 8080` (needs the gateway port published), then use `https://<ngrok-host>/mcp/<token>`.
 
-Register a hand-off (local only, needs `X-Merlin-Secret`):
+Register a hand-off whose files live elsewhere (local only, needs `X-Merlin-Secret`; for files on this PC use **Publishing hand-offs** below):
 `curl -X POST localhost:8000/api/handoffs -H "X-Merlin-Secret: $MERLIN_INGEST_SECRET" -H "Content-Type: application/json" -d '{"division":"AEROSPACE","title":"...","commit_sha":"<sha>","manifest_sha256":"<64 hex>","artifacts":[{"name":"a.step","sha256":"<64 hex>","size_bytes":1,"uri":"/uploads/..."}]}'`
 
 Check from a terminal: `curl -X POST <url> -H "Content-Type: application/json" -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'`
+
+## Publishing hand-offs (STEP files, raw scripts, iterations)
+
+Each iteration is one folder, `handoffs/<revision>/<run_id>/`. Publishing hashes every file, writes `manifest.json`
+(filename, size, sha256, uri, iteration_id, raw_script_path) and makes it the active hand-off for its division.
+
+**From an exported folder or ZIP** (copies it in, fills in the git commit, publishes):
+```powershell
+python connectors/publish_handoff.py --source C:\path\to\exports\bracket_rev_a.zip --revision REV-A --run run-01 --division AEROSPACE --title "Bracket Rev A" --script bracket.step=scripts/bracket.py
+```
+
+**Drop zone**: copy or sync files into `handoffs/<revision>/<run_id>/` and add `handoff.json` last, or drop
+`handoffs/<revision>/<run_id>.zip` containing one. The backend publishes it once the folder stops changing, and writes the
+outcome to `_status.json`. Minimum `handoff.json`:
+```json
+{"division": "AEROSPACE", "title": "Bracket Rev A", "commit_sha": "<git commit>", "files": ["bracket.step", "scripts/bracket.py"]}
+```
+- List every expected file in `files`; if one is missing, empty, or has a different `sha256`, nothing is published.
+- A file kept in a GitHub release or LFS is listed with an `https` `uri`, `sha256` and `size_bytes`. It is recorded, not downloaded.
+- A published run is final. Changed files under the same run ID are refused (409); use a new run ID. Earlier runs stay listed.
+- An agent's own `manifest.json` is kept in the bundle as `source_manifest.json`.
+- `raw_script_path` comes from `handoff.json`, else the script with the same name, else the bundle's only script, else `null`.
+
+| Endpoint | Does |
+|---|---|
+| `POST /api/handoffs/publish` `{"revision","run_id"}` | publish a run folder (needs `X-Merlin-Secret`) |
+| `GET /api/handoffs?division=AEROSPACE` | all iterations, newest first |
+| `GET /api/handoffs/{id}/verify` | re-hash the files and manifest |
+| `PATCH /api/handoffs/{id}` `{"is_active": true}` | go back to an earlier hand-off, or withdraw with `false` (needs `X-Merlin-Secret`) |
+
+ChatGPT cannot send STEP files through its connector (1 MB per request). It can send raw scripts in the `files` field of
+`submit_to_merlin`; STEP files have to be downloaded and published from this PC.
