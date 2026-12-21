@@ -111,6 +111,9 @@ def _reply(msg_id, result=None, error=None):
 
 
 def main():
+    # MCP stdio is UTF-8; Windows would otherwise decode it with the ANSI code page.
+    sys.stdin.reconfigure(encoding="utf-8")
+    sys.stdout.reconfigure(encoding="utf-8")
     for raw_line in sys.stdin:
         line = raw_line.strip()
         if not line:
