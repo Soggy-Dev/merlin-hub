@@ -63,13 +63,13 @@ services:
     depends_on:
       - backend
 
-  # Optional: Free Cloudflare Quick Tunnel so ChatGPT can reach the MCP endpoint (and nothing else).
+  # Optional: Cloudflare named tunnel. In the Cloudflare dashboard, point its public hostname ONLY at http://mcp-gateway:8080.
   # Start with: docker compose --profile tunnel up -d
   tunnel:
     image: cloudflare/cloudflared:latest
     container_name: merlin-tunnel
     profiles: ["tunnel"]
-    command: tunnel --no-autoupdate --url http://mcp-gateway:8080
+    command: tunnel --no-autoupdate run --token ${CLOUDFLARE_TUNNEL_TOKEN:-}
     depends_on:
       - mcp-gateway
 
