@@ -66,6 +66,8 @@ export default function MerlinDashboard() {
   const [showArchived, setShowArchived] = useState(false);
   const [testView, setTestView] = useState<TestView>("hide");
   const [showHud, setShowHud] = useState(true);
+  const [drawerOpen, setDrawerOpen] = useState(false); // the hall is the hero; details open on demand
+  const [feedOpen, setFeedOpen] = useState(true);
   const [auditInfo, setAuditInfo] = useState<AuditInfo | null>(null);
   // The WebSocket handler is bound once, so it reads the current view from a ref.
   const viewRef = useRef({ showArchived: false, testView: "hide" as TestView });
@@ -242,7 +244,7 @@ export default function MerlinDashboard() {
 
   return (
     <div
-      className="min-h-screen bg-[#070605] text-slate-100 p-6"
+      className="relative h-screen overflow-hidden bg-[#070605] text-slate-100"
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
@@ -252,8 +254,20 @@ export default function MerlinDashboard() {
           Drop files to add them to Manual Drop
         </div>
       )}
+      {/* The 3D hall is the page; everything below floats over it as glass panels. Gaps let drags and clicks reach the scene. */}
+      {showHud && (
+        <RoundTableStage
+          items={filtered}
+          activeId={active?.id ?? null}
+          onSelect={(id) => {
+            setSelectedId(id);
+            setDrawerOpen(true);
+          }}
+        />
+      )}
+      <div className="pointer-events-none relative z-10 flex h-screen flex-col gap-3 p-4">
       {/* Header */}
-      <header className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4 mb-5">
+      <header className="pointer-events-auto relic-panel flex flex-wrap items-center justify-between gap-4 px-4 py-2">
         <div className="flex items-center gap-3">
           <div className="h-10 w-10 rounded-xl bg-amber-500/15 border border-amber-400/40 flex items-center justify-center">
             <Compass className="h-5 w-5 text-amber-300" />
@@ -296,8 +310,9 @@ export default function MerlinDashboard() {
         </div>
       </header>
 
-      {/* Live Telemetry Bar */}
-      <div className="max-w-7xl mx-auto mb-5 px-4 py-2.5 rounded-xl bg-[#100d0a] border border-slate-800 flex items-center justify-between gap-4 text-xs">
+      {/* Telemetry + filters share one row */}
+      <div className="flex items-stretch gap-3">
+      <div className="pointer-events-auto relic-panel min-w-0 flex-1 px-4 py-2 flex items-center justify-between gap-4 text-xs">
         <span className="text-slate-300 truncate font-mono">{liveStatus}</span>
         <div className="flex gap-1.5 shrink-0">
           {(["ALL", "AEROSPACE", "APPAREL"] as const).map((tab) => (
@@ -314,7 +329,7 @@ export default function MerlinDashboard() {
         </div>
       </div>
 
-      <div className="max-w-7xl mx-auto mb-4 flex flex-wrap justify-end items-center gap-4 text-xs text-slate-400">
+      <div className="pointer-events-auto relic-panel px-3 py-2 flex flex-wrap justify-end items-center gap-3 text-xs text-slate-400">
         <button
           onClick={() => bulkArchive("quota_errors", "old 429/error rows")}
           className="px-2.5 py-1 rounded border border-slate-700 hover:bg-slate-800 text-slate-300"
@@ -349,11 +364,13 @@ export default function MerlinDashboard() {
         </label>
       </div>
 
+      </div>
+
       {/* Optional Manual Drop Drawer */}
       {showManualUpload && (
         <form
           onSubmit={handleManualSubmit}
-          className="max-w-7xl mx-auto mb-6 p-4 rounded-2xl bg-[#100d0a] border border-amber-400/40 space-y-3"
+          className="pointer-events-auto relic-panel max-h-[40vh] overflow-y-auto p-4 space-y-3"
         >
           <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
             <select
@@ -417,18 +434,16 @@ export default function MerlinDashboard() {
         </form>
       )}
 
-      {showHud && (
-        <div className="max-w-7xl mx-auto mb-6">
-          <RoundTableStage items={filtered} activeId={active?.id ?? null} onSelect={setSelectedId} />
-        </div>
-      )}
-
       {/* Main Split Grid */}
-      <main className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-6">
+      <main className="flex min-h-0 flex-1 justify-between gap-4">
         {/* Left: The Round Table Feed */}
-        <section className="lg:col-span-4 relic-panel p-4 flex flex-col h-[760px]">
+        {feedOpen ? (
+        <section className="pointer-events-auto relic-panel w-[300px] shrink-0 p-4 flex flex-col h-full">
           <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-300 mb-3 flex items-center gap-2">
             <Users className="h-4 w-4 text-amber-300" /> The Round Table ({filtered.length})
+            <button onClick={() => setFeedOpen(false)} className="ml-auto normal-case tracking-normal text-slate-400 hover:text-white">
+              Hide &#10005;
+            </button>
           </h2>
 
           <div className="flex-1 overflow-y-auto space-y-2.5 pr-1">
@@ -444,7 +459,10 @@ export default function MerlinDashboard() {
               filtered.map((item) => (
                 <button
                   key={item.id}
-                  onClick={() => setSelectedId(item.id)}
+                  onClick={() => {
+                    setSelectedId(item.id);
+                    setDrawerOpen(true);
+                  }}
                   className={`w-full text-left p-3.5 rounded-xl border transition space-y-1.5 ${
                     active?.id === item.id
                       ? "bg-slate-800/80 border-amber-400/60"
@@ -474,9 +492,18 @@ export default function MerlinDashboard() {
             )}
           </div>
         </section>
+        ) : (
+          <button onClick={() => setFeedOpen(true)} className="pointer-events-auto relic-panel self-start px-3 py-2 text-xs text-amber-300">
+            Show feed ({filtered.length})
+          </button>
+        )}
 
         {/* Right: M.E.R.L.I.N. Executive Counsel & Audit */}
-        <section className="lg:col-span-8 relic-panel p-5 flex flex-col h-[760px] overflow-y-auto space-y-5">
+        {drawerOpen ? (
+        <section className="pointer-events-auto relic-panel w-[520px] max-w-[42vw] shrink-0 p-5 flex flex-col h-full overflow-y-auto space-y-5">
+          <button onClick={() => setDrawerOpen(false)} className="self-end text-xs text-slate-400 hover:text-white">
+            Close &#10005;
+          </button>
           {!active ? (
             <div className="flex-1 flex flex-col items-center justify-center text-slate-500 text-sm text-center px-8">
               <ShieldCheck className="h-10 w-10 mb-3 opacity-30" />
@@ -640,7 +667,13 @@ export default function MerlinDashboard() {
             </>
           )}
         </section>
+        ) : (
+          <button onClick={() => setDrawerOpen(true)} className="pointer-events-auto relic-panel self-start px-3 py-2 text-xs text-amber-300">
+            Open details
+          </button>
+        )}
       </main>
+      </div>
     </div>
   );
 }
