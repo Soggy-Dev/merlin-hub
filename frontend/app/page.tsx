@@ -39,6 +39,8 @@ interface Submission {
   plotly_chart?: { data: any[]; layout?: Record<string, any> } | null;
   images: { id: string; filename: string; url: string; uploaded_by: string }[];
   files: string[];
+  archived: boolean;
+  is_test: boolean;
 }
 
 export default function MerlinDashboard() {
@@ -50,6 +52,10 @@ export default function MerlinDashboard() {
   );
   const [wsConnected, setWsConnected] = useState(false);
   const [showManualUpload, setShowManualUpload] = useState(false);
+  const [showArchived, setShowArchived] = useState(false);
+  const [showTests, setShowTests] = useState(false);
+  // The WebSocket handler is bound once, so it reads the current view from a ref.
+  const viewRef = useRef({ showArchived: false, showTests: false });
 
   const [title, setTitle] = useState("");
   const [summary, setSummary] = useState("");
@@ -57,12 +63,16 @@ export default function MerlinDashboard() {
   const [files, setFiles] = useState<File[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [dragging, setDragging] = useState(false);
 
   async function refreshSubmissions(selectNewest = false) {
     try {
-      const res = await fetch(`${API_URL}/api/submissions`);
+      const view = viewRef.current;
+      const query = `archived=${view.showArchived}&include_test=${view.showTests}`;
+      const res = await fetch(`${API_URL}/api/submissions?${query}`);
       if (!res.ok) return;
       const data: Submission[] = await res.json();
+      if (view !== viewRef.current) return; // the view changed while this was loading
       setSubmissions(data);
       if (data.length > 0 && (selectNewest || !selectedId)) {
         setSelectedId(data[0].id);
@@ -93,6 +103,47 @@ export default function MerlinDashboard() {
     connect();
     return () => ws?.close();
   }, []);
+
+  useEffect(() => {
+    viewRef.current = { showArchived, showTests };
+    refreshSubmissions();
+  }, [showArchived, showTests]);
+
+  async function changeSubmission(id: string, method: "PATCH" | "DELETE", body?: { archived?: boolean; is_test?: boolean }) {
+    try {
+      const res = await fetch(`${API_URL}/api/submissions/${id}`, {
+        method,
+        headers: body ? { "Content-Type": "application/json" } : undefined,
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      if (!res.ok) setLiveStatus(`Change to #${id} failed (HTTP ${res.status})`);
+    } catch {
+      setLiveStatus(`Change to #${id} failed: backend unreachable`);
+    }
+    await refreshSubmissions();
+  }
+
+  // Only react to files; dragging selected text or links keeps the browser's default.
+  const hasFiles = (e: React.DragEvent) => e.dataTransfer.types.includes("Files");
+
+  function handleDragOver(e: React.DragEvent) {
+    if (!hasFiles(e)) return;
+    e.preventDefault(); // without this the browser opens the file instead
+    setDragging(true);
+  }
+
+  function handleDragLeave(e: React.DragEvent) {
+    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false);
+  }
+
+  function handleDrop(e: React.DragEvent) {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    setDragging(false);
+    const dropped = Array.from(e.dataTransfer.files);
+    setFiles((current) => [...current, ...dropped]);
+    setShowManualUpload(true);
+  }
 
   async function handleManualSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -125,7 +176,17 @@ export default function MerlinDashboard() {
   };
 
   return (
-    <div className="min-h-screen bg-[#060b14] text-slate-100 p-6">
+    <div
+      className="min-h-screen bg-[#060b14] text-slate-100 p-6"
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+    >
+      {dragging && (
+        <div className="pointer-events-none fixed inset-3 z-50 flex items-center justify-center rounded-2xl border-2 border-dashed border-amber-400 bg-[#060b14]/80 text-amber-300 text-sm font-semibold">
+          Drop files to add them to Manual Drop
+        </div>
+      )}
       {/* Header */}
       <header className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4 mb-5">
         <div className="flex items-center gap-3">
@@ -178,6 +239,17 @@ export default function MerlinDashboard() {
         </div>
       </div>
 
+      <div className="max-w-7xl mx-auto mb-4 flex justify-end gap-4 text-xs text-slate-400">
+        <label className="flex items-center gap-1.5 cursor-pointer">
+          <input type="checkbox" checked={showTests} onChange={(e) => setShowTests(e.target.checked)} />
+          Show test entries
+        </label>
+        <label className="flex items-center gap-1.5 cursor-pointer">
+          <input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} />
+          View archive
+        </label>
+      </div>
+
       {/* Optional Manual Drop Drawer */}
       {showManualUpload && (
         <form
@@ -224,8 +296,16 @@ export default function MerlinDashboard() {
                 onClick={() => fileInputRef.current?.click()}
                 className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs text-amber-300 flex items-center gap-2"
               >
-                <FileArchive className="h-4 w-4" /> Attach ZIP / CSV / Images ({files.length} selected)
+                <FileArchive className="h-4 w-4" /> Drag files here or click to attach ({files.length} selected)
               </button>
+              {files.length > 0 && (
+                <p className="mt-1.5 text-[11px] text-slate-400">
+                  {files.map((f) => f.name).join(", ")}{" "}
+                  <button type="button" onClick={() => setFiles([])} className="underline hover:text-white">
+                    Clear
+                  </button>
+                </p>
+              )}
             </div>
             <button
               type="submit"
@@ -276,6 +356,7 @@ export default function MerlinDashboard() {
                     </span>
                   </div>
                   <p className="text-sm font-medium text-slate-100 line-clamp-1">{item.title}</p>
+                  {item.is_test && <span className="inline-block text-[10px] px-2 py-0.5 rounded border border-slate-600 text-slate-400">TEST</span>}
                   <div className="flex items-center justify-between text-[11px]">
                     <span className={item.audit_status === "VERIFIED" ? "text-emerald-400" : "text-amber-400"}>
                       {item.audit_status}
@@ -315,6 +396,33 @@ export default function MerlinDashboard() {
                   {active.audit_status === "VERIFIED" ? <CheckCircle2 className="h-3.5 w-3.5" /> : <AlertTriangle className="h-3.5 w-3.5" />}
                   {active.audit_status}
                 </span>
+              </div>
+
+              <div className="flex flex-wrap gap-2 text-xs">
+                <button
+                  onClick={() => changeSubmission(active.id, "PATCH", { is_test: !active.is_test })}
+                  className="px-3 py-1.5 rounded-lg border border-slate-700 hover:bg-slate-800"
+                >
+                  {active.is_test ? "Remove test tag" : "Tag as test"}
+                </button>
+                <button
+                  onClick={() => changeSubmission(active.id, "PATCH", { archived: !active.archived })}
+                  className="px-3 py-1.5 rounded-lg border border-slate-700 hover:bg-slate-800"
+                >
+                  {active.archived ? "Restore" : "Archive"}
+                </button>
+                {active.archived && (
+                  <button
+                    onClick={() => {
+                      if (window.confirm(`Permanently delete "${active.title}" and its files? This cannot be undone.`)) {
+                        changeSubmission(active.id, "DELETE");
+                      }
+                    }}
+                    className="px-3 py-1.5 rounded-lg border border-rose-500/50 text-rose-300 hover:bg-rose-500/10"
+                  >
+                    Delete permanently
+                  </button>
+                )}
               </div>
 
               {/* Executive Counsel */}

@@ -3,7 +3,7 @@ import os
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy import Column, DateTime, String, Text, create_engine
+from sqlalchemy import Boolean, Column, DateTime, String, Text, create_engine, text
 from sqlalchemy.orm import declarative_base, sessionmaker
 
 DATABASE_URL = os.getenv("DATABASE_URL", "postgresql://merlin:CHANGE_ME@localhost:5432/merlin_hub")
@@ -33,6 +33,8 @@ class SubmissionRow(Base):
     plotly_chart_json = Column(Text, default="null")
     images_json = Column(Text, default="[]")
     files_json = Column(Text, default="[]")
+    archived = Column(Boolean, nullable=False, default=False, server_default="false")
+    is_test = Column(Boolean, nullable=False, default=False, server_default="false")
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -53,11 +55,17 @@ class SubmissionRow(Base):
             "plotly_chart": json.loads(self.plotly_chart_json or "null"),
             "images": json.loads(self.images_json or "[]"),
             "files": json.loads(self.files_json or "[]"),
+            "archived": self.archived,
+            "is_test": self.is_test,
         }
 
 
 def init_db():
     Base.metadata.create_all(bind=engine)
+    # create_all never alters an existing table, so add newer columns here.
+    with engine.begin() as conn:
+        for column in ("archived", "is_test"):
+            conn.execute(text(f"ALTER TABLE submissions ADD COLUMN IF NOT EXISTS {column} BOOLEAN NOT NULL DEFAULT FALSE"))
 
 
 def save_submission(data: Dict[str, Any]) -> Dict[str, Any]:
@@ -65,7 +73,9 @@ def save_submission(data: Dict[str, Any]) -> Dict[str, Any]:
     try:
         row = db.query(SubmissionRow).filter(SubmissionRow.id == data["id"]).first()
         if not row:
-            row = SubmissionRow(id=data["id"])
+            # A "[TEST]" title prefix tags new entries; later changes go through set_flags.
+            is_test = data.get("title", "").lstrip().upper().startswith("[TEST]")
+            row = SubmissionRow(id=data["id"], is_test=is_test)
             db.add(row)
 
         row.source_agent = data.get("source_agent", "USER")
@@ -91,10 +101,14 @@ def save_submission(data: Dict[str, Any]) -> Dict[str, Any]:
         db.close()
 
 
-def list_submissions(domain: Optional[str] = None, limit: int = 40) -> List[Dict[str, Any]]:
+def list_submissions(
+    domain: Optional[str] = None, limit: int = 40, archived: bool = False, include_test: bool = True
+) -> List[Dict[str, Any]]:
     db = SessionLocal()
     try:
-        q = db.query(SubmissionRow)
+        q = db.query(SubmissionRow).filter(SubmissionRow.archived == archived)
+        if not include_test:
+            q = q.filter(SubmissionRow.is_test.is_(False))
         if domain and domain in ("AEROSPACE", "APPAREL"):
             q = q.filter(SubmissionRow.domain == domain)
         rows = q.order_by(SubmissionRow.created_at.desc()).limit(limit).all()
@@ -112,6 +126,32 @@ def get_submission(sub_id: str) -> Optional[Dict[str, Any]]:
         db.close()
 
 
+def set_flags(sub_id: str, archived: Optional[bool] = None, is_test: Optional[bool] = None) -> Optional[Dict[str, Any]]:
+    db = SessionLocal()
+    try:
+        row = db.query(SubmissionRow).filter(SubmissionRow.id == sub_id).first()
+        if not row:
+            return None
+        if archived is not None:
+            row.archived = archived
+        if is_test is not None:
+            row.is_test = is_test
+        db.commit()
+        db.refresh(row)
+        return row.to_dict()
+    finally:
+        db.close()
+
+
+def delete_submission(sub_id: str) -> None:
+    db = SessionLocal()
+    try:
+        db.query(SubmissionRow).filter(SubmissionRow.id == sub_id).delete()
+        db.commit()
+    finally:
+        db.close()
+
+
 def get_recent_history_for_trends(domain: str, exclude_id: str, limit: int = 6) -> List[Dict[str, Any]]:
     """Fetches compact historical runs for the same domain so M.E.R.L.I.N. can compute trends & cross-check Round Table consensus."""
     db = SessionLocal()
@@ -119,6 +159,7 @@ def get_recent_history_for_trends(domain: str, exclude_id: str, limit: int = 6) 
         rows = (
             db.query(SubmissionRow)
             .filter(SubmissionRow.domain == domain, SubmissionRow.id != exclude_id)
+            .filter(SubmissionRow.archived.is_(False), SubmissionRow.is_test.is_(False))
             .order_by(SubmissionRow.created_at.desc())
             .limit(limit)
             .all()

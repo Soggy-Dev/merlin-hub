@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import shutil
 import uuid
 from contextlib import asynccontextmanager
 from typing import Dict, List, Optional, Set, Tuple
@@ -13,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from auditor import process_submission
-from db import get_submission, init_db, list_submissions
+from db import delete_submission, get_submission, init_db, list_submissions, set_flags
 from unpacker import UPLOAD_ROOT, unpack_submission_files
 from watchers import poll_github_repos_loop, watch_inbox_loop
 
@@ -110,14 +111,29 @@ def _verify_optional_secret(x_merlin_secret: Optional[str]):
         raise HTTPException(status_code=401, detail="Invalid X-Merlin-Secret header")
 
 
+class FlagsRequest(BaseModel):
+    archived: Optional[bool] = None
+    is_test: Optional[bool] = None
+
+
+LOCAL_HOSTS = {"localhost", "127.0.0.1"}
+
+
+def _require_local_origin(request: Request):
+    """CORS is open, so stop pages on other sites from changing or deleting records."""
+    origin = request.headers.get("origin")
+    if origin and urlparse(origin).hostname not in LOCAL_HOSTS:
+        raise HTTPException(status_code=403, detail="Origin not allowed")
+
+
 @app.get("/api/health")
 async def health():
     return {"status": "online", "network": "M.E.R.L.I.N.", "environment": "The Round Table"}
 
 
 @app.get("/api/submissions")
-async def api_list_submissions(domain: Optional[str] = None):
-    return list_submissions(domain=domain)
+async def api_list_submissions(domain: Optional[str] = None, archived: bool = False, include_test: bool = True):
+    return list_submissions(domain=domain, archived=archived, include_test=include_test)
 
 
 @app.get("/api/submissions/{sub_id}")
@@ -126,6 +142,29 @@ async def api_get_submission(sub_id: str):
     if not item:
         raise HTTPException(status_code=404, detail="Submission not found")
     return item
+
+
+@app.patch("/api/submissions/{sub_id}")
+async def api_update_submission(sub_id: str, req: FlagsRequest, request: Request):
+    _require_local_origin(request)
+    item = set_flags(sub_id, archived=req.archived, is_test=req.is_test)
+    if not item:
+        raise HTTPException(status_code=404, detail="Submission not found")
+    return item
+
+
+@app.delete("/api/submissions/{sub_id}")
+async def api_delete_submission(sub_id: str, request: Request):
+    """Permanently removes an archived submission and its uploaded files."""
+    _require_local_origin(request)
+    item = get_submission(sub_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="Submission not found")
+    if not item["archived"]:
+        raise HTTPException(status_code=409, detail="Archive the submission before deleting it")
+    delete_submission(sub_id)
+    shutil.rmtree(os.path.join(UPLOAD_ROOT, item["id"]), ignore_errors=True)
+    return {"status": "deleted", "submission_id": sub_id}
 
 
 @app.post("/api/ingest")
