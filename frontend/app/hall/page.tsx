@@ -22,6 +22,7 @@ import type { Act, Door } from "@/components/hall/Opening";
 import { useRecords } from "@/components/hall/records";
 import { allReady, progress, TAGS } from "@/components/hall/stage";
 import { now } from "@/components/hall/live";
+import { useSteady } from "@/components/steady";
 import { useRoom } from "./room";
 import styles from "./hall.module.css";
 
@@ -66,10 +67,10 @@ export default function HallPage() {
   const buttons = useRef(new Map<string, HTMLElement>());
   const nodeButton = useCallback((id: string) => buttons.current.get(id), []);
   const go = useCallback((to: Layer) => { setHotNode(null); setAsk(""); setLayer(to); }, []);
-  const back = useCallback(() => {
+  const back = useSteady(() => {
     setGate((g) => (g === "open" || g === "opening" ? "closing" : g));
     if (gate === "shut") go(layer === "hall" || layer === "topics" ? "hall" : "topics");
-  }, [gate, layer, go]);
+  });
   const agents = useAgents();
   const [agent, setAgent] = useState<Agent | null>(null);
   const [act, setAct] = useState<Act>("dark"), ready = act === "open", door = useRef<Door>({ hub: false, skip: false, again: false }), beyond = useRef(false);
@@ -121,7 +122,7 @@ export default function HallPage() {
   useEffect(() => { if (!news) return; const t = setTimeout(() => setFiled(news), 8000); return () => clearTimeout(t); }, [news]); // the boards change once the letter has gone into the orb
   const { records, all, failed, rate, reload } = useRecords(!!agents, filed);
   const changed = useCallback(() => { void reload(); }, [reload]);
-  const onEntry = useCallback((id: string) => { const e = all?.find((x) => x.id === id); if (e) show({ board: boardFor(e), entry: id }); }, [all, show]);
+  const onEntry = useSteady((id: string) => { const e = all?.find((x) => x.id === id); if (e) show({ board: boardFor(e), entry: id }); });
   // Archived or deleted: its scroll burns at once, and for a few seconds that can be undone. Nothing is asked first, since both can be restored.
   const [note, setNote] = useState<Note | null>(null), noted = useRef(0);
   const away = useCallback((e: Entry, how: "archive" | "trash") => {
@@ -136,21 +137,21 @@ export default function HallPage() {
       void reload();
     });
   }, [live, reload, shut]);
-  const onMember = useCallback((id: Agent) => { if (layer !== "hall" || open) return; live.current.poke[id] = now(); setCloseUp(null); setCard((c) => (c === id ? null : id)); }, [layer, open, live]);
-  const onBoard = useCallback((id: string) => {
+  const onMember = useSteady((id: Agent) => { if (layer !== "hall" || open) return; live.current.poke[id] = now(); setCloseUp(null); setCard((c) => (c === id ? null : id)); });
+  const onBoard = useSteady((id: string) => {
     if (id === "GEMMA") return onMember(id);
     if (layer !== "hall" || open) return;
     setCard(null);
     if (isBoard(id)) { setCloseUp(null); show({ board: id, entry: null }); } else setCloseUp((c) => (c === id ? null : id));
-  }, [layer, open, show, onMember]);
+  });
   const onThrough = useCallback(() => setGate("open"), []), onBack = useCallback(() => setGate("shut"), []);
   const came = useRef(false);
   useEffect(() => { // back on the node we left through
     if (gate === "shut" && came.current) buttons.current.get("eye")?.focus({ preventScroll: true });
     came.current = gate !== "shut";
   }, [gate]);
-  const onPick = useCallback(() => { if (layer === "hall" && !open) { setCard(null); setCloseUp(null); go("topics"); } }, [layer, open, go]);
-  const onAway = useCallback(() => { if (open) shut(); else if (card || closeUp) { setCard(null); setCloseUp(null); } else if (gate === "shut") back(); }, [gate, back, open, shut, card, closeUp]);
+  const onPick = useSteady(() => { if (layer === "hall" && !open) { setCard(null); setCloseUp(null); go("topics"); } });
+  const onAway = useSteady(() => { if (open) shut(); else if (card || closeUp) { setCard(null); setCloseUp(null); } else if (gate === "shut") back(); });
   const turnBy = (e: React.KeyboardEvent) => {
     const step = MathUtils.degToRad(10), max = MathUtils.degToRad(40);
     const dir = e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : 0;
