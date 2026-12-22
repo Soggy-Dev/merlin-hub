@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import urllib.request
 from pathlib import Path
+from urllib.parse import urlsplit
 from typing import Any, Dict
 
 from .sources.inside import memory
@@ -116,6 +117,13 @@ def choose(cfg: Dict[str, Any]):
         raise SystemExit(f"brain.use is {use!r}; it can be gemma, server, antigravity or none")
 
 
-def may_see(cfg: Dict[str, Any], brain, private: bool) -> bool:
-    """Private notes stay on the owner's own computers unless they chose otherwise."""
+def here(brain) -> bool:
+    """Whether this model runs on this very computer."""
+    return isinstance(brain, Gemma) and urlsplit(brain.cfg["url"]).hostname in ("127.0.0.1", "localhost", "::1")
+
+
+def may_see(cfg: Dict[str, Any], brain, private: Any) -> bool:
+    """Private notes stay on the owner's own computers unless they chose otherwise. Place and calendar never leave this one."""
+    if private == "here":
+        return here(brain)
     return not private or brain.local or cfg["brain"]["private_to_cloud"] is True

@@ -19,7 +19,7 @@ def metres(a: float, b: float, c: float, d: float) -> float:
 
 def buses(cfg: Dict[str, Any], read) -> List[Item]:
     """One item per weekend route that stops near home, with every stop it goes on to."""
-    lat, lon = cfg["home"]
+    lat, lon = cfg.get("base") or cfg["home"]
     z = zipfile.ZipFile(io.BytesIO(read.bytes(cfg["bus_timetable"], timeout=60)))
     rows = lambda n: ({k.strip(): v.strip() for k, v in r.items() if k} for r in csv.DictReader(io.TextIOWrapper(z.open(n), "utf-8-sig")))  # noqa: E731
     stops = {r["stop_id"]: (r["stop_name"], float(r["stop_lat"]), float(r["stop_lon"])) for r in rows("stops.txt")}
@@ -42,7 +42,7 @@ def buses(cfg: Dict[str, Any], read) -> List[Item]:
 
 
 def trails(cfg: Dict[str, Any], read) -> List[Item]:
-    lat, lon = cfg["home"]
+    lat, lon = cfg.get("base") or cfg["home"]
     up, side = 0.2, 0.25
     box = f"{lat - up:.2f},{lon - side:.2f},{lat + up:.2f},{lon + side:.2f}"
     found = read.json(cfg["trails_server"], {"data": f'[out:json][timeout:25];(way["highway"="cycleway"]["name"]({box});nwr["leisure"="nature_reserve"]["name"]({box}););out tags center 900;'}, timeout=40)
@@ -59,7 +59,7 @@ def trails(cfg: Dict[str, Any], read) -> List[Item]:
 
 def reachable(cfg: Dict[str, Any], places: List[Item], lines: List[Item]) -> List[Dict[str, str]]:
     """Each place with how to get there, nearest first."""
-    lat, lon = cfg["home"]
+    lat, lon = cfg.get("base") or cfg["home"]
     out = []
     for p in places:
         far = min(metres(lat, lon, *s) for s in p["extra"]["spots"]) / 1000
@@ -73,6 +73,6 @@ def reachable(cfg: Dict[str, Any], places: List[Item], lines: List[Item]) -> Lis
 
 
 SOURCES = [
-    Source("buses", "Bus timetable", 43200, lambda c: [host(c["bus_timetable"])], buses, lambda c: bool(c["home"] and c["bus_timetable"]), replace=True),
-    Source("trails", "Trails and reserves", 86400, lambda c: [host(c["trails_server"])], trails, lambda c: bool(c["home"] and c["trails_server"]), replace=True),
+    Source("buses", "Bus timetable", 43200, lambda c: [host(c["bus_timetable"])], buses, lambda c: bool((c.get("base") or c["home"]) and c["bus_timetable"]), replace=True, private="here"),
+    Source("trails", "Trails and reserves", 86400, lambda c: [host(c["trails_server"])], trails, lambda c: bool((c.get("base") or c["home"]) and c["trails_server"]), replace=True, private="here"),
 ]

@@ -38,7 +38,7 @@ export function stop() {
 const play = (sound: AudioBuffer, mine: number) => new Promise<void>((done) => { if (mine !== turn) return done(); const s = ctx!.createBufferSource(); s.buffer = sound; s.connect(level!); s.onended = () => done(); now = s; s.start(); });
 
 /** Says it. `unasked`: not in quiet hours, and not if the browser won't allow sound yet. Tells whether it was said to the end. */
-export async function speak(id: string, text: string, how: { unasked?: boolean; voice?: string; sample?: boolean } = {}): Promise<boolean> {
+export async function speak(id: string, text: string, how: { unasked?: boolean; voice?: string; sample?: boolean; begun?: () => void } = {}): Promise<boolean> {
   stop(); const mine = turn;
   await readManner(); const m = state.manner;
   if (mine !== turn) return false;
@@ -56,11 +56,37 @@ export async function speak(id: string, text: string, how: { unasked?: boolean; 
     let next = parts.length ? make(parts[0]) : null; cancelAnimationFrame(raf); raf = requestAnimationFrame(listen);
     for (let i = 0; next && mine === turn; i++) {
       const sound = await next; next = i + 1 < parts.length && mine === turn ? make(parts[i + 1]) : null; next?.catch(() => {});
+      if (!i && mine === turn) how.begun?.();
       await play(sound, mine);
     }
     if (mine !== turn) return false;
     stop(); return true;
   } catch (e) { if (mine === turn) { stop(); if (!how.unasked) set({ trouble: (e as Error).message }); } return false; }
+}
+
+/** The first time the hall opens on a day, the butler gives the briefing. It waits a little for what is still being read, and for the first click if the browser wants one. */
+export function useDaily(ready: boolean) {
+  useEffect(() => {
+    if (!ready) return;
+    let gone = false, wake: (() => void) | null = null;
+    const off = () => { if (wake) for (const k of ["pointerup", "keyup"]) window.removeEventListener(k, wake); wake = null; };
+    const go = async () => {
+      try {
+        await ask("place?open=1"); let d = { day: "", text: "", said: true, waiting: false };
+        for (let i = 0; i < 12 && !gone; i++) { d = await (await ask("spoken")).json(); if (d.said || (i && !d.waiting)) break; await new Promise((r) => setTimeout(r, i ? 1500 : 700)); }
+        if (gone || d.said) return;
+        const say = async () => {
+          const talk = speak("daily", d.text, { unasked: true, begun: () => { void ask("spoken", { day: d.day }).catch(() => {}); off(); } });
+          await talk;
+        };
+        await readManner(); if (gone || !state.manner?.here || state.manner.hush || state.manner.muted || hushed()) return; // it stays under the bell, and is said at the next opening outside quiet hours
+        wake = () => { if (!state.speaking) void say(); }; for (const k of ["pointerup", "keyup"]) window.addEventListener(k, wake);
+        await say();
+      } catch { /* the briefing isn't running: the hall opens all the same */ }
+    };
+    void go();
+    return () => { gone = true; off(); };
+  }, [ready]);
 }
 
 const subscribe = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l); }; }, first: State = state;

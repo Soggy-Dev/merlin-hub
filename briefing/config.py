@@ -14,7 +14,7 @@ DEFAULTS: Dict[str, Any] = {
     "backup_password": "",  # a file with the password of your backups; a second copy of the key is locked with it, so that a backup opens on another computer
     "vault_copies": [],  # folders that get a locked copy of the keys and bank connections at each change
     "public": "",  # the connector's public address, for the privacy check; empty: MERLIN_MCP_HOST from .env
-    "home": None,  # [latitude, longitude]; without it there is no weather, airspace, bus or trail
+    "home": None,  # [latitude, longitude] of your home, for buses and trails; moved into the vault at the first start, and taken out of the file
     "state": "",  # two letters, for flight restrictions
     "brief_at": "07:00",
     "interests": "drones, unmanned aircraft, aerospace, startups",
@@ -48,6 +48,17 @@ def merge(base: Dict[str, Any], over: Dict[str, Any]) -> Dict[str, Any]:
     for key, value in over.items():
         out[key] = merge(base[key], value) if isinstance(value, dict) and isinstance(base.get(key), dict) and key != "watch" else value
     return out
+
+
+def forget(key: str) -> None:
+    """Takes one setting out of the settings file; the others stay as they are."""
+    file = path(os.getenv("MERLIN_BRIEFING_CONFIG", "local/briefing.json"))
+    if file.exists():
+        own = json.loads(file.read_text(encoding="utf-8-sig"))
+        if own.pop(key, None) is not None:
+            new = file.with_name(file.name + ".new")
+            new.write_text(json.dumps(own, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+            os.replace(new, file)
 
 
 def path(value: str) -> Path:

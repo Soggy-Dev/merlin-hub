@@ -36,7 +36,7 @@ export function Accounts({ data, settings, onSaid, onChanged, onSettings }: { da
   );
 }
 
-const WHERE: Record<string, string> = { plaid_client: "Plaid dashboard, Developers, Keys", plaid_sandbox: "same page, Sandbox", plaid_production: "same page, Production", finnhub: "finnhub.io, Dashboard", tiingo: "tiingo.com, Account, API, Token" };
+const WHERE: Record<string, string> = { plaid_client: "Plaid dashboard, Developers, Keys", plaid_sandbox: "same page, Sandbox", plaid_production: "same page, Production", finnhub: "finnhub.io, Dashboard", tiingo: "tiingo.com, Account, API, Token", calendar: "Google Calendar on a computer: Settings, your calendar, Integrate calendar, “Secret address in iCal format”" };
 function Key({ k, onDone }: { k: Settings["keys"][number]; onDone: (s: string) => void }) {
   const [value, setValue] = useState(""), [sure, setSure] = useState(false);
   const save = async (v: string) => { try { const a = await post("key", { name: k.id, value: v }); setValue(""); setSure(false); onDone(a.said ?? "Saved."); } catch (e) { onDone((e as Error).message); } };

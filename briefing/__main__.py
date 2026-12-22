@@ -9,7 +9,7 @@ import time
 
 from . import brain, config, server, write
 from .private import Private
-from .store import Store
+from .store import Hidden, Store
 from .vault import Locked, Vault
 
 
@@ -19,14 +19,23 @@ def main(args) -> int:
             stream.reconfigure(encoding="utf-8", errors="replace")
     cfg = config.load()
     cfg["data_path"] = str(config.path(cfg["data"]))
-    store, mind = Store(config.path(cfg["data"]) / "cache.sqlite"), brain.choose(cfg)
+    old, mind, private = config.path(cfg["data"]) / "cache.sqlite", brain.choose(cfg), None
     what = args[0] if args else "serve"
-    if what == "serve":
+    if what in ("serve", "now", "brief", "ask"):
         try:
             private = Private(cfg)
-        except (Locked, ImportError) as e:  # the public part still works
-            private = None
+            if not private.vault.hold():
+                raise Locked("another briefing is using them.")
+            private.place.adopt(config.forget)
+            store = Hidden.take(private.vault, old)
+        except (Locked, ImportError) as e:
+            if what != "serve":
+                print(f"The private files can’t be opened: {e}\nWhile M.E.R.L.I.N is running, ask in the hall instead.")
+                return 2
+            private, store = None, Store(old.with_name("public.sqlite"))  # what is public still works; place and calendar are left out
+            cfg.update(home=None, state="")
             print(f"[briefing] private pages are off: {e}", flush=True)
+    if what == "serve":
         s = server.serve(cfg, store, mind, private)
         s.worker.start()
         print(f"[briefing] on http://127.0.0.1:{cfg['port']}, this computer only", flush=True)

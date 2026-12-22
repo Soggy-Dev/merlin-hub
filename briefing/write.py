@@ -3,12 +3,13 @@ import json
 import re
 import time
 from datetime import datetime
+from zoneinfo import ZoneInfo
 from typing import Any, Dict, List, Optional
 
 from . import brain as brains
 from .catalog import BY_NAME
 from .sources import day_of
-from .sources.trips import reachable
+from .sources.trips import metres, reachable
 
 DIGEST = ("news", "rules", "grants", "xtech")  # what the model reads once and gives one sentence each
 BATCH = 24
@@ -70,6 +71,11 @@ def compose(cfg: Dict[str, Any], store, now: Optional[float] = None) -> Dict[str
         lines.append(line(f"{x['name']}: {x['degrees']}°{x['unit']}, {x['short'].lower()}" + (f", {x['rain']}% chance of rain" if x["rain"] else "") + f", wind {x['wind']}."))
     add("Weather", lines)
 
+    zone = ZoneInfo(cfg["zone"]) if cfg.get("zone") else None
+    clock = lambda e: "all day" if e["extra"]["whole"] else f"{datetime.fromtimestamp(e['at'], zone):%H:%M}"  # noqa: E731
+    dates = [e for e in sorted(store.items("calendar"), key=lambda e: e["at"]) if e["extra"]["until"] > now and e["at"] < now + 2 * DAY]
+    add("Your calendar", [line(f"{e['title']}, {'today' if datetime.fromtimestamp(max(e['at'], now), zone).date() == datetime.fromtimestamp(now, zone).date() else format(datetime.fromtimestamp(e['at'], zone), '%A')}, {clock(e)}" + (f", {e['extra']['where']}" if e["extra"]["where"] else "") + ".") for e in dates[:6]])
+
     entries = store.items("merlin", most=500)
     waiting = [e for e in entries if e["extra"].get("rating") == "needs_you"]
     lines = [line(e["title"] + (f": {e['extra']['asks']}" if e["extra"].get("asks") else ""), entry=e["id"], note=f"{e['extra']['agent'].title()}, {ago(e['at'], now)}", tone="red" if e["extra"]["status"] in ("DISCREPANCY_FOUND", "MISMATCH_DETECTED") else "") for e in waiting[:5]]
@@ -96,10 +102,15 @@ def compose(cfg: Dict[str, Any], store, now: Optional[float] = None) -> Dict[str
     picked.sort(key=lambda i: (i["keep"] is None, -(i["at"] or i["first"])))
     add("News for you", [line(i["line"] or i["title"], i["url"], note=i["extra"].get("from") or BY_NAME[i["source"]].title) for i in picked[:6]])
 
+    ranked = lambda s: sorted((i for i in store.items(s) if (i["at"] or 0) > now - DAY), key=lambda i: i["extra"].get("rank", 99))  # noqa: E731
+    add("News near you", [line(i["title"], i["url"], note=f"{i['extra']['from']}, {ago(i['at'], now)}") for i in ranked("near_news")[:4]])
+    add("Your topics", [line(i["title"], i["url"], note=f"{i['extra']['from']}, {ago(i['at'], now)}") for i in ranked("topics")[:4]])
+
     days = [e for e in sorted(store.items("events"), key=lambda e: e["at"]) if e["at"] < now + 2 * DAY and e["extra"]["kind"] not in cfg["events_skip"]]
     add("Near you", [line(f"{e['title']}, {'today' if day_of(e['at']) == day_of(now) else datetime.fromtimestamp(e['at']).strftime('%A')} at {datetime.fromtimestamp(e['at']).strftime('%H:%M')}" + (f", {e['extra']['where']}" if e["extra"]["where"] else "") + ".", e["url"]) for e in days[:4]])
 
-    if cfg["home"] and today.weekday() >= 4 and not any((w["extra"]["rain"] or 0) >= 50 for w in sky[:3] if w["extra"]["day"]):
+    base = cfg.get("base") or cfg["home"]
+    if base and metres(*base, *(cfg["home"] or base)) < 40_000 and today.weekday() >= 4 and not any((w["extra"]["rain"] or 0) >= 50 for w in sky[:3] if w["extra"]["day"]):
         places = reachable(cfg, store.items("trails", most=900), store.items("buses"))
         if places:
             week = today.isocalendar()[1]

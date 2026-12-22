@@ -15,7 +15,7 @@ import type { Gate } from "@/components/hall/Portal";
 import { useLive } from "@/components/hall/live";
 import { useMusic } from "@/components/hall/music";
 import { useSound } from "@/components/hall/sound";
-import { stop, useHush, useVoice } from "@/components/hall/voice";
+import { stop, useDaily, useHush, useVoice } from "@/components/hall/voice";
 import { BOARDS, boardFor, isBoard } from "@/components/hall/board";
 import { useDrone } from "@/components/hall/Drone";
 import { verdictOf, type Entry } from "@/components/hall/entry";
@@ -123,6 +123,7 @@ export default function HallPage() {
   const onAgent = useCallback((id: Agent, over: boolean) => setAgent((now) => (over ? id : now === id ? null : now)), []);
   const { off, toggle } = useSound(), { music, toggleMusic } = useMusic(ready && !still);
   const { live, status, news } = useLive(ready, agents);
+  useDaily(ready);
   const cut = useConnectorDown(ready);
   const lighten = useRoom(ready, open?.entry ?? null);
   const [filed, setFiled] = useState(0);

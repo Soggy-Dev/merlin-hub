@@ -9,7 +9,8 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 from urllib.parse import urlsplit
 
-from . import config, proof, stocks, sums, wording
+from . import config, proof, spoken, stocks, sums, wording
+from . import place as places
 from . import voice as voices
 from .bank import LIMIT, Banks, say
 from .net import BankError
@@ -18,7 +19,8 @@ from .vault import Keys, Shelf, Vault
 NOTES = "CREATE TABLE IF NOT EXISTS notes (key TEXT PRIMARY KEY, value TEXT);"
 # Every key that can be entered: its name on the page, and what it looks like. A key is checked, locked away and never shown again.
 KEYS = {"plaid_client": ("Plaid client ID", r"[0-9a-f]{24}"), "plaid_sandbox": ("Plaid Sandbox secret", r"[0-9a-f]{30}"), "plaid_production": ("Plaid Production secret", r"[0-9a-f]{30}"),
-        "finnhub": ("Finnhub key", r"[A-Za-z0-9]{15,60}"), "tiingo": ("Tiingo key", r"[A-Za-z0-9]{30,60}")}
+        "finnhub": ("Finnhub key", r"[A-Za-z0-9]{15,60}"), "tiingo": ("Tiingo key", r"[A-Za-z0-9]{30,60}"),
+        "calendar": ("Google Calendar secret address", r"https://calendar\.google\.com/calendar/ical/[A-Za-z0-9%._@+-]+/private-[A-Za-z0-9]+/basic\.ics")}
 DEFAULTS = {"mode": "sandbox", "money_at": "06:00"}
 VOICE = {"voice": "blend", "volume": 80, "muted": False, "quiet": True, "from": "22:00", "to": "07:00"}
 CLOCK = r"([01]\d|2[0-3]):[0-5]\d"
@@ -36,10 +38,15 @@ class Private:
         self.keys, self.home = Keys(self.vault), Shelf(self.vault, "home", NOTES)
         self.banks = {env: Banks(self.vault, self.keys, env, ask) for env in ("sandbox", "production")}
         self.voice = voices.Voice(cfg)
+        self.place = places.Place(self.vault, cfg)
+        self.reading_near = lambda: False
+        self.store, self.nearby = None, lambda: None  # the server puts the cache and its reader in here
+        cfg["calendar"] = lambda: self.keys.get("calendar")  # asked for when it is needed, so the address stands nowhere else
+        cfg["topics"] = self.home.note("topics") or [t.strip() for t in cfg.get("interests", "").split(",") if t.strip()]
         self.prices = stocks.Prices(self.vault, self.keys, ask_prices)
         self.reading, self.told, self.pricing, self.seen = threading.Lock(), "", threading.Lock(), 0.0
-        self.gets = {"settings": self.settings, "money": self.money, "report": self.report, "stocks": self.stocks, "trend": self.trend, "voice": self.how}
-        self.posts = {"key": self.key, "settings": self.change, "connect": self.connect, "read": self.read_now, "category": self.category, "prove": self.prove, "watch": self.watch, "alerts": self.alerts, "voice": self.tune, "words": self.words, "say": self.say}
+        self.gets = {"settings": self.settings, "money": self.money, "report": self.report, "stocks": self.stocks, "trend": self.trend, "voice": self.how, "place": self.around, "spoken": self.spoken}
+        self.posts = {"key": self.key, "settings": self.change, "connect": self.connect, "read": self.read_now, "category": self.category, "prove": self.prove, "watch": self.watch, "alerts": self.alerts, "voice": self.tune, "words": self.words, "say": self.say, "city": self.city, "topics": self.topics, "spoken": self.was_said, "amounts": self.amounts}
 
     # ---------------------------------------------------------------- settings
 
@@ -197,6 +204,64 @@ class Private:
         if who not in voices.VOICES or not 0 < len(text) <= 2 * voices.LONGEST:
             raise Refusal("I can’t say that.")
         return self.voice.say(text, who)
+
+    # ---------------------------------------------------------------- place, news, calendar, and the briefing
+
+    def around(self, q: Dict[str, str]) -> Dict[str, Any]:
+        """Everything about here and now. `open`: the hall was just opened, so the place is looked up again."""
+        if q.get("open"):
+            p = self.place.now()
+            if not p or time.time() - p["at"] > 60:
+                self.place.moved.set()
+        self.nearby()
+        now, state = time.time(), self.store.state()
+        items = lambda s, most=12: [{"title": i["title"], "url": i["url"], "at": i["at"], **{k: i["extra"].get(k) for k in ("from", "topic")}} for i in sorted((i for i in self.store.items(s) if (i["at"] or 0) > now - 86_400), key=lambda i: i["extra"].get("rank", 99))[:most]]  # noqa: E731
+        p = self.place.now()
+        return {"place": {k: p[k] for k in ("area", "how", "at", "zone", "country")} if p else None, "city": (self.place.city() or {}).get("area"), "looking": self.place.busy.locked(), "topics": self.cfg["topics"], "calendar": self.keys.has("calendar"),
+                "weather": [{"text": w["text"], "at": w["at"], **{k: w["extra"].get(k) for k in ("name", "short", "degrees", "low", "unit", "rain", "wind", "day", "by")}} for w in sorted(self.store.items("weather"), key=lambda w: w["at"]) if (w["extra"]["until"] or now + 1) > now][:6],
+                "warnings": [{"title": w["title"], "text": w["text"]} for w in self.store.items("warnings")], "near": items("near_news"), "mine": items("topics"),
+                "events": [{"title": e["title"], "at": e["at"], **{k: e["extra"][k] for k in ("until", "whole", "where")}} for e in sorted(self.store.items("calendar"), key=lambda e: e["at"]) if e["extra"]["until"] > now][:20],
+                "read": {s: {"ok": state.get(s, {}).get("ok"), "down": state.get(s, {}).get("fails", 0) > 0} for s in ("weather", "warnings", "near_news", "topics", "calendar")}}
+
+    def city(self, b: Dict[str, Any]) -> Dict[str, Any]:
+        if b.get("auto"):
+            self.place.choose(None)
+            self.nearby()
+            return {"said": "I’ll find out where you are again."}
+        name = " ".join(str(b.get("name") or "").split())[:80]
+        if len(name) < 2:
+            raise Refusal("Enter the name of a city.")
+        try:
+            found = self.place.cities(name)
+        except (OSError, ValueError, KeyError):
+            raise Refusal("I can’t look up cities right now. Try again in a moment.")
+        if b.get("pick") is None:
+            return {"found": [c["label"] for c in found]}
+        pick = next((c for c in found if c["label"] == b["pick"]), None)
+        if not pick:
+            raise Refusal("I can’t find that city any more.")
+        self.place.choose({k: v for k, v in pick.items() if k != "label"})
+        self.nearby()
+        return {"said": f"I’ll use {pick['area']} until you tell me otherwise."}
+
+    def topics(self, b: Dict[str, Any]) -> Dict[str, Any]:
+        new = list(dict.fromkeys(" ".join(str(t).split())[:60] for t in b.get("topics") or [] if str(t).strip()))[:12]
+        self.home.note("topics", new)
+        self.cfg["topics"] = new or [t.strip() for t in self.cfg.get("interests", "").split(",") if t.strip()]
+        self.store.forget(["topics"])
+        self.nearby()
+        return {"said": "Topics saved."}
+
+    def spoken(self, q: Dict[str, str]) -> Dict[str, Any]:
+        d = spoken.daily(self.cfg, self.store, self)
+        return {**d, "said": self.home.note("spoken") == d["day"], "waiting": self.place.busy.locked() or self.reading_near()}
+
+    def was_said(self, b: Dict[str, Any]) -> Dict[str, Any]:
+        self.home.note("spoken", str(b.get("day") or "")[:10])
+        return {}
+
+    def amounts(self, b: Dict[str, Any]) -> Dict[str, Any]:
+        return {"text": spoken.amounts(self)}
 
     # ---------------------------------------------------------------- stocks
 

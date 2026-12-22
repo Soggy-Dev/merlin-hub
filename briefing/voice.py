@@ -8,11 +8,14 @@ import wave
 from pathlib import Path
 from typing import Any, Dict, List
 
+from .aloud import aloud
+
 STAY = 300  # seconds the voice stays in memory after it last spoke
 LONGEST = 700  # characters in one go; the hall asks sentence by sentence
 VOICES = {"george": ("George", {"bm_george": 1.0}), "fable": ("Fable", {"bm_fable": 1.0}), "blend": ("George and Fable", {"bm_george": 0.6, "bm_fable": 0.4})}
-PACE = 0.94  # unhurried
-SAMPLE = "Good evening. The rain should clear by nine, your next appointment is at ten, and nothing in the house is on fire. I consider that a promising start."
+PACE = 1.0  # as the voice was recorded; stretched, it drags
+BREATH = 0.32  # seconds of silence after each piece, or the next sentence treads on its heels
+SAMPLE = "Good evening. It’s Tuesday, December 22, and the rain should clear by 9:30 PM. Your next appointment isn’t until tomorrow, and nothing in the house is on fire, which I consider a promising start."
 
 SAID = [(r"\bM\.E\.R\.L\.I\.N\.?", "Merlin"), (r"\bS&P\b", "S and P"), (r"\s&\s", " and "), (r"\bNWS\b", "National Weather Service"), (r"\be\.g\.", "for example"), (r"\bi\.e\.", "that is"), (r"\bvs\.?(?=\s)", "versus"), (r"\bapprox\.", "approximately"),
         (r"°\s?F\b", " degrees"), (r"°\s?C\b", " degrees Celsius"), (r"(?<=\d)\s?mph\b", " miles an hour"), (r"(?<=\d)\s?km/h\b", " kilometres an hour"), (r"[−–](?=\$?\d)", "minus "), (r"\s[–—]\s", ", ")]
@@ -28,6 +31,7 @@ def spoken(text: str) -> str:
     t = re.sub(r"[*_`~|\\]+", " ", t)
     for a, b in SAID:
         t = re.sub(a, b, t)
+    t = aloud(t)
     lines = [ln.strip() for ln in t.splitlines() if re.search(r"\w", ln)]
     return re.sub(r"\s+", " ", " ".join(ln if ln[-1] in ".!?:;," else ln + "." for ln in lines)).strip()
 
@@ -41,7 +45,7 @@ def pieces(text: str, most: int = 260) -> List[str]:
             cut = cut if cut > 0 else most * 2
             out.append(s[:cut + 1].strip())
             s = s[cut + 1:]
-        if out and len(out) > 1 and len(out[-1]) + len(s) < most:
+        if out and (len(out) > 1 or len(out[0]) < 45) and len(out[-1]) + len(s) < most:  # a word or two alone sounds clipped
             out[-1] += " " + s
         elif s.strip():
             out.append(s.strip())
@@ -70,6 +74,7 @@ class Voice:
             style = sum(self._it.get_voice_style(name) * part for name, part in VOICES[voice][1].items())
             sound, rate = self._it.create(text, voice=style.astype("float32"), speed=PACE, lang="en-gb")
             self._used = time.time()
+        sound = numpy.concatenate([sound, numpy.zeros(int(rate * BREATH), sound.dtype)])
         out = io.BytesIO()
         with wave.open(out, "wb") as w:
             w.setnchannels(1), w.setsampwidth(2), w.setframerate(rate)

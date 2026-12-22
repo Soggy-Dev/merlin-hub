@@ -11,6 +11,7 @@ except ImportError:
     raise unittest.SkipTest("cryptography is not installed")
 
 from briefing import voice
+from briefing.aloud import aloud
 from briefing.private import Private, Refusal
 
 
@@ -19,6 +20,15 @@ class Words(unittest.TestCase):
         self.assertEqual(voice.spoken("## Title\n- One [link](https://a.b/c) & **more**\n\n| a | b |\n|---|---|"), "Title. One link and more. a b.")
         self.assertEqual(voice.spoken("See https://example.com/x?y. It is 41°F."), "See example.com. It is 41 degrees.")
         self.assertNotIn("print", voice.spoken("Run:\n```\nprint(1)\n```\nDone."))
+
+    def test_said_as_a_person_says_it(self):
+        for written, said in {
+            "It’s Tuesday, December 22.": "It’s Tuesday, December the twenty-second.", "Dec. 1, 2026 and 3 March": "December the first, twenty twenty-six and March the third", "On 2026-01-30.": "On January the thirtieth, twenty twenty-six.",
+            "at 9:30 AM": "at half past nine in the morning", "by 9 p.m. Then": "by nine at night. Then", "from 12:00 PM": "from noon", "at 4:05 PM": "at four oh five in the afternoon", "at 6:45 pm": "at quarter to seven in the evening", "at 17:35": "at seventeen thirty-five",
+            "a 1986 death": "a nineteen eighty-six death", "in 2006, 2026": "in two thousand and six, twenty twenty-six", "the 1990s": "the nineteen nineties", "2000 people": "2000 people", "1,986 homes": "1,986 homes",
+            "$1,234.56": "1,234 dollars and 56 cents", "$1": "1 dollar", "$0.05": "5 cents", "-$3.5B": "minus 3.5 billion dollars", "$40 million": "40 million dollars", "$5, then": "5 dollars, then", "up 6.8%": "up 6.8 percent",
+            "May 22% rise": "May 22 percent rise", "won 3:2": "won 3:2", "I may 5 times": "I may 5 times"}.items():
+            self.assertEqual(aloud(written), said)
 
     def test_pieces_are_short_and_lose_nothing(self):
         text = " ".join(f"Sentence number {n} is here." for n in range(60)) + " " + "word " * 600

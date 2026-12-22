@@ -13,9 +13,7 @@ SYSTEM = ("You are Merlin, a dry and courteous British butler. Sum up the notes 
           "Copy every amount exactly as it is written. Never add, subtract, compare or estimate, and never give advice. If nothing stands out, say so in one sentence.")
 
 
-def here(brain) -> bool:
-    """Only a model whose address is this computer itself. A server elsewhere in the house doesn't count."""
-    return isinstance(brain, brains.Gemma) and urlsplit(brain.cfg["url"]).hostname in ("127.0.0.1", "localhost", "::1")
+here = brains.here  # only a model whose address is this computer itself
 
 
 def word(shelf, brain, kind: str, day: date, moves=None) -> str:

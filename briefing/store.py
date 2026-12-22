@@ -54,6 +54,13 @@ class Store:
         with self.open() as db:
             db.execute("INSERT INTO sources (name,tried,fails,error) VALUES (?,?,1,?) ON CONFLICT(name) DO UPDATE SET tried=excluded.tried, fails=fails+1, error=excluded.error", (source, time.time(), why[:300]))
 
+    def forget(self, sources: Iterable[str]) -> None:
+        """What these said is about somewhere else now, so it goes, and they are read again."""
+        with self.open() as db:
+            for s in sources:
+                for table, column in (("items", "source"), ("words", "source"), ("sources", "name")):
+                    db.execute(f"DELETE FROM {table} WHERE {column}=?", (s,))
+
     def state(self) -> Dict[str, Dict[str, Any]]:
         with self.open() as db:
             return {r["name"]: dict(r) for r in db.execute("SELECT * FROM sources")}
@@ -94,6 +101,43 @@ class Store:
     @staticmethod
     def _item(r: sqlite3.Row) -> Dict[str, Any]:
         return {**dict(r), "extra": json.loads(r["extra"] or "{}")}
+
+
+class Hidden(Store):
+    """The same, encrypted: it holds weather, news and events of the place the owner is in, and their calendar."""
+
+    def __init__(self, shelf):
+        self.shelf = shelf
+
+    @contextmanager
+    def open(self):
+        with self.shelf.open() as db:
+            yield db
+
+    @classmethod
+    def take(cls, vault, old: Path) -> "Hidden":
+        """Moves an older, readable cache in here. The old file goes only when every row of it is found again."""
+        from .vault import Shelf
+        me = cls(Shelf(vault, "cache", SCHEMA))
+        if not old.exists():
+            return me
+        db = sqlite3.connect(old, timeout=20)
+        try:
+            tables = {"items": "source,id,title,text,url,at,extra,seen,first,line,keep", "sources": "name,ok,tried,fails,error", "briefs": "day,made,body", "words": "source,id,title,text"}
+            rows = {t: db.execute(f"SELECT {c} FROM {t}").fetchall() for t, c in tables.items()}
+        finally:
+            db.close()
+        with me.open() as new:
+            if not new.execute("SELECT 1 FROM items LIMIT 1").fetchone():
+                for t, c in tables.items():
+                    new.executemany(f"INSERT OR REPLACE INTO {t} ({c}) VALUES ({','.join('?' * (c.count(',') + 1))})", rows[t])
+                if any(len(rows[t]) != new.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in tables):
+                    raise RuntimeError("the old cache could not be moved whole")
+        kept = Shelf(vault, "cache", SCHEMA)  # read back from the disk, not from memory
+        if all(kept.one(f"SELECT COUNT(*) n FROM {t}")["n"] >= (len(rows[t]) if t == "briefs" else 1 if rows[t] else 0) for t in tables):
+            for f in (old, old.with_name(old.name + "-wal"), old.with_name(old.name + "-shm"), old.with_name(old.name + "-journal")):
+                f.unlink(missing_ok=True)
+        return me
 
 
 STOP = set("a an the and or of for to in on at by is are was were be been do does did have has had i me my we you your it its this that these those what which who when where why how any some with from about can could should would will there tell show give please merlin".split())

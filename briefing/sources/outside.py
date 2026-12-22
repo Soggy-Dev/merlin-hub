@@ -2,6 +2,7 @@
 import json
 import re
 import time
+import urllib.error
 import xml.etree.ElementTree as ET
 from typing import Any, Dict, List
 
@@ -12,19 +13,42 @@ WEATHER = "https://api.weather.gov"
 
 def weather(cfg: Dict[str, Any], read) -> List[Item]:
     lat, lon = cfg["home"]
-    point = read.json(f"{WEATHER}/points/{lat:.4f},{lon:.4f}")["properties"]
+    try:
+        point = read.json(f"{WEATHER}/points/{lat:.2f},{lon:.2f}")["properties"]
+    except urllib.error.HTTPError as e:
+        if e.code != 404:
+            raise
+        return abroad(cfg, read)  # the National Weather Service only knows the United States
     out = []
     for n, p in enumerate(read.json(point["forecast"])["properties"]["periods"][:8]):
         rain = (p.get("probabilityOfPrecipitation") or {}).get("value")
-        out.append({"id": n, "title": f"Weather {p['name']}", "text": plain(p["detailedForecast"]), "at": when(p["startTime"]), "url": f"https://forecast.weather.gov/MapClick.php?lat={lat}&lon={lon}",
-                    "extra": {"name": p["name"], "short": p["shortForecast"], "degrees": p["temperature"], "unit": p["temperatureUnit"], "rain": rain, "wind": p["windSpeed"], "day": p["isDaytime"], "until": when(p["endTime"])}})
+        out.append({"id": n, "title": f"Weather {p['name']}", "text": plain(p["detailedForecast"]), "at": when(p["startTime"]), "url": f"https://forecast.weather.gov/MapClick.php?lat={lat:.2f}&lon={lon:.2f}",
+                    "extra": {"name": p["name"], "short": p["shortForecast"], "degrees": p["temperature"], "unit": p["temperatureUnit"], "rain": rain, "wind": p["windSpeed"], "day": p["isDaytime"], "until": when(p["endTime"]), "by": "National Weather Service"}})
+    return out
+
+
+SKY = {0: "Clear", 1: "Mostly clear", 2: "Partly cloudy", 3: "Overcast", 45: "Fog", 48: "Freezing fog", 51: "Light drizzle", 53: "Drizzle", 55: "Heavy drizzle", 56: "Freezing drizzle", 57: "Freezing drizzle", 61: "Light rain", 63: "Rain", 65: "Heavy rain", 66: "Freezing rain", 67: "Freezing rain",
+       71: "Light snow", 73: "Snow", 75: "Heavy snow", 77: "Snow grains", 80: "Showers", 81: "Showers", 82: "Heavy showers", 85: "Snow showers", 86: "Heavy snow showers", 95: "Thunderstorms", 96: "Thunderstorms with hail", 99: "Thunderstorms with hail"}
+
+
+def abroad(cfg: Dict[str, Any], read) -> List[Item]:
+    lat, lon = cfg["home"]
+    a = read.json("https://api.open-meteo.com/v1/forecast", {"latitude": f"{lat:.2f}", "longitude": f"{lon:.2f}", "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,wind_speed_10m_max", "timezone": "auto", "timeformat": "unixtime", "forecast_days": 5})
+    d, out = a["daily"], []
+    for n, t in enumerate(d["time"]):
+        name, high, low, rain = "Today" if n == 0 else time.strftime("%A", time.gmtime(t + a["utc_offset_seconds"])), round(d["temperature_2m_max"][n]), round(d["temperature_2m_min"][n]), d["precipitation_probability_max"][n]
+        short, wind = SKY.get(d["weather_code"][n], "Unknown sky"), f"up to {d['wind_speed_10m_max'][n]:.0f} km/h"
+        out.append({"id": n, "title": f"Weather {name}", "text": f"{short}, {low} to {high}°C, wind {wind}" + (f", {rain}% chance of rain." if rain is not None else "."), "at": t, "url": "https://open-meteo.com/",
+                    "extra": {"name": name, "short": short, "degrees": high, "low": low, "unit": "C", "rain": rain, "wind": wind, "day": True, "until": t + 86400, "by": "Open-Meteo"}})
     return out
 
 
 def warnings(cfg: Dict[str, Any], read) -> List[Item]:
     lat, lon = cfg["home"]
+    if (cfg.get("country") or "US") != "US":
+        return []
     return [{"id": f["properties"]["id"], "title": plain(f["properties"]["headline"] or f["properties"]["event"]), "text": plain(f["properties"]["description"]), "at": when(f["properties"]["sent"]), "extra": {"severity": f["properties"]["severity"]}}
-            for f in read.json(f"{WEATHER}/alerts/active", {"point": f"{lat:.4f},{lon:.4f}"})["features"]]
+            for f in read.json(f"{WEATHER}/alerts/active", {"point": f"{lat:.2f},{lon:.2f}"})["features"] if f["properties"].get("status", "Actual") == "Actual"]  # the service also sends tests
 
 
 def feed(text: str) -> List[Item]:
@@ -34,7 +58,7 @@ def feed(text: str) -> List[Item]:
     for i in ET.fromstring(text).iter("item"):
         get = lambda tag: (i.findtext(tag) or "").strip()  # noqa: E731
         if get("title"):
-            out.append({"id": get("guid") or get("link") or get("title"), "title": plain(get("title"), 240), "text": plain(get("description"), 900), "url": link(get("link")), "at": when(get("pubDate"))})
+            out.append({"id": get("guid") or get("link") or get("title"), "title": plain(get("title"), 240), "text": plain(get("description"), 900), "url": link(get("link")), "at": when(get("pubDate")), "extra": {"from": plain(get("source"), 80)} if get("source") else {}})
     return out
 
 
@@ -87,11 +111,11 @@ def events(cfg: Dict[str, Any], read) -> List[Item]:
 
 here = lambda cfg: bool(cfg["home"])  # noqa: E731
 SOURCES = [
-    Source("weather", "Weather", 180, lambda c: ["api.weather.gov"], weather, here, replace=True),
-    Source("warnings", "Weather warnings", 20, lambda c: ["api.weather.gov"], warnings, here, replace=True),
+    Source("weather", "Weather", 60, lambda c: ["api.weather.gov", "api.open-meteo.com"], weather, here, replace=True, private="here"),
+    Source("warnings", "Weather warnings", 20, lambda c: ["api.weather.gov"], warnings, here, replace=True, private="here"),
     Source("news", "Drone and aerospace news", 180, lambda c: [host(u) for u in c["news"]], news, lambda c: bool(c["news"])),
     Source("rules", "FAA rules", 720, lambda c: ["www.federalregister.gov"], rules, lambda c: bool(c["faa_term"])),
-    Source("airspace", "Flight restrictions", 60, lambda c: ["tfr.faa.gov"], airspace, lambda c: bool(c["state"]), replace=True),
+    Source("airspace", "Flight restrictions", 60, lambda c: ["tfr.faa.gov"], airspace, lambda c: bool(c["state"]), replace=True, private="here"),
     Source("grants", "Grants and SBIR topics", 720, lambda c: ["api.grants.gov"], grants, lambda c: bool(c["grants_term"])),
     Source("xtech", "Army xTech", 720, lambda c: [host(c["xtech"])], xtech, lambda c: bool(c["xtech"])),
     Source("events", "Local events", 360, lambda c: [host(u) for u in c["events"]], events, lambda c: bool(c["events"]), replace=True),

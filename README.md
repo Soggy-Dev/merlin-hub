@@ -142,7 +142,7 @@ Only on the dashboard, never through a connector. Deleted entries leave the hall
 
 `briefing/` is a small program on this computer only. It reads public sources, your entries and this computer's health on a schedule, writes a morning brief and answers questions. The desktop icon starts it; the sunrise button in the hall opens it on the board. It never sends, changes, deletes or runs anything, and the tunnel can't reach it.
 
-- Settings are in `local/briefing.json`, which Git ignores; `briefing/config.py` lists them all. A start: `{"home": [41.59, -93.62], "state": "IA", "brief_at": "07:00", "interests": "drones, aerospace", "deadlines": [{"what": "Internship application", "date": "2027-01-31", "url": "https://..."}]}`. Without `home` there is no weather.
+- Settings are in `local/briefing.json`, which Git ignores; `briefing/config.py` lists them all. A start: `{"home": [41.59, -93.62], "state": "IA", "brief_at": "07:00", "interests": "drones, aerospace", "deadlines": [{"what": "Internship application", "date": "2027-01-31", "url": "https://..."}]}`. `home` is for buses and trails; at the first start it moves into the encrypted vault and leaves this file. Weather and local news follow where you are.
 - `brain.use` picks who writes: `gemma` (in Ollama, woken only when 4 GB are free), `server` (any server with the OpenAI chat format, such as your own on another computer), `antigravity` (the unmodified CLI, after `python -m briefing check-brain` has passed) or `none`. Entries and other private notes go only to a model on your own computers unless `private_to_cloud` is true.
 - Talking instead of typing: `python -m venv local/briefenv`, then `local/briefenv/Scripts/pip install faster-whisper`. The microphone is on only while the button is held, and the sound stays on this computer.
 - `python -m briefing now` reads every source and says how it went. Tests: `python -m unittest briefing.tests.test_briefing`.
@@ -165,6 +165,19 @@ It needs `pip install cryptography` in `local/briefenv`. Tests: `python -m unitt
 The bell at the bottom right of the hall brings the butler: choose a voice, mute, volume and quiet hours. An open entry has **Read aloud**, the orb pulses with the voice, and Escape stops it. Kokoro-82M speaks on this computer's processor (`briefing/voice.py`); nothing is sent anywhere, and neither the text nor the sound is kept.
 
 It needs `pip install kokoro-onnx` in `local/briefenv`, and `kokoro-v1.0.onnx` with `voices-v1.0.bin` (from the releases of thewh1teagle/kokoro-onnx) in `local/briefing/voice`. Without them the hall stays silent.
+
+Dates, times, years and money are put into words first (`briefing/aloud.py`), so December 22 is "December the twenty-second".
+
+## Place, weather, news, calendar and the daily briefing
+
+The first time the hall opens on a day, the butler gives a briefing of under 45 seconds: weather, the next appointment, what needs you, one money headline without amounts, the stock that moved most, and one or two headlines. Code writes it (`briefing/spoken.py`), no model. A headline is given beside a stock only when it names the company and says the same direction. A source that is down is named. The bell has **Brief me** to hear it again, and **Read the amounts aloud**.
+
+- **Place** comes from Windows' location service when the hall opens, when the network changes and every 30 minutes; else from your internet address, marked approximate; or from a city you choose. Only the present place is kept, rounded to about a kilometre and encrypted.
+- **Weather** is from the National Weather Service, and from Open-Meteo outside the United States, where warnings aren't covered. **News** is Google News' RSS for your area and your topics, under 24 hours old, with the outlet's name.
+- **Calendar**: paste Google Calendar's secret iCal address in the vault's Settings. It is only read, and Google can take hours to pass on a change.
+- All of this, with the briefing's cache, is encrypted in `local/vault/`, answered only to the hall, and shown to no model that isn't on this computer. While M.E.R.L.I.N runs, `python -m briefing now`, `brief` and `ask` leave it to the hall.
+
+It needs `pip install icalendar recurring-ical-events` in `local/briefenv`. Tests: `python -m unittest briefing.tests.test_near briefing.tests.test_voice`.
 
 ## Backing up the database
 

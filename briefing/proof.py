@@ -11,7 +11,7 @@ from typing import Any, Dict, Iterable, List, Tuple
 from . import config
 from .vault import MARK
 
-PATHS = ("/", "/health", "/brief", "/private/settings", "/private/money", "/private/stocks", "/private/place", "/private/spoken", "/connect/x", "/hall", "/api/submissions", "/local/vault/keys.locked", "/mcp/../private/money", "/mcp%2f..%2fprivate%2fmoney")
+PATHS = ("/", "/health", "/brief", "/sources", "/ask", "/private/settings", "/private/money", "/private/stocks", "/private/place", "/private/spoken", "/connect/x", "/hall", "/api/submissions", "/local/vault/keys.locked", "/mcp/../private/money", "/mcp%2f..%2fprivate%2fmoney")
 Row = Tuple[str, bool, str]
 
 
@@ -33,6 +33,12 @@ def words(private) -> List[str]:
     out = [private.canary()]
     for b in private.banks.values():
         out += [r["id"] for r in b.shelf.all("SELECT id FROM accounts")] + [r["id"] for r in b.shelf.all("SELECT id FROM moves ORDER BY day DESC LIMIT 200")]
+    p = private.place.now()
+    if p:
+        out += [f'"lat": {p["lat"]}, "lon": {p["lon"]}', f'"lat":{p["lat"]},"lon":{p["lon"]}', f"{p['lat']},{p['lon']}"]
+    out += re.findall(r"private-[A-Za-z0-9]+", private.keys.get("calendar") or "")
+    if private.store:
+        out += [str(e["id"]) for e in private.store.items("calendar")]
     return [w for w in out if len(w) >= 12]
 
 
@@ -56,7 +62,7 @@ def outside(host: str, secret_words: Iterable[str]) -> List[Row]:
     leaks = sorted({p for p, _, w in got if w == "LEAK"})
     out.append(("The public address answers", len(silent) < len(got) / 4, f"{len(got) - len(silent)} of {len(got)} questions were answered"))
     out.append(("It refuses every private page", not open_, ", ".join(open_) or f"{len(got) - len(silent)} questions, all refused"))
-    out.append(("Nothing private is in its answers", not leaks, ", ".join(leaks) or "neither the planted word nor any account or transaction"))
+    out.append(("Nothing private is in its answers", not leaks, ", ".join(leaks) or "neither the planted word nor any account, transaction, place or event"))
     return out
 
 

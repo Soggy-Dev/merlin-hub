@@ -20,7 +20,7 @@ class Source:
     fetch: Callable[[Dict[str, Any], Any], List[Item]]
     ready: Callable[[Dict[str, Any]], bool] = lambda cfg: True  # False: not set up, and not an error
     replace: bool = False  # each reading is complete: what is gone from it is over
-    private: bool = False  # goes only to a model on the owner's own computers
+    private: Any = False  # True: goes only to a model on the owner's own computers; "here": only to one on this computer, whatever the settings say
 
 
 def host(url: str) -> str:

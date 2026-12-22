@@ -6,6 +6,7 @@ import sys
 import threading
 import time
 import urllib.parse
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Dict
 
@@ -17,6 +18,8 @@ from .net import Reader
 from .private import Private, Refusal
 
 LONGEST = 600  # letters in a question
+NEAR = ("weather", "warnings", "airspace", "near_news", "topics", "calendar")
+READING = threading.Lock()  # one reading of the sources at a time, whoever asks
 LISTENERS = threading.BoundedSemaphore(3)  # open halls that may follow the music at once
 
 
@@ -30,28 +33,50 @@ def due(source, state: Dict[str, Any], now: float) -> bool:
 
 def refresh(cfg, store, only=None, force=False) -> Dict[str, str]:
     """Reads every source whose time has come. One that fails never stops the others."""
-    said, states = {}, store.state()
-    for s in SOURCES:
-        if (only and s.name not in only) or not s.ready(cfg) or not (force or due(s, states.get(s.name), time.time())):
-            continue
+    with READING:
+        return _refresh(cfg, store, only, force)
+
+
+def waiting(cfg, store, only=None, force=False) -> list:
+    states = store.state()
+    return [s for s in SOURCES if (not only or s.name in only) and s.ready(cfg) and (force or due(s, states.get(s.name), time.time()))]
+
+
+def _refresh(cfg, store, only, force) -> Dict[str, str]:
+    said: Dict[str, str] = {}
+
+    def one(s) -> None:
         try:
             said[s.name] = f"{store.put(s.name, s.fetch(cfg, Reader(s.hosts(cfg))), s.replace)} read"
         except Exception as e:
             store.failed(s.name, f"{type(e).__name__}: {e}")
             said[s.name] = f"failed: {type(e).__name__}"
+    todo = waiting(cfg, store, only, force)
+    if only and len(todo) > 1:  # somebody is looking: side by side
+        with ThreadPoolExecutor(len(todo)) as all_at_once:
+            list(all_at_once.map(one, todo))
+    else:
+        for s in todo:
+            one(s)
     return said
 
 
 class Worker(threading.Thread):
     def __init__(self, cfg, store, brain, private=None):
         super().__init__(daemon=True)
-        self.private = private
+        self.private, self.near = private, threading.Lock()
+        if private:
+            private.store, private.nearby = store, self.soon
+            private.reading_near = self.near.locked
+            private.place.changed = self.soon
         self.cfg, self.store, self.brain, self.busy, self.ears = cfg, store, brain, threading.Lock(), speech.Ears(cfg)
 
     def run(self):
         while True:
             try:
                 self.ears.rest()
+                if self.private and self.private.place.due():
+                    self.private.place.update(self.store)
                 refresh(self.cfg, self.store)
                 if time.strftime("%H:%M") >= self.cfg["brief_at"] and not self.store.brief(time.strftime("%Y-%m-%d")):
                     with self.busy:
@@ -66,6 +91,28 @@ class Worker(threading.Thread):
             except Exception as e:  # only its kind: what it says could hold something private
                 print(f"[briefing] private: {type(e).__name__}", flush=True)
             time.sleep(30)
+
+    def nearby(self):
+        """Finds the place again if that is due, then reads what depends on it."""
+        if self.private.place.due():
+            self.private.place.update(self.store)
+        refresh(self.cfg, self.store, only=NEAR)
+
+    def soon(self):
+        """The same, at once and in the background, for a hall that was just opened or a network that changed."""
+        if not self.private.place.due() and not waiting(self.cfg, self.store, NEAR):
+            return
+
+        def go():
+            if not self.near.acquire(blocking=False):
+                return
+            try:
+                self.nearby()
+            except Exception as e:
+                print(f"[briefing] place: {type(e).__name__}", flush=True)
+            finally:
+                self.near.release()
+        threading.Thread(target=go, daemon=True).start()
 
 
 def handler(cfg, store, brain, worker, private=None):
@@ -189,6 +236,8 @@ def handler(cfg, store, brain, worker, private=None):
                 self.reply(200, {"status": "ok", "music": music.here()})
             elif self.path == "/music":
                 self.play()
+            elif private and self.path in ("/brief", "/sources") and not self.of_the_hall():  # weather, place and calendar are in there
+                return
             elif self.path == "/brief":
                 kept = store.brief(time.strftime("%Y-%m-%d"))  # put together again each time, so what was dealt with is gone
                 self.reply(200, {**write.compose(cfg, store), "made": kept["made"] if kept else time.time(), "early": not kept, "without_model": kept["without_model"] if kept else "", "hears": worker.ears.here})
@@ -230,6 +279,8 @@ def handler(cfg, store, brain, worker, private=None):
                 question = ""
             if not 2 <= len(question) <= LONGEST:
                 return self.reply(400, {"error": f"A question has 2 to {LONGEST} letters."})
+            if private and not self.of_the_hall():
+                return
             with worker.busy:  # one at a time: the model is heavy
                 try:
                     self.reply(200, write.answer(cfg, store, brain, question))
@@ -258,4 +309,6 @@ def serve(cfg, store, brain, private=None) -> ThreadingHTTPServer:
     worker = Worker(cfg, store, brain, private)
     server = Alone(("127.0.0.1", cfg["port"]), handler(cfg, store, brain, worker, private))
     server.worker = worker
+    if private and cfg.get("follow", True):
+        private.place.watch()
     return server
