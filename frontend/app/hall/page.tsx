@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { MathUtils } from "three";
 import { COUNCIL, type Agent } from "@/components/hall/HallCharacters";
 import GodsEye from "@/components/hall/GodsEye";
+import Results from "@/components/hall/Results";
 import { useNodes, type Layer, type OrbNode } from "@/components/hall/useNodes";
 import type { Gate } from "@/components/hall/Portal";
 import { useLive } from "@/components/hall/live";
@@ -18,7 +19,9 @@ export default function HallPage() {
   const [gate, setGate] = useState<Gate>("shut");
   const [hotNode, setHotNode] = useState<string | null>(null);
   const focus = layer !== "hall";
-  const { nodes, failed } = useNodes(layer);
+  const { nodes, failed, reload } = useNodes(layer);
+  const [reading, setReading] = useState<string | null>(null);
+  const shut = useCallback(() => setReading(null), []);
   const buttons = useRef(new Map<string, HTMLElement>());
   const nodeButton = useCallback((id: string) => buttons.current.get(id), []);
   const go = useCallback((to: Layer) => { setHotNode(null); setLayer(to); }, []);
@@ -29,6 +32,7 @@ export default function HallPage() {
   const pick = (n: OrbNode) => {
     if (n.kind === "division") go(n.id as Layer);
     else if (n.kind === "eye") { setHotNode(null); setGate("opening"); }
+    else { setHotNode(null); setReading(n.id); }
   };
   const [agent, setAgent] = useState<Agent | null>(null);
   const [ready, setReady] = useState(false);
@@ -45,10 +49,10 @@ export default function HallPage() {
   }, []);
 
   useEffect(() => {
-    const key = (e: KeyboardEvent) => e.key === "Escape" && back();
+    const key = (e: KeyboardEvent) => e.key === "Escape" && !reading && back(); // an open sheet closes itself first
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [back]);
+  }, [back, reading]);
 
   useEffect(() => {
     const hot = hover || !!agent;
@@ -58,7 +62,8 @@ export default function HallPage() {
   }, [hover, agent]);
 
   const onAgent = useCallback((id: Agent, over: boolean) => setAgent((now) => (over ? id : now === id ? null : now)), []);
-  const { live, status } = useLive(ready);
+  const { live, status, news } = useLive(ready);
+  useEffect(() => { if (news && focus) void reload(); }, [news]); // eslint-disable-line react-hooks/exhaustive-deps
   const onThrough = useCallback(() => setGate("open"), []), onBack = useCallback(() => setGate("shut"), []);
   const came = useRef(false);
   useEffect(() => { // back on the node we left through
@@ -75,7 +80,7 @@ export default function HallPage() {
   };
 
   return (
-    <main ref={root} className={styles.hall} data-ready={ready} data-gate={gate}>
+    <main ref={root} className={styles.hall} data-ready={ready} data-gate={gate} data-reading={!!reading}>
       <GodsEye gate={gate} onLeave={back} />
       <HallScene hover={hover} focus={focus} turn={turn} still={still} live={live} agent={agent} onAgent={onAgent} onHover={setHover} onPick={() => layer === "hall" && go("divisions")} onAway={() => gate === "shut" && back()} nodes={nodes} hotNode={hotNode} nodeButton={nodeButton} gate={gate} onThrough={onThrough} onBack={onBack} onReady={onReady} labels={root} />
       <h1 className={styles.title}>Merlin</h1>
@@ -94,7 +99,7 @@ export default function HallPage() {
         Merlin: all audit entries
       </button>
       <span id="orb-keys" hidden>Left and right arrow keys turn the orb.</span>
-      <nav aria-label={layer === "divisions" ? "Inside the orb" : "Entries"} className={styles.nodes} data-shown={gate === "shut"} inert={gate !== "shut"}>
+      <nav aria-label={layer === "divisions" ? "Inside the orb" : "Entries"} className={styles.nodes} data-shown={gate === "shut" && !reading} inert={gate !== "shut"}>
         {nodes.map((n) => (
           <button
             key={n.id}
@@ -116,6 +121,7 @@ export default function HallPage() {
       </nav>
       {failed && focus && gate === "shut" && <p className={styles.status} data-shown role="alert">Can’t reach the MERLIN hub, so its entries aren’t shown</p>}
       <p className={styles.status} role="status" data-shown={!!status && !(failed && focus)}>{status}</p>
+      {reading && <Results key={reading} id={reading} still={still} news={news} onClose={shut} onChanged={reload} />}
     </main>
   );
 }

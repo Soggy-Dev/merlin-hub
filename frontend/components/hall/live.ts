@@ -12,6 +12,7 @@ export interface Live {
   busy: boolean; // Merlin is reading or auditing
   worker: Agent | null; // whose entry it is
   burstAt: number; // seconds (performance clock) of the last pulse through the orb
+  thanks: Partial<Record<Agent, number>>; // when each member last handed something in, same clock
 }
 export const now = () => performance.now() / 1000;
 
@@ -23,8 +24,9 @@ const VERDICT: Record<string, string> = { VERIFIED: "verified", DISCREPANCY_FOUN
 
 /** Follows the backend's event feed. Add ?rehearse to the address to watch the animations without a real entry. */
 export function useLive(ready: boolean) {
-  const live = useRef<Live>({ letters: 0, busy: false, worker: null, burstAt: -99 });
+  const live = useRef<Live>({ letters: 0, busy: false, worker: null, burstAt: -99, thanks: {} });
   const [status, setStatus] = useState("");
+  const [news, setNews] = useState(0); // goes up when an entry arrives or its audit ends
 
   useEffect(() => {
     if (!ready) return;
@@ -60,9 +62,12 @@ export function useLive(ready: boolean) {
     };
     const on = (e: Evt) => {
       const id = e.submission_id;
+      if (e.stage === "INGESTED" || e.stage.startsWith("AUDIT_")) setNews((n) => n + 1);
       if (e.stage === "INGESTED") {
         known.set(id, { title: e.payload?.title ?? "an entry", agent: e.agent });
         live.current.letters = Math.min(live.current.letters + 1, 3);
+        const from = seat(e.agent);
+        if (from) live.current.thanks[from] = now();
         say(`New from ${nameOf(e.agent)}: ${known.get(id)!.title}`, 9);
       } else if (e.stage === "TRIAGING" || e.stage === "TRIAGED" || e.stage === "AUDITING") {
         void start(id);
@@ -77,7 +82,8 @@ export function useLive(ready: boolean) {
     if (new URLSearchParams(location.search).has("rehearse")) {
       const timers: ReturnType<typeof setTimeout>[] = [];
       const act = () => {
-        const who = COUNCIL[Math.floor(Math.random() * COUNCIL.length)].id, title = "Rehearsal letter, nothing is saved";
+        const only = new URLSearchParams(location.search).get("rehearse")?.toUpperCase();
+        const who = seat(only) ?? COUNCIL[Math.floor(Math.random() * COUNCIL.length)].id, title = "Rehearsal letter, nothing is saved";
         const step = (s: number, stage: string, payload: Evt["payload"] = { title }) => timers.push(setTimeout(() => on({ submission_id: "rehearsal", agent: who, stage, payload }), s * 1000));
         step(0, "INGESTED"); step(6.5, "TRIAGING"); step(16, "AUDIT_COMPLETE", { title, audit_status: "" });
         timers.push(setTimeout(act, 23_000));
@@ -99,5 +105,5 @@ export function useLive(ready: boolean) {
     return () => { gone = true; clearTimeout(retry); clearTimeout(clear); running.forEach(clearTimeout); ws?.close(); };
   }, [ready]);
 
-  return { live, status };
+  return { live, status, news };
 }

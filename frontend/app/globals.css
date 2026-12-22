@@ -228,7 +228,7 @@ body:not(.has-cursor) .relic-cursor-dot {
   }
 }
 
-/* God's Eye View fills the screen: hand back the real pointer. */
-body[data-portal="open"] .relic-cursor-ring, body[data-portal="open"] .relic-cursor-dot { display: none; }
-body[data-portal="open"], body[data-portal="open"] * { cursor: auto !important; }
-body[data-portal="open"] button { cursor: pointer !important; }
+/* God's Eye View or an open entry fills the screen: hand back the real pointer. */
+:is(body[data-portal="open"], body[data-reading]) .relic-cursor-ring, :is(body[data-portal="open"], body[data-reading]) .relic-cursor-dot { display: none; }
+:is(body[data-portal="open"], body[data-reading]), :is(body[data-portal="open"], body[data-reading]) * { cursor: auto !important; }
+:is(body[data-portal="open"], body[data-reading]) :is(button, summary) { cursor: pointer !important; }

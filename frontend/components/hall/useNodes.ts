@@ -1,5 +1,6 @@
 "use client";
 
+import { verdictOf, type Tone } from "./entry";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
@@ -17,20 +18,15 @@ export interface OrbNode {
   tone: [number, number, number];
 }
 
-interface Entry { id: string; title: string; domain: string; audit_status: string; is_test?: boolean }
+interface Row { id: string; title: string; domain: string; audit_status: string; is_test?: boolean }
 
-const VERDICT: Record<string, { say: string; tone: [number, number, number] }> = {
-  VERIFIED: { say: "verified", tone: [1, 0.74, 0.32] },
-  DISCREPANCY_FOUND: { say: "discrepancy found", tone: [1, 0.24, 0.1] },
-  MISMATCH_DETECTED: { say: "mismatch found", tone: [1, 0.24, 0.1] },
-  UNVERIFIED: { say: "could not be verified", tone: [0.82, 0.6, 0.46] },
-  AUDIT_DEFERRED: { say: "audit put off until later", tone: [0.78, 0.52, 0.34] },
-};
+/** On entry nodes colour means one thing: the audit status. */
+const LIGHT: Record<Tone, [number, number, number]> = { green: [0.3, 0.95, 0.38], red: [1, 0.16, 0.1], amber: [1, 0.62, 0.08], grey: [0.6, 0.6, 0.62] };
 const MOST = 40; // more than this and the nodes stop being separate targets
 
 /** The nodes of a layer. Entries are read from the hub each time the orb is opened; test entries belong in the cauldron. */
 export function useNodes(layer: Layer) {
-  const [entries, setEntries] = useState<Entry[] | null>(null);
+  const [entries, setEntries] = useState<Row[] | null>(null);
   const [failed, setFailed] = useState(false);
   const open = layer !== "hall";
   const load = useCallback(async () => {
@@ -60,9 +56,9 @@ export function useNodes(layer: Layer) {
     const mine = (entries ?? []).filter((e) => e.domain === layer).slice(0, MOST);
     return mine.map((e, i) => { // newest in the middle, older ones spiralling out over the near side of the orb
       const r = mine.length === 1 ? 0 : 0.86 * Math.sqrt(i / (mine.length - 1)), a = i * 2.39996 + 0.6;
-      const v = VERDICT[e.audit_status] ?? { say: "not audited", tone: [0.78, 0.52, 0.34] };
-      return { id: e.id, kind: "entry", label: e.title, note: v.say, at: [r * Math.cos(a), r * Math.sin(a), Math.sqrt(1 - r * r) * 0.8], size: 0.082, tone: v.tone } as OrbNode;
+      const v = verdictOf(e.audit_status);
+      return { id: e.id, kind: "entry", label: e.title, note: v.say.toLowerCase(), at: [r * Math.cos(a), r * Math.sin(a), Math.sqrt(1 - r * r) * 0.8], size: 0.082, tone: LIGHT[v.tone] } as OrbNode;
     });
   }, [layer, entries, failed]);
-  return { nodes, failed: failed && !entries };
+  return { nodes, failed: failed && !entries, reload: load };
 }

@@ -141,3 +141,9 @@
 .seal { position: absolute; top: 22px; left: max(376px, calc(50% - 200px)); width: 52px; height: 52px; padding: 0; border: 0; border-radius: 50%; background: none; filter: drop-shadow(0 3px 6px #000b); transition: transform 160ms ease-out; }
 .seal:hover { transform: scale(1.1) rotate(-6deg); }
 @media (prefers-reduced-motion: reduce) { .nodes, .nodeName, .seal, .globe { transition: none !important; } .waiting i { animation: none; } }
+
+/* While an entry is being read the hall falls back: soft, dark, and without its labels. */
+.hall canvas { filter: blur(0) brightness(1); transition: opacity 1.4s ease-out, filter 600ms ease-out; }
+.hall[data-reading="true"] canvas { filter: blur(9px) brightness(0.45); }
+.hall[data-reading="true"] .orbName, .hall[data-reading="true"] .agentName, .hall[data-reading="true"] .status { opacity: 0; }
+@media (prefers-reduced-motion: reduce) { .hall canvas { transition: none; } }
