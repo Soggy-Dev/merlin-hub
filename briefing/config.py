@@ -1,0 +1,55 @@
+"""Settings: the defaults below, overridden by local/briefing.json (or the file named in MERLIN_BRIEFING_CONFIG). Paths may be relative to the repo."""
+import json
+import os
+from pathlib import Path
+from typing import Any, Dict
+
+ROOT = Path(__file__).resolve().parent.parent
+DEFAULTS: Dict[str, Any] = {
+    "port": 8787,
+    "data": "local/briefing",  # the cache lives here; Git ignores the folder
+    "pages": ["http://localhost:3100", "http://127.0.0.1:3100", "http://localhost:3000", "http://127.0.0.1:3000"],  # the only pages that may ask
+    "home": None,  # [latitude, longitude]; without it there is no weather, airspace, bus or trail
+    "state": "",  # two letters, for flight restrictions
+    "brief_at": "07:00",
+    "interests": "drones, unmanned aircraft, aerospace, startups",
+    "hub": "http://127.0.0.1:8000",
+    "watch": {"The hub": "http://127.0.0.1:8000/api/health", "The hall": "http://127.0.0.1:3100/hall/boot"},
+    "disks": ["."],
+    "backups": [],  # folders whose newest file should be younger than two days
+    "news": ["https://www.suasnews.com/feed/", "https://dronelife.com/feed/", "https://spacenews.com/feed/"],
+    "faa_term": "unmanned aircraft",
+    "grants_term": "unmanned aircraft",
+    "xtech": "https://xtech.army.mil/feed/",
+    "events": [],  # JSON feeds of a university calendar, each event with id, title, starts, location and url
+    "events_skip": ["Health & Well-being", "Meeting"],  # kinds of event that stay out of the brief
+    "bus_timetable": "",  # address of a GTFS file
+    "trails_km": 14,
+    "trails_server": "https://overpass-api.de/api/interpreter",  # often full; it is tried again later
+    "deadlines": [],  # [{"what": "...", "date": "2027-01-31", "url": "https://..."}]
+    "speech": "base.en",  # the Whisper model that hears push-to-talk questions; "" turns it off
+    "brain": {
+        "use": "gemma",  # gemma, server, antigravity or none
+        "gemma": {"url": "http://127.0.0.1:11434", "model": "gemma4:e2b", "free_gb": 4.0},
+        "server": {"url": "http://127.0.0.1:8080", "model": ""},  # any server that speaks the OpenAI chat format, for example on another computer
+        "antigravity": {"program": "agy"},
+        "private_to_cloud": False,  # entries and other private notes go only to a model on your own computers unless this is true
+    },
+}
+
+
+def merge(base: Dict[str, Any], over: Dict[str, Any]) -> Dict[str, Any]:
+    out = dict(base)
+    for key, value in over.items():
+        out[key] = merge(base[key], value) if isinstance(value, dict) and isinstance(base.get(key), dict) and key != "watch" else value
+    return out
+
+
+def path(value: str) -> Path:
+    p = Path(os.path.expanduser(value))
+    return p if p.is_absolute() else ROOT / p
+
+
+def load() -> Dict[str, Any]:
+    file = path(os.getenv("MERLIN_BRIEFING_CONFIG", "local/briefing.json"))
+    return merge(DEFAULTS, json.loads(file.read_text(encoding="utf-8-sig")) if file.exists() else {})
