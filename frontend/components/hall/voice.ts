@@ -1,0 +1,75 @@
+"use client";
+
+import { useEffect, useSyncExternalStore } from "react";
+import { hushed } from "./sound";
+import { loud } from "./music";
+
+/** The butler's voice. It is made on this computer, one sentence at a time, so the first is heard while the next is still being made. */
+const HERE = process.env.NEXT_PUBLIC_BRIEFING_URL || "http://127.0.0.1:8787";
+export interface Manner { voice: string; volume: number; muted: boolean; quiet: boolean; from: string; to: string; hush: boolean; here: boolean; choices: { id: string; name: string }[] }
+interface State { manner: Manner | null; speaking: string; trouble: string }
+let state: State = { manner: null, speaking: "", trouble: "" };
+const listeners = new Set<() => void>();
+const set = (s: Partial<State>) => { state = { ...state, ...s }; listeners.forEach((l) => l()); };
+
+const ask = async (path: string, body?: unknown) => {
+  const r = await fetch(`${HERE}/private/${path}`, { cache: "no-store", signal: AbortSignal.timeout(60_000), ...(body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }) });
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "The voice isn’t answering.");
+  return r;
+};
+export const readManner = async () => { try { set({ manner: await (await ask("voice")).json() }); } catch { set({ manner: null }); } };
+export const tune = async (b: Partial<Manner>) => {
+  if (state.manner) set({ manner: { ...state.manner, ...b } });
+  if (level && b.volume != null) level.gain.value = b.volume / 100;
+  if (b.muted) stop();
+  try { set({ manner: await (await ask("voice", b)).json() }); } catch { void readManner(); }
+};
+
+let ctx: AudioContext | null = null, level: GainNode | null = null, ear: AnalyserNode | null = null, turn = 0, now: AudioBufferSourceNode | null = null, raf = 0;
+function listen() { // how loud the voice is at this moment, for the orb
+  const d = new Uint8Array(ear!.fftSize); ear!.getByteTimeDomainData(d);
+  let sum = 0; for (const x of d) sum += ((x - 128) / 128) ** 2;
+  loud.voice = Math.min(1, Math.sqrt(sum / d.length) * 5.5); raf = requestAnimationFrame(listen);
+}
+export function stop() {
+  turn++; now?.stop(); now = null; cancelAnimationFrame(raf); loud.voice = 0;
+  if (state.speaking) set({ speaking: "" });
+}
+const play = (sound: AudioBuffer, mine: number) => new Promise<void>((done) => { if (mine !== turn) return done(); const s = ctx!.createBufferSource(); s.buffer = sound; s.connect(level!); s.onended = () => done(); now = s; s.start(); });
+
+/** Says it. `unasked`: not in quiet hours, and not if the browser won't allow sound yet. Tells whether it was said to the end. */
+export async function speak(id: string, text: string, how: { unasked?: boolean; voice?: string; sample?: boolean } = {}): Promise<boolean> {
+  stop(); const mine = turn;
+  await readManner(); const m = state.manner;
+  if (mine !== turn) return false;
+  if (!m?.here) { if (!how.unasked) set({ trouble: m ? "The voice isn’t installed on this computer." : "The briefing program isn’t answering, so nothing can be read aloud." }); return false; }
+  if (how.unasked && (m.hush || m.muted || hushed())) return false;
+  if (m.muted || hushed()) { set({ trouble: m.muted ? "The voice is muted. Turn it on under the bell." : "The hall’s sound is off. Turn it on at the bottom right." }); return false; }
+  set({ trouble: "", speaking: id });
+  try {
+    if (!ctx) { ctx = new AudioContext(); level = ctx.createGain(); ear = ctx.createAnalyser(); ear.fftSize = 512; level.connect(ear).connect(ctx.destination); }
+    if (ctx.state !== "running") await Promise.race([ctx.resume(), new Promise((r) => setTimeout(r, 600))]);
+    if (ctx.state !== "running") throw new Error("The browser only allows sound after a click.");
+    level!.gain.value = m.volume / 100;
+    const parts: string[] = how.sample ? ["sample"] : (await (await ask("words", { text: text.slice(0, 30_000) })).json()).parts;
+    const make = async (p: string) => ctx!.decodeAudioData(await (await ask("say", { text: p, voice: how.voice, sample: how.sample })).arrayBuffer());
+    let next = parts.length ? make(parts[0]) : null; cancelAnimationFrame(raf); raf = requestAnimationFrame(listen);
+    for (let i = 0; next && mine === turn; i++) {
+      const sound = await next; next = i + 1 < parts.length && mine === turn ? make(parts[i + 1]) : null; next?.catch(() => {});
+      await play(sound, mine);
+    }
+    if (mine !== turn) return false;
+    stop(); return true;
+  } catch (e) { if (mine === turn) { stop(); if (!how.unasked) set({ trouble: (e as Error).message }); } return false; }
+}
+
+const subscribe = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l); }; }, first: State = state;
+export const useVoice = () => useSyncExternalStore(subscribe, () => state, () => first);
+/** Escape silences the butler before it closes anything. */
+export function useHush() {
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape" && state.speaking) { e.preventDefault(); e.stopImmediatePropagation(); stop(); } };
+    window.addEventListener("keydown", key, true); void readManner();
+    return () => { window.removeEventListener("keydown", key, true); stop(); };
+  }, []);
+}

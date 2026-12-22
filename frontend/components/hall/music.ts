@@ -5,12 +5,14 @@ import { useCallback, useEffect, useState } from "react";
 const URL_ = process.env.NEXT_PUBLIC_BRIEFING_URL || "http://127.0.0.1:8787", KEY = "merlin-music"; // on this computer only
 /** How loud the music is right now, 0 to 1: bass, middle, treble. All 0 while the switch is off, and then the orb is as it always was. */
 const heard = { low: 0, mid: 0, high: 0 };
+/** How loud the butler is right now; the orb pulses with the words too. */
+export const loud = { voice: 0 };
 export const shown = { low: 0, mid: 0, high: 0, beat: 0, mean: 0 };
 
 /** Once per frame: rises at once with a beat, falls back softly. */
 export function dance(dt: number) {
   const fall = 1 - Math.exp(-dt * 7), rise = 1 - Math.exp(-dt * 30);
-  for (const k of ["low", "mid", "high"] as const) shown[k] += (heard[k] - shown[k]) * (heard[k] > shown[k] ? rise : fall);
+  for (const k of ["low", "mid", "high"] as const) { const now = Math.max(heard[k], k === "high" ? 0 : loud.voice * (k === "low" ? 0.9 : 0.6)); shown[k] += (now - shown[k]) * (now > shown[k] ? rise : fall); }
   shown.mean += (shown.low - shown.mean) * (1 - Math.exp(-dt * 1.4));
   shown.beat = Math.max(0, shown.low - shown.mean) * 1.6 + shown.low * 0.25;
   return shown;

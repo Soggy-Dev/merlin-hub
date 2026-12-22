@@ -62,6 +62,7 @@ class Worker(threading.Thread):
                 if self.private:
                     self.private.read_all(brain=self.brain)
                     self.private.price_all()
+                    self.private.voice.rest()
             except Exception as e:  # only its kind: what it says could hold something private
                 print(f"[briefing] private: {type(e).__name__}", flush=True)
             time.sleep(30)
@@ -85,17 +86,19 @@ def handler(cfg, store, brain, worker, private=None):
             self.taken = True
             return self.rfile.read(size)
 
-        def reply(self, code: int, body: Dict[str, Any]) -> None:
+        def reply(self, code: int, body: Any) -> None:
+            """`body`: something for JSON, or a sound."""
             if self.command == "POST" and not getattr(self, "taken", False):  # refused before it was read: Windows would cut the line before the answer arrives
                 size = self.headers.get("Content-Length") or "0"
                 self.drop(int(size) if size.isdigit() else 0)
-            data = json.dumps(body).encode()
+            sound = isinstance(body, bytes)
+            data = body if sound else json.dumps(body).encode()
             self.send_response(code)
             origin = self.headers.get("Origin")
             if origin in (cfg["hall"] if self.path.startswith("/private/") else cfg["pages"]):
                 self.send_header("Access-Control-Allow-Origin", origin)
                 self.send_header("Access-Control-Allow-Headers", "Content-Type")
-            for k, v in (("Vary", "Origin"), ("Content-Type", "application/json; charset=utf-8"), ("Content-Length", str(len(data))), ("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff")):
+            for k, v in (("Vary", "Origin"), ("Content-Type", "audio/wav" if sound else "application/json; charset=utf-8"), ("Content-Length", str(len(data))), ("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff")):
                 self.send_header(k, v)
             self.end_headers()
             self.wfile.write(data)

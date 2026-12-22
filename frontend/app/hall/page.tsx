@@ -15,6 +15,7 @@ import type { Gate } from "@/components/hall/Portal";
 import { useLive } from "@/components/hall/live";
 import { useMusic } from "@/components/hall/music";
 import { useSound } from "@/components/hall/sound";
+import { stop, useHush, useVoice } from "@/components/hall/voice";
 import { BOARDS, boardFor, isBoard } from "@/components/hall/board";
 import { useDrone } from "@/components/hall/Drone";
 import { verdictOf, type Entry } from "@/components/hall/entry";
@@ -29,6 +30,7 @@ import styles from "./hall.module.css";
 
 const HallScene = dynamic(() => import("@/components/hall/HallScene"), { ssr: false });
 const Vault = dynamic(() => import("@/components/hall/vault/Vault"), { ssr: false }); // fetched when the heavy door is opened, not before
+const Butler = dynamic(() => import("@/components/hall/Butler"), { ssr: false });
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 const NONE: Entry[] = [];
 const tag = (id: string) => (el: HTMLElement | null) => { if (el) TAGS.set(id, el); else TAGS.delete(id); };
@@ -67,6 +69,7 @@ export default function HallPage() {
   const show = useCallback((to: Open | null) => { setOpen(to); setHotNode(null); setAgent(null); if (to) setCard(null); setThere((was) => (to && was === to.board ? was : null)); }, []);
   const shut = useCallback(() => show(null), [show]);
   const [vault, setVault] = useState(false), lock = useCallback(() => setVault(false), []);
+  const [bell, setBell] = useState(false), unbell = useCallback(() => setBell(false), []), { speaking } = useVoice(); useHush();
   const buttons = useRef(new Map<string, HTMLElement>());
   const nodeButton = useCallback((id: string) => buttons.current.get(id), []);
   const go = useCallback((to: Layer) => { setHotNode(null); setAsk(""); setLayer(to); }, []);
@@ -249,11 +252,15 @@ export default function HallPage() {
       <button type="button" className={`${styles.sound} ${styles.sun}`} aria-label="Morning brief, and questions for Merlin" data-tip="Morning brief, and questions for Merlin" data-away={gate !== "shut" || !!open || !ready} onClick={() => { if (focus) go("hall"); show({ board: "needs", entry: null, brief: true }); }}>
         <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M3 18h18M7 18a5 5 0 0 1 10 0M12 6.5v3M4.8 10.8l2 1.6M19.2 10.8l-2 1.6" /></svg>
       </button>
+      <button type="button" className={`${styles.sound} ${styles.bell}`} aria-pressed={!!speaking} aria-label={speaking ? "Stop the butler" : "Ring for the butler"} data-tip={speaking ? "Stop the butler" : "Ring for the butler"} data-away={gate !== "shut" || !!open || !ready} onClick={() => (speaking ? stop() : setBell(true))}>
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M4 17.5h16M5.5 17.5a6.5 6.5 0 0 1 13 0M12 11V8M10 8h4" /></svg>
+      </button>
       {music !== null && <button type="button" className={`${styles.sound} ${styles.note}`} aria-pressed={music} aria-label="The orb moves to the music on this computer" data-tip={music ? "The orb is moving to your music. Click to stop." : "Let the orb move to the music on this computer"} data-off={!music} data-away={gate !== "shut" || !!open} onClick={toggleMusic}>
         <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M9 17.5V6l10-2v11.5" /><circle cx="6.6" cy="17.5" r="2.4" /><circle cx="16.6" cy="15.5" r="2.4" />{!music && <path d="M4 4l16 16" />}</svg>
       </button>}
       {open && <BoardView open={open} there={there === open.board} records={records ?? NONE} all={all} agents={agents} topics={topics} still={still} onOpen={show} onClose={shut} onRate={rate} onChanged={changed} onAway={away} />}
       {vault && <Vault onLeave={lock} />}
+      {bell && <Butler onLeave={unbell} />}
       {!open && <Undo note={note} onGone={() => setNote(null)} />}
     </main>
   );

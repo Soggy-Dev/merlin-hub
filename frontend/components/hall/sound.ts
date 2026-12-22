@@ -24,6 +24,9 @@ function* fireBuffer(): Generator<undefined, AudioBuffer> {
   return b;
 }
 
+/** Whether the hall's own sound is off. */
+export const hushed = () => muted;
+
 let making = false;
 /** Prepares the fire while the hall opens; it starts to burn as soon as it is ready and sound is allowed. */
 function kindle() {

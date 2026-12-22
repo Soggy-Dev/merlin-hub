@@ -160,6 +160,12 @@ The heavy door on the left of the hall opens the vault. It shows balances, card 
 
 It needs `pip install cryptography` in `local/briefenv`. Tests: `python -m unittest briefing.tests.test_private briefing.tests.test_stocks`.
 
+## The butler's voice
+
+The bell at the bottom right of the hall brings the butler: choose a voice, mute, volume and quiet hours. An open entry has **Read aloud**, the orb pulses with the voice, and Escape stops it. Kokoro-82M speaks on this computer's processor (`briefing/voice.py`); nothing is sent anywhere, and neither the text nor the sound is kept.
+
+It needs `pip install kokoro-onnx` in `local/briefenv`, and `kokoro-v1.0.onnx` with `voices-v1.0.bin` (from the releases of thewh1teagle/kokoro-onnx) in `local/briefing/voice`. Without them the hall stays silent.
+
 ## Backing up the database
 
 `python tools/database.py backup` copies it to `local/backups` and proves the copy by restoring it into a throwaway database and comparing every row. `restore <file> --yes` puts a copy back, after backing up the present one. Both work wherever Docker does.

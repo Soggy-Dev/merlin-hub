@@ -10,6 +10,7 @@ from typing import Any, Dict, Optional
 from urllib.parse import urlsplit
 
 from . import config, proof, stocks, sums, wording
+from . import voice as voices
 from .bank import LIMIT, Banks, say
 from .net import BankError
 from .vault import Keys, Shelf, Vault
@@ -19,6 +20,8 @@ NOTES = "CREATE TABLE IF NOT EXISTS notes (key TEXT PRIMARY KEY, value TEXT);"
 KEYS = {"plaid_client": ("Plaid client ID", r"[0-9a-f]{24}"), "plaid_sandbox": ("Plaid Sandbox secret", r"[0-9a-f]{30}"), "plaid_production": ("Plaid Production secret", r"[0-9a-f]{30}"),
         "finnhub": ("Finnhub key", r"[A-Za-z0-9]{15,60}"), "tiingo": ("Tiingo key", r"[A-Za-z0-9]{30,60}")}
 DEFAULTS = {"mode": "sandbox", "money_at": "06:00"}
+VOICE = {"voice": "blend", "volume": 80, "muted": False, "quiet": True, "from": "22:00", "to": "07:00"}
+CLOCK = r"([01]\d|2[0-3]):[0-5]\d"
 
 
 class Refusal(Exception):
@@ -32,10 +35,11 @@ class Private:
         self.vault = Vault(config.path(cfg["vault"]), config.path(password) if password else None, [config.path(c) for c in cfg.get("vault_copies", [])])
         self.keys, self.home = Keys(self.vault), Shelf(self.vault, "home", NOTES)
         self.banks = {env: Banks(self.vault, self.keys, env, ask) for env in ("sandbox", "production")}
+        self.voice = voices.Voice(cfg)
         self.prices = stocks.Prices(self.vault, self.keys, ask_prices)
         self.reading, self.told, self.pricing, self.seen = threading.Lock(), "", threading.Lock(), 0.0
-        self.gets = {"settings": self.settings, "money": self.money, "report": self.report, "stocks": self.stocks, "trend": self.trend}
-        self.posts = {"key": self.key, "settings": self.change, "connect": self.connect, "read": self.read_now, "category": self.category, "prove": self.prove, "watch": self.watch, "alerts": self.alerts}
+        self.gets = {"settings": self.settings, "money": self.money, "report": self.report, "stocks": self.stocks, "trend": self.trend, "voice": self.how}
+        self.posts = {"key": self.key, "settings": self.change, "connect": self.connect, "read": self.read_now, "category": self.category, "prove": self.prove, "watch": self.watch, "alerts": self.alerts, "voice": self.tune, "words": self.words, "say": self.say}
 
     # ---------------------------------------------------------------- settings
 
@@ -160,6 +164,39 @@ class Private:
         if not sums.fix(self.bank.shelf, str(b.get("move")), str(b.get("category") or ""), b.get("always") is not False):
             raise Refusal("That charge or category doesn’t exist any more.")
         return {"said": "Saved. I’ll remember it."}
+
+    # ---------------------------------------------------------------- voice
+
+    def how(self, q: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+        """How the butler speaks. `hush`: it is quiet time, so nothing is said unasked."""
+        v = {**VOICE, **(self.home.note("voice") or {})}
+        now = time.strftime("%H:%M")
+        hush = v["quiet"] and v["from"] != v["to"] and (v["from"] <= now < v["to"] if v["from"] < v["to"] else now >= v["from"] or now < v["to"])
+        return {**v, "hush": hush, "here": self.voice.here, "choices": [{"id": k, "name": n} for k, (n, _) in voices.VOICES.items()]}
+
+    def tune(self, b: Dict[str, Any]) -> Dict[str, Any]:
+        new = {k: v for k, v in self.how().items() if k in VOICE}
+        for k, v in b.items():
+            fits = {"voice": v in voices.VOICES if isinstance(v, str) else False, "volume": isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 100, "muted": isinstance(v, bool), "quiet": isinstance(v, bool),
+                    "from": bool(re.fullmatch(CLOCK, str(v))), "to": bool(re.fullmatch(CLOCK, str(v)))}
+            if not fits.get(k):
+                raise Refusal("The voice can’t be set like that.")
+            new[k] = v
+        self.home.note("voice", new)
+        return self.how()
+
+    def words(self, b: Dict[str, Any]) -> Dict[str, Any]:
+        return {"parts": voices.pieces(str(b.get("text") or ""))}
+
+    def say(self, b: Dict[str, Any]) -> bytes:
+        text, who = str(b.get("text") or ""), b.get("voice") or self.how()["voice"]
+        if not self.voice.here:
+            raise Refusal("The voice isn’t installed on this computer.")
+        if b.get("sample"):
+            text = voices.SAMPLE
+        if who not in voices.VOICES or not 0 < len(text) <= 2 * voices.LONGEST:
+            raise Refusal("I can’t say that.")
+        return self.voice.say(text, who)
 
     # ---------------------------------------------------------------- stocks
 

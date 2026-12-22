@@ -1,0 +1,85 @@
+"""Reads text aloud with Kokoro-82M, on this computer's processor. Needs `pip install kokoro-onnx` and two files in the data folder; without them the hall stays silent."""
+import importlib.util
+import io
+import re
+import threading
+import time
+import wave
+from pathlib import Path
+from typing import Any, Dict, List
+
+STAY = 300  # seconds the voice stays in memory after it last spoke
+LONGEST = 700  # characters in one go; the hall asks sentence by sentence
+VOICES = {"george": ("George", {"bm_george": 1.0}), "fable": ("Fable", {"bm_fable": 1.0}), "blend": ("George and Fable", {"bm_george": 0.6, "bm_fable": 0.4})}
+PACE = 0.94  # unhurried
+SAMPLE = "Good evening. The rain should clear by nine, your next appointment is at ten, and nothing in the house is on fire. I consider that a promising start."
+
+SAID = [(r"\bM\.E\.R\.L\.I\.N\.?", "Merlin"), (r"\bS&P\b", "S and P"), (r"\s&\s", " and "), (r"\bNWS\b", "National Weather Service"), (r"\be\.g\.", "for example"), (r"\bi\.e\.", "that is"), (r"\bvs\.?(?=\s)", "versus"), (r"\bapprox\.", "approximately"),
+        (r"°\s?F\b", " degrees"), (r"°\s?C\b", " degrees Celsius"), (r"(?<=\d)\s?mph\b", " miles an hour"), (r"(?<=\d)\s?km/h\b", " kilometres an hour"), (r"[−–](?=\$?\d)", "minus "), (r"\s[–—]\s", ", ")]
+
+
+def spoken(text: str) -> str:
+    """The way a person would say it: no addresses, marks or code."""
+    t = re.sub(r"```.*?```", " A piece of code is left out. ", text, flags=re.S)
+    t = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", t)
+    t = re.sub(r"https?://([^\s/)]+?)(?:/\S*?)?(?=[.,;:!?)\]]*(?:\s|$))", r"\1", t)
+    t = re.sub(r"^\s*\|?[\s:|-]+\|?\s*$", "", t, flags=re.M)
+    t = re.sub(r"^\s{0,3}(#{1,6}|>|[-*+•]|\d+[.)])\s+", "", t, flags=re.M)
+    t = re.sub(r"[*_`~|\\]+", " ", t)
+    for a, b in SAID:
+        t = re.sub(a, b, t)
+    lines = [ln.strip() for ln in t.splitlines() if re.search(r"\w", ln)]
+    return re.sub(r"\s+", " ", " ".join(ln if ln[-1] in ".!?:;," else ln + "." for ln in lines)).strip()
+
+
+def pieces(text: str, most: int = 260) -> List[str]:
+    """Sentences, short ones together, so that the first is heard soon."""
+    out: List[str] = []
+    for s in re.split(r"(?<=[.!?])\s+(?=[\"“(]?[A-Z0-9])", spoken(text)):
+        while len(s) > LONGEST:
+            cut = max(s.rfind(c, 0, most * 2) for c in ",; ")
+            cut = cut if cut > 0 else most * 2
+            out.append(s[:cut + 1].strip())
+            s = s[cut + 1:]
+        if out and len(out) > 1 and len(out[-1]) + len(s) < most:
+            out[-1] += " " + s
+        elif s.strip():
+            out.append(s.strip())
+    return out
+
+
+class Voice:
+    def __init__(self, cfg: Dict[str, Any]):
+        folder = Path(cfg.get("data_path") or ".") / "voice"
+        self.model, self.styles = folder / "kokoro-v1.0.onnx", folder / "voices-v1.0.bin"
+        self.here = self.model.exists() and self.styles.exists() and importlib.util.find_spec("kokoro_onnx") is not None
+        self._it, self._used, self._lock = None, 0.0, threading.Lock()
+
+    def say(self, text: str, voice: str = "blend") -> bytes:
+        """A WAV of it. Neither the text nor the sound is saved."""
+        import numpy
+        text = spoken(text)[:LONGEST]
+        with self._lock:
+            if self._it is None:
+                import onnxruntime
+                from kokoro_onnx import Kokoro
+                how = onnxruntime.SessionOptions()
+                how.intra_op_num_threads = 6
+                self._it = Kokoro.from_session(onnxruntime.InferenceSession(str(self.model), how, providers=["CPUExecutionProvider"]), str(self.styles))
+            self._used = time.time()
+            style = sum(self._it.get_voice_style(name) * part for name, part in VOICES[voice][1].items())
+            sound, rate = self._it.create(text, voice=style.astype("float32"), speed=PACE, lang="en-gb")
+            self._used = time.time()
+        out = io.BytesIO()
+        with wave.open(out, "wb") as w:
+            w.setnchannels(1), w.setsampwidth(2), w.setframerate(rate)
+            w.writeframes((numpy.clip(sound, -1, 1) * 32767).astype("<i2").tobytes())
+        return out.getvalue()
+
+    def rest(self) -> None:
+        if self._it is not None and self._lock.acquire(blocking=False):
+            try:
+                if time.time() - self._used > STAY:
+                    self._it = None
+            finally:
+                self._lock.release()
