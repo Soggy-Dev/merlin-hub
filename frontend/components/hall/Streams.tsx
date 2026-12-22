@@ -10,7 +10,7 @@ import type { Live } from "./live";
 import { RING_FRAG, RING_VERT, STREAM_FRAG, STREAM_VERT } from "./shaders";
 import { HALL, LEDGER, ORB } from "./view";
 
-const COUNT = 420;
+const COUNT = 420, RINGS = [1.12, 1.2, 1.29];
 
 /** Merlin at work: rings turn around the orb, data climbs from the table, and light flows in from whoever wrote the entry. */
 export default function Streams({ agents, live, still }: { agents: AgentInfo[] | null; live: React.RefObject<Live>; still: boolean }) {
@@ -19,6 +19,8 @@ export default function Streams({ agents, live, still }: { agents: AgentInfo[] |
   const warm = useRef(0);
   const rings = useRef<(THREE.Mesh | null)[]>([]);
   const uniforms = useMemo(() => ({ uTime: { value: 0 }, uBusy: { value: 0 }, uWork: { value: 0 }, uPx: { value: 1000 }, uFrom: { value: new THREE.Vector3() }, uOrb: { value: ORB.clone() }, uTop: { value: HALL.tableTop }, uR: { value: HALL.orbRadius } }), []);
+  // Kept, as <Shader> makes a new material for a new uniforms object: made in place, all three were rebuilt with every redraw of the hall.
+  const turning = useMemo(() => RINGS.map((r, i) => ({ uTime: uniforms.uTime, uBusy: uniforms.uBusy, uMid: { value: HALL.orbRadius * r }, uHalf: { value: HALL.orbRadius * 0.03 }, uSeed: { value: i } })), [uniforms]);
   const seeds = useMemo(() => {
     const g = new THREE.BufferGeometry(), a = new Float32Array(COUNT * 4), rnd = (i: number, k: number) => { const s = Math.sin(i * 127.1 + k * 311.7) * 43758.5453; return s - Math.floor(s); };
     for (let i = 0; i < COUNT; i++) a.set([rnd(i, 1), rnd(i, 2), rnd(i, 3), i < COUNT * 0.55 ? 0 : 1], i * 4);
@@ -55,10 +57,10 @@ export default function Streams({ agents, live, still }: { agents: AgentInfo[] |
         <Shader vertexShader={STREAM_VERT} fragmentShader={STREAM_FRAG} uniforms={uniforms} transparent blending={THREE.AdditiveBlending} depthWrite={false} />
       </points>
       <group position={ORB}>
-        {[1.12, 1.2, 1.29].map((r, i) => (
+        {RINGS.map((r, i) => (
           <mesh key={r} ref={(m) => { rings.current[i] = m; }} visible={false} renderOrder={7}>
             <ringGeometry args={[HALL.orbRadius * (r - 0.03), HALL.orbRadius * (r + 0.03), 160, 1]} />
-            <Shader vertexShader={RING_VERT} fragmentShader={RING_FRAG} uniforms={{ uTime: uniforms.uTime, uBusy: uniforms.uBusy, uMid: { value: HALL.orbRadius * r }, uHalf: { value: HALL.orbRadius * 0.03 }, uSeed: { value: i } }} transparent blending={THREE.AdditiveBlending} depthWrite={false} side={THREE.DoubleSide} />
+            <Shader vertexShader={RING_VERT} fragmentShader={RING_FRAG} uniforms={turning[i]} transparent blending={THREE.AdditiveBlending} depthWrite={false} side={THREE.DoubleSide} />
           </mesh>
         ))}
       </group>
