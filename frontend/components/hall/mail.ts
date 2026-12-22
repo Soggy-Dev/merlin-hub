@@ -28,7 +28,7 @@ const c1 = new THREE.Vector3(), c2 = new THREE.Vector3(), arm = new THREE.Vector
 export function ravenAt(t: number, seat: THREE.Object3D, out: THREE.Vector3) {
   seat.localToWorld(arm.copy(ARM));
   const down = span(t, WING.off, WING.land), up = span(t, WING.home, WING.back), k = up > 0 ? 1 - up * up * (3 - 2 * up) : 1 - (1 - down) ** 1.7 * (1 - 0.4 * down);
-  c1.set(PERCH.x - 1.2, PERCH.y - 0.6, PERCH.z + 3.0); c2.copy(arm).add(seat.localToWorld(out.set(-0.9, 2.2, 1.5)).sub(arm));
+  c1.set(PERCH.x - 2.6, PERCH.y - 0.2, PERCH.z + 0.6); seat.localToWorld(c2.set(-0.75, 1.95, 1.75)); // straight out from the wall, and down to the arm from the front: there is room for the wings
   const a = (1 - k) ** 3, b = 3 * k * (1 - k) ** 2, c = 3 * k * k * (1 - k), d = k ** 3;
   return out.set(0, 0, 0).addScaledVector(PERCH, a).addScaledVector(c1, b).addScaledVector(c2, c).addScaledVector(arm, d);
 }

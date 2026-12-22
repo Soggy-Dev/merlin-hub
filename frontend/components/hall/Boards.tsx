@@ -96,9 +96,9 @@ function pagesOf(all: Entry[], agents: AgentInfo[] | null): Record<BoardId, Page
 
 /* ---------- Gemma, who writes them ---------- */
 const HAND = new THREE.Vector3(-0.045, -0.085, 0.125); // from the right glove to the tip of the quill
-const REST = new THREE.Vector3(0, 0.92, -9.1), SCALE = 1.18;
-/** From behind the table to the door, outside the chairs. */
-const ROUND = new THREE.CatmullRomCurve3([REST.clone(), new THREE.Vector3(-0.75, 1.15, -10.35), new THREE.Vector3(-3.2, 1.2, -10.1), new THREE.Vector3(-4.75, 1.0, -8.85), STAND.clone()], false, "centripetal");
+const REST = new THREE.Vector3(0, 1.1, -10.8), SCALE = 1.18;
+/** From behind the chairs to the door, outside them and out of reach of the door, which needs 1.9 m to swing. */
+const ROUND = new THREE.CatmullRomCurve3([REST.clone(), new THREE.Vector3(-1.6, 1.2, -10.85), new THREE.Vector3(-3.35, 1.2, -10.2), new THREE.Vector3(-3.95, 1.05, -8.95), STAND.clone()], false, "centripetal");
 /** Where a sorted scroll goes: a gap in the shelf. */
 const PLACE = new THREE.Vector3(5.2, 0.95, -8.75);
 /** The scroll that is being read: two rods and the sheet between them. */
@@ -208,6 +208,7 @@ export default function Boards({ look, records, agents, live, still, hot, readin
       else if (gone < 1.5) { const k = Math.min(1, gone / 1.1), e = k * k * (3 - 2 * k); g.worldToLocal(v.a.copy(PLACE)); o.position.set(0, 0.70, 0.40).lerp(v.a, e); o.position.y += 0.9 * Math.sin(e * Math.PI); o.rotation.set(e * 6.28, 0, e * 1.2); o.visible = k < 1; }
       else o.scale.setScalar(THREE.MathUtils.smoothstep(gone, 1.5, 2.3)); // a new one comes into the ring
     }
+    for (let i = 0; i < 4; i++) { const o = part[`Scroll${i}`], k = o.scale.x * (1 - v.mail); o.scale.setScalar(Math.max(0.001, k)); o.visible &&= k > 0.02; } // out of the way of a letter
 
     const hand = part.HandR.position, pull = mail ? mail.k : 0;
     if (writing && desks.get(busy!)!.clearing <= 0 && !mail && way < 0.05 && v.pos.distanceTo(v.goal) < 0.9) { panels.current.get(busy!)!.localToWorld(v.hand.copy(v.tip).multiply(v.a.set(at!.width, at!.height, 1)).setZ(0.03)); g.worldToLocal(v.hand).sub(HAND); hand.lerp(v.hand, ease(22)); }
@@ -244,7 +245,7 @@ export default function Boards({ look, records, agents, live, still, hot, readin
           </mesh>
         </group>
       ); })}
-      <group ref={body} onPointerOver={(e) => { e.stopPropagation(); onHover("GEMMA", true); }} onPointerOut={() => onHover("GEMMA", false)} onClick={(e) => { e.stopPropagation(); live.current.poke.GEMMA = now(); onPick("GEMMA"); }}>
+      <group ref={body} name="gemma" onPointerOver={(e) => { e.stopPropagation(); onHover("GEMMA", true); }} onPointerOut={() => onHover("GEMMA", false)} onClick={(e) => { e.stopPropagation(); live.current.poke.GEMMA = now(); onPick("GEMMA"); }}>
         <mesh visible={false} position={[0, 0.55, 0]}><capsuleGeometry args={[0.42, 1.0, 4, 10]} /></mesh>{/* somewhere to click: she is thin, and the orb is right behind */}
         <primitive object={root} />
       </group>

@@ -38,7 +38,7 @@ export default function Post({ door, live, still, hot, onHover, onPick }: { door
   }, []);
   /** The way from a hand to the orb, and the light it leaves behind. */
   const aim = (from: THREE.Vector3) => {
-    const to = v.a.subVectors(ORB, from), path = new THREE.CatmullRomCurve3([from.clone(), from.clone().addScaledVector(to, 0.30).add(v.b.set(0, 1.25, 0.55)), from.clone().addScaledVector(to, 0.68).add(v.b.set(0, 1.05, 0.95)), ORB.clone()], false, "centripetal");
+    const to = v.a.subVectors(ORB, from), path = new THREE.CatmullRomCurve3([from.clone(), from.clone().add(v.b.set(Math.sign(to.x) * 0.16, 0.85, 0.08)), from.clone().addScaledVector(to, 0.30).add(v.b.set(0, 1.55, 0.55)), from.clone().addScaledVector(to, 0.68).add(v.b.set(0, 1.05, 0.95)), ORB.clone()], false, "centripetal");
     const p = ribbon.getAttribute("position") as THREE.BufferAttribute, q = ribbon.getAttribute("aNext") as THREE.BufferAttribute;
     for (let i = 0; i <= SEGMENTS; i++) { const u = Math.min(i / SEGMENTS, 0.998); path.getPoint(u, v.a); path.getPoint(u + 0.002, v.b); for (const s of [0, 1]) { p.setXYZ(i * 2 + s, v.a.x, v.a.y, v.a.z); q.setXYZ(i * 2 + s, v.b.x, v.b.y, v.b.z); } }
     p.needsUpdate = q.needsUpdate = true; return path;
@@ -86,7 +86,7 @@ export default function Post({ door, live, still, hot, onHover, onPick }: { door
       else { cue(0, 0, shimmer); cue(1, DOOR.pop, () => whoosh(0.6)); cue(2, DOOR.caught, () => { slap(0.5); L.thanks[r.who] = now(); }); cue(3, DOOR.toss, () => { r.path = aim(g.position); whoosh(1.2); }); cue(4, DOOR.hit, () => land(r)); }
       if (!W) { glow = Math.max(glow, hold(t, 0, DOOR.open + 0.1, DOOR.caught - 0.3, DOOR.caught + 0.5)); if (t > (S.open > 0.3 ? 0 : DOOR.open) && t < DOOR.caught - 0.15) want = 1; }
       v.q2.copy(camera.quaternion);
-      const flying = !!r.path && t < T.hit; g.visible = t < T.hit && (W || t > DOOR.pop);
+      const flying = !!r.path && t < T.hit; g.visible = t < T.hit && t > (W ? 0.2 : DOOR.pop);
       if (flying) {
         const f = span(t, T.toss, T.hit), e = along(f), k = Math.min(1, f * 6); r.path!.getPoint(e, g.position);
         g.quaternion.slerpQuaternions(g.quaternion, v.q2, 0.2); g.rotateZ(Math.sin(f * 9) * 0.10 * k); g.rotateY(Math.sin(f * 11) * 0.12 * k); g.rotateX(Math.sin(f * 9.2) * 0.07 * k);
@@ -97,7 +97,7 @@ export default function Post({ door, live, still, hot, onHover, onPick }: { door
         if (seat && t < T.hit) { // rolled up under the bird, then in a hand, opened, and read
           const k = soft(span(t, WING.taken - 0.05, WING.read)); ravenAt(Math.min(t, WING.land), seat, v.a); v.a.y -= 0.02; seat.localToWorld(v.b.copy(OPEN_AT)); g.position.lerpVectors(v.a, v.b, k); g.position.y += 0.012 * Math.sin(t * 4) * k;
           seat.getWorldQuaternion(v.q); if (t < WING.taken) g.quaternion.slerp(v.q, 0.15); else { g.quaternion.slerpQuaternions(v.q, v.q2, 0.25); g.rotateX(-0.28 * k); }
-          ink.uCurl.value = 1 - soft(span(t, WING.taken + 0.02, WING.read + 0.15)); ink.uFlutter.value = 0.15; ink.uHeat.value = 0; g.scale.setScalar(0.52 + 0.28 * k);
+          ink.uCurl.value = 1 - soft(span(t, WING.taken + 0.02, WING.read + 0.15)); ink.uFlutter.value = 0.15; ink.uHeat.value = 0; g.scale.setScalar((0.52 + 0.28 * k) * soft(span(t, 0.2, 0.7)));
         }
       } else if (t > DOOR.pop) {
         const k = span(t, DOOR.pop, DOOR.caught), carry = soft(span(t, DOOR.caught - 0.05, DOOR.turned)), back = hold(t, DOOR.toss - 0.30, DOOR.toss - 0.10, DOOR.toss - 0.08, DOOR.toss + 0.02);
@@ -144,7 +144,7 @@ export default function Post({ door, live, still, hot, onHover, onPick }: { door
 
   return (
     <>
-      <group ref={leaf} position={[LEAF, 0, Z - 0.93]} rotation={[0, Math.PI / 2, 0]} onPointerOver={(e) => { e.stopPropagation(); onHover("VAULT", true); }} onPointerOut={() => onHover("VAULT", false)} onClick={(e) => { e.stopPropagation(); if (e.delta < 6) onPick("VAULT"); }}>
+      <group ref={leaf} name="leaf" position={[LEAF, 0, Z - 0.93]} rotation={[0, Math.PI / 2, 0]} onPointerOver={(e) => { e.stopPropagation(); onHover("VAULT", true); }} onPointerOut={() => onHover("VAULT", false)} onClick={(e) => { e.stopPropagation(); if (e.delta < 6) onPick("VAULT"); }}>
         <primitive object={door} />
       </group>
       <group ref={outside} visible={false}>
@@ -164,7 +164,7 @@ export default function Post({ door, live, still, hot, onHover, onPick }: { door
         <planeGeometry args={[2, 2]} />
         <Shader vertexShader={BLOOM_VERT} fragmentShader={BLOOM_FRAG} uniforms={halo} {...additive} />
       </mesh>
-      {pool.map((p, i) => <primitive key={i} object={p.group} />)}
+      {pool.map((p, i) => <primitive key={i} object={p.group} name="letter" />)}
       <mesh ref={bloom} visible={false} renderOrder={6} frustumCulled={false}>
         <planeGeometry args={[2, 2]} />
         <Shader vertexShader={BLOOM_VERT} fragmentShader={BLOOM_FRAG} uniforms={spot} {...additive} />
