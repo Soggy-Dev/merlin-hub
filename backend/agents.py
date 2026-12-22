@@ -43,6 +43,7 @@ def load(path: str = AGENTS_FILE) -> Dict[str, Dict[str, Any]]:
             else "color must look like #10a37f" if not _COLOR.match(row.get("color", ""))
             else "model must be a file name without .glb, or none" if not _MODEL.match(row.get("model", "guest"))
             else f"access must be one of {', '.join(ACCESS)}" if row.get("access") not in ACCESS
+            else "app must be an https address" if not str(row.get("app", "https://")).startswith("https://")
             else ""
         )
         if problem:
@@ -62,6 +63,11 @@ def known(agent: str) -> str:
 
 def may(agent: str, what: str) -> bool:
     return agent in AGENTS and what in ACCESS[AGENTS[agent]["access"]]
+
+
+def answers(agent: str) -> bool:
+    """Whether the owner can write back: only to agents with an app to continue in."""
+    return bool(AGENTS.get(agent, {}).get("app"))
 
 
 def notice(agent: str) -> str:

@@ -17,6 +17,8 @@ import {
 import MerlinChart from "@/components/MerlinChart";
 import { useAgents } from "@/components/agents";
 import { startAudit } from "@/components/audit";
+import ReplyPanel from "@/components/ReplyPanel";
+import type { Reply } from "@/components/reply";
 import { topicName, useTopics } from "@/components/topics";
 import CouncilStage from "@/components/CouncilStage";
 import { statusStyle } from "@/components/status";
@@ -51,6 +53,10 @@ interface Submission {
   is_baseline: boolean;
   rating: "" | "needs_you" | "result" | "noise";
   short_title: string;
+  asks: string;
+  why: string;
+  rated_by: string;
+  reply: Reply | null;
   deleted_at: string | null;
 }
 
@@ -110,9 +116,7 @@ export default function MerlinDashboard() {
       const data: Submission[] = await res.json();
       if (view !== viewRef.current) return; // the view changed while this was loading
       setSubmissions(data);
-      if (data.length > 0 && (selectNewest || !selectedId)) {
-        setSelectedId(data[0].id);
-      }
+      if (data.length > 0) setSelectedId((now) => (selectNewest || !now ? data[0].id : now)); // asked here, as the WebSocket handler only knows the first render
     } catch {
       // Backend still starting up
     }
@@ -138,7 +142,7 @@ export default function MerlinDashboard() {
         if (evt.stage === "AUDIT_COMPLETE") {
           refreshSubmissions(true);
           refreshAuditInfo();
-        } else if (["AUDIT_DEFERRED", "AUDIT_SKIPPED", "SORTED", "RATED"].includes(evt.stage)) {
+        } else if (["AUDIT_DEFERRED", "AUDIT_SKIPPED", "SORTED", "RATED", "REPLY_APPROVED", "REPLY_PICKED_UP"].includes(evt.stage)) {
           refreshSubmissions(); // keep the current selection
           refreshAuditInfo();
         }
@@ -558,7 +562,7 @@ export default function MerlinDashboard() {
                   </div>
                   <div className="flex items-center justify-between text-[11px]">
                     <span className={statusStyle(item.audit_status).text}>{item.audit_status}</span>
-                    <span className="text-slate-400">{RATING_NAMES[item.rating]}</span>
+                    <span className="text-slate-400">{RATING_NAMES[item.rating]}{item.reply && `, reply ${item.reply.status === "picked_up" ? "picked up" : "approved"}`}</span>
                   </div>
                 </button>
                 </div>
@@ -658,6 +662,15 @@ export default function MerlinDashboard() {
                   </span>
                 )}
               </div>
+
+              {(active.asks || active.why) && (
+                <div className="border border-slate-800 rounded-xl p-4 text-sm text-slate-200">
+                  <h3 className="text-xs uppercase tracking-wider text-amber-300 mb-2">What you need to do</h3>
+                  <p>{active.asks || "Nothing."}</p>
+                  {active.why && active.rated_by !== "you" && <p className="mt-1 text-slate-400">{active.why}</p>}
+                </div>
+              )}
+              <ReplyPanel key={active.id} entry={active} agents={agents} onApproved={() => void refreshSubmissions()} />
 
               {/* Executive Counsel */}
               <div className="bg-[#0b0907] border border-slate-800 rounded-xl p-4">

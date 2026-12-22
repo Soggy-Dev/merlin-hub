@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { nameIn, type AgentInfo } from "../agents";
 import { startAudit } from "../audit";
+import { appOf, copy, useReply } from "../reply";
 import { topicName, type Topic } from "../topics";
 import { BOARDS, boardFor, onGreat, slateOn, waits, type BoardId } from "./board";
 import { AskLine, BriefPage, useBriefing } from "./Briefing";
@@ -103,7 +104,7 @@ const Fold = ({ name, children }: { name: string; children: React.ReactNode }) =
 const count = (n: number, one: string, many: string) => `${n === 1 ? "one" : n} ${n === 1 ? one : many}`;
 
 /** One entry in the order it is needed: what it is, what the owner must do, its numbers. The words it came with are folded away underneath. */
-function EntryPage({ entry, who, still, onAudit, auditing, trouble }: { entry: Entry; who: string; still: boolean; onAudit: (() => void) | null; auditing: boolean; trouble: string }) {
+function EntryPage({ entry, who, still, onAudit, auditing, trouble, reply }: { entry: Entry; who: string; still: boolean; onAudit: (() => void) | null; auditing: boolean; trouble: string; reply: React.ReactNode }) {
   const v = toneOf(entry), steps = stepsOf(entry), figure = useMemo(() => chartOf(entry), [entry]), nums = entry.metrics.filter((m) => m.label), big = nums.length <= 6 ? nums : [], sure = entry.details?.confidence, cfd = entry.details?.cfd, wrong = entry.discrepancies.length, mine = waits(entry);
   return (
     <>
@@ -113,6 +114,7 @@ function EntryPage({ entry, who, still, onAudit, auditing, trouble }: { entry: E
         {mine ? <p className={css.short}>{entry.asks ? sentence(entry.asks) : entry.rated_by === "you" ? "You marked this as needing you." : "The audit found something wrong. Look at it below."}</p> : <p className={css.short}>Nothing.</p>}
         {entry.why && entry.rated_by !== "you" && <p className={css.note}>{mine && "Why: "}{entry.why}</p>}
       </section>
+      {reply}
       <section>
         <h3>Can you trust it?</h3>
         <p>{!v.audited ? `Not checked yet, so these are ${who}’s own words and numbers.` : wrong ? `The audit made ${count(wrong, "remark", "remarks")}.` : v.tone === "amber" ? "The audit could not confirm it." : "The audit found nothing wrong."}{cfd && !entry.worked_out?.cfd?.validated && " The simulation has no real test to compare with."}</p>
@@ -131,6 +133,43 @@ function EntryPage({ entry, who, still, onAudit, auditing, trouble }: { entry: E
       <Fold name={`Everything ${who} wrote`}>{(entry.summary || "No text came with it.").split(/\n+/).map((p, i) => <p key={i}>{p}</p>)}</Fold>
       {entry.trends.length > 0 && <Fold name="Compared with earlier entries"><ul>{entry.trends.map((t, i) => <li key={i}>{sentence(t)}</li>)}</ul></Fold>}
       {entry.files.length > 0 && <Fold name={`Files (${entry.files.length})`}><ul className={css.files}>{entry.files.map((f) => <li key={f}>{f}</li>)}</ul></Fold>}
+    </>
+  );
+}
+
+/* ---------- writing back ---------- */
+type Mail = ReturnType<typeof useReply>;
+const when = (at: string) => new Date(at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+/** Where the reply stands, and what was sent. Nothing at all while nobody has written one. */
+function ReplyPart({ entry, who, app, mail }: { entry: Entry; who: string; app: string; mail: Mail }) {
+  const r = entry.reply;
+  if (!mail.state) return null;
+  return (
+    <section className={css.mail}>
+      <h3>Your reply<em data-tone={mail.state === "Picked up" ? "green" : mail.state === "Approved" ? "blue" : "amber"}>{mail.state}</em></h3>
+      {mail.draft !== null ? <p>Only you can see this draft. <button type="button" onClick={mail.begin}>Go on writing</button></p>
+        : r && <><p>{r.picked_up_at ? `${who} picked it up on ${when(r.picked_up_at)}.` : `Approved ${when(r.approved_at)}. ${who} hasn’t picked it up yet.`}</p>
+          <p><a href={app} target="_blank" rel="noopener noreferrer">Open {who}</a><button type="button" onClick={async () => mail.setSaid((await copy(r.text)) ? "Copied." : "It couldn’t be copied. Select the text below instead.")}>Copy</button></p></>}
+      {mail.said && <p className={css.note} role="status">{mail.said}</p>}
+      {r && mail.draft === null && <Fold name="What you wrote">{r.text.split(/\n+/).map((p, i) => <p key={i}>{p}</p>)}</Fold>}
+    </section>
+  );
+}
+/** The sheet on which a reply is written. It starts at the owner's own answer. */
+function ReplyPage({ who, mail }: { who: string; mail: Mail }) {
+  const sheet = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => { const t = sheet.current!, at = t.value.indexOf("My answer: "); t.focus(); if (at >= 0) t.setSelectionRange(at + 11, at + 11); }, []);
+  return (
+    <>
+      <div className={css.write}>
+        <label htmlFor="reply-sheet">Reply to {who}</label>
+        <textarea id="reply-sheet" ref={sheet} value={mail.draft ?? ""} maxLength={8000} onChange={(e) => mail.edit(e.target.value)} />
+        <p className={css.note}>Only you can see this until you approve it. Approving also copies it.</p>
+      </div>
+      <footer className={css.foot}><div className={css.does}>
+        <button type="button" className={css.main} onClick={mail.approve} disabled={mail.busy || !mail.draft?.trim()}>{mail.busy ? "Approving…" : "Approve"}</button>
+        <button type="button" onClick={mail.cancel} disabled={mail.busy}>Cancel</button><span role="status">{mail.said}</span>
+      </div></footer>
     </>
   );
 }
@@ -157,7 +196,8 @@ export default function BoardView({ open, there, records, all, agents, topics, s
   useEffect(() => { const d = dialog.current!; if (there && !d.open) { d.showModal(); (d.firstElementChild as HTMLElement).focus({ preventScroll: true }); } else if (!there && d.open) d.close(); }, [there]);
   useEffect(() => { if (!there) return; document.body.dataset.reading = "1"; return () => { delete document.body.dataset.reading; }; }, [there]);
   useEffect(() => setSaid(""), [id]);
-  const up = useCallback(() => { if (open.entry && open.listed) onOpen({ board: open.board, entry: null, brief: open.brief }); else onClose(); }, [open, onOpen, onClose]);
+  const sender = entry ? nameIn(agents, entry.source_agent) : "", app = entry ? appOf(agents, entry.source_agent) : null, mail = useReply(entry, sender, onChanged), { writing, leave } = mail;
+  const up = useCallback(() => { if (writing) leave(); else if (open.entry && open.listed) onOpen({ board: open.board, entry: null, brief: open.brief }); else onClose(); }, [open, onOpen, onClose, writing, leave]);
 
   // The audit runs in the backend. Ask until it is no longer in flight, then read the entries again.
   const running = !!run && !run.why && run.id === id;
@@ -187,7 +227,7 @@ export default function BoardView({ open, there, records, all, agents, topics, s
   };
   const move = async () => { const to = !entry!.on_board; if (await mark({ on_board: to }, "")) { if (to) onOpen({ ...open, board: "great" }); else onClose(); } };
 
-  const v = entry && toneOf(entry), who = entry ? nameIn(agents, entry.source_agent) : "", at = BOARDS.find((b) => b.id === open.board)!, title = entry ? entry.short_title || entry.title : brief ? "Morning brief" : at.label;
+  const v = entry && toneOf(entry), who = sender, at = BOARDS.find((b) => b.id === open.board)!, title = entry ? entry.short_title || entry.title : brief ? "Morning brief" : at.label;
   const short = !!entry && open.board !== "great" && !isHeavy(entry) && entry.metrics.length < 3;
   const heavyHere = !!entry && !entry.on_board && boardFor(entry) === "great"; // it belongs here by itself, so there is nothing to move back
   return (
@@ -196,24 +236,26 @@ export default function BoardView({ open, there, records, all, agents, topics, s
         <header className={css.head}>
           {v && <Badge tone={v.tone} />}
           <div><h2 id="board-title">{title}</h2>
-            {entry && v && <p>{v.say}. From {who}, {new Date(entry.created_at ?? 0).toLocaleString(undefined, { dateStyle: "long", timeStyle: "short" })}, {topicName(topics, entry.domain)}{entry.is_baseline && ", current baseline"}{entry.is_test && ", test entry"}{entry.short_title && entry.short_title !== entry.title && <><br />{entry.title}</>}</p>}</div>
+            {entry && v && <p>{v.say}. From {who}, {new Date(entry.created_at ?? 0).toLocaleString(undefined, { dateStyle: "long", timeStyle: "short" })}, {topicName(topics, entry.domain)}{entry.is_baseline && ", current baseline"}{entry.is_test && ", test entry"}{mail.state && `, reply: ${mail.state.toLowerCase()}`}{entry.short_title && entry.short_title !== entry.title && <><br />{entry.title}</>}</p>}</div>
           {brief && news.brief && <p>{new Date(news.brief.made * 1000).toLocaleString(undefined, { weekday: "long", hour: "2-digit", minute: "2-digit" })}{news.brief.early && ", so far"}</p>}
-          {entry && open.listed && <button type="button" onClick={up}>{open.brief ? "Back to the brief" : "Back to the list"}</button>}
+          {entry && writing && <button type="button" onClick={leave}>Back to the entry</button>}
+          {entry && open.listed && !writing && <button type="button" onClick={up}>{open.brief ? "Back to the brief" : "Back to the list"}</button>}
           <button type="button" className={css.close} onClick={onClose} aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden><path d="M5 5 L19 19 M19 5 L5 19" /></svg></button>
         </header>
-        <Leaves key={`${open.board}${id}${brief ? news.said?.question : ""}`} single={short} foot={entry ? (
+        {entry && writing ? <ReplyPage who={who} mail={mail} /> : <Leaves key={`${open.board}${id}${brief ? news.said?.question : ""}`} single={short} foot={entry ? (
           <div className={css.does}>
+            {app && <button type="button" className={css.main} onClick={mail.begin}>{mail.draft !== null ? "Go on with your reply" : "Write reply"}</button>}
             <span role="group" aria-label="Rating">{RATINGS.map((r) => <button key={r.id} type="button" aria-pressed={entry.rating === r.id} onClick={() => onRate(entry.id, r.id)}>{r.name}</button>)}</span>
             {!heavyHere && <button type="button" onClick={move}>{entry.on_board ? "Put back into the orb" : "Move to the Great Board"}</button>}
             <button type="button" onClick={() => mark({ is_baseline: !entry.is_baseline }, entry.is_baseline ? "Baseline cleared." : "This is now the baseline.")}>{entry.is_baseline ? "Clear baseline" : "Set as baseline"}</button>
             <button type="button" onClick={() => onAway(entry, "archive")}>Archive</button><button type="button" className={css.burn} onClick={() => onAway(entry, "trash")}>Delete</button><span role="status">{said}</span>
           </div>) : brief ? <><AskLine onAsk={news.ask} busy={!!news.said?.busy} hears={!!news.brief?.hears} /><div className={css.does}><button type="button" onClick={() => onOpen({ board: "needs", entry: null })}>What needs you</button></div></>
           : open.board !== "great" ? <div className={css.does}>{open.board === "needs" && <button type="button" onClick={() => onOpen({ board: "needs", entry: null, brief: true })}>Morning brief</button>}<button type="button" onClick={() => onOpen({ board: "great", entry: null })}>Go to the Great Board</button></div> : null}>
-          {entry ? <EntryPage entry={entry} who={who} still={still} onAudit={!v!.audited || entry.audit_status === "UNVERIFIED" ? audit : null} auditing={running} trouble={run?.id === id ? run?.why ?? "" : ""} />
+          {entry ? <EntryPage entry={entry} who={who} still={still} onAudit={!v!.audited || entry.audit_status === "UNVERIFIED" ? audit : null} auditing={running} trouble={run?.id === id ? run?.why ?? "" : ""} reply={app ? <ReplyPart entry={entry} who={who} app={app} mail={mail} /> : null} />
             : id ? <p className={css.none}>{all ? "This entry is no longer here." : "Can’t reach the hub, so this entry can’t be shown."}</p>
             : brief ? <BriefPage {...news} onEntry={(e) => onOpen({ board: "needs", entry: e, listed: true, brief: true })} />
             : <ListPage board={open.board} records={records} agents={agents} onOpen={(e) => onOpen({ board: open.board, entry: e, listed: true })} />}
-        </Leaves>
+        </Leaves>}
       </article>
     </dialog>
   );

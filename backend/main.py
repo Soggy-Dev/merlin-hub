@@ -28,6 +28,7 @@ from artifacts import HANDOFF_ROOT, scan_upload_folder
 from auditor import deferred_retry_loop, process_submission, rebuild_unpacked, sort_later_loop
 from db import (
     TRASH_DAYS,
+    add_reply,
     archive_bulk,
     backfill_artifacts,
     change_many,
@@ -38,6 +39,7 @@ from db import (
     init_db,
     list_handoffs,
     list_submissions,
+    newest_replies,
     past_trash_time,
     set_flags,
     set_rating,
@@ -325,11 +327,17 @@ async def api_light(on: bool = True):
     return {"light": light.on()}
 
 
+def _with_replies(items: List[dict]) -> List[dict]:
+    """For our own pages only. The entries that agents read never carry another agent's mail."""
+    found = newest_replies([i["id"] for i in items])
+    return [{**i, "reply": found.get(i["id"])} for i in items]
+
+
 @app.get("/api/submissions")
 async def api_list_submissions(
     domain: Optional[str] = None, archived: bool = False, include_test: bool = True, only_test: bool = False, trashed: bool = False, limit: int = Query(40, ge=1, le=500)
 ):
-    return list_submissions(domain=domain, limit=limit, archived=archived, include_test=include_test, only_test=only_test, trashed=trashed)
+    return _with_replies(list_submissions(domain=domain, limit=limit, archived=archived, include_test=include_test, only_test=only_test, trashed=trashed))
 
 
 @app.get("/api/submissions/{sub_id}")
@@ -337,7 +345,61 @@ async def api_get_submission(sub_id: str):
     item = get_submission(sub_id)
     if not item:
         raise HTTPException(status_code=404, detail="Submission not found")
-    return item
+    return _with_replies([item])[0]
+
+
+class ReplyRequest(BaseModel):
+    text: str = Field(..., max_length=8000)
+
+
+async def _tell_about_reply(done: dict, agent: str, stage: str, message: str):
+    """Pages read the entry again. The words themselves are not sent around."""
+    await broadcast_event({"submission_id": done["submission_id"], "agent": agent, "domain": "ALL", "stage": stage, "message": message, "payload": {}})
+
+
+@app.post("/api/submissions/{sub_id}/reply", status_code=201)
+async def api_approve_reply(sub_id: str, req: ReplyRequest, request: Request):
+    """The owner approves what they wrote. From here on its agent can read it. Only our own pages may do this, no program and no agent."""
+    if (request.headers.get("origin") or "").lower() not in ALLOWED_ORIGINS:
+        raise HTTPException(status_code=403, detail="Replies are approved in the hall or the dashboard")
+    item = get_submission(sub_id)
+    if not item or item["deleted_at"]:
+        raise HTTPException(status_code=404, detail="Submission not found")
+    if not agents.answers(item["source_agent"]):
+        raise HTTPException(status_code=409, detail="This sender has no app to answer in")
+    words = req.text.strip()
+    if not words:
+        raise HTTPException(status_code=422, detail="The reply is empty")
+    done = add_reply(sub_id, words)
+    if not done:
+        raise HTTPException(status_code=404, detail="Submission not found")
+    await _tell_about_reply(done, item["source_agent"], "REPLY_APPROVED", "A reply is approved and waits to be picked up.")
+    return done
+
+
+async def _reply_tool(name: str, args: dict, agent: str) -> dict:
+    data = await asyncio.to_thread(mcp_tools.call_reply_tool, name, args, agent)
+    if name == "ack_reply":
+        await _tell_about_reply(data, agent, "REPLY_PICKED_UP", f"{agent} has picked up your reply.")
+    return data
+
+
+class ReplyToolRequest(BaseModel):
+    agent: str
+    reply_id: Optional[str] = None
+
+
+@app.post("/api/replies/{name}")
+async def api_reply_tool(name: str, req: ReplyToolRequest, x_merlin_secret: Optional[str] = Header(default=None)):
+    """The two reply tools for the connector on this computer (mcp_server/), which logs in with the ingest secret as it does for entries."""
+    _require_secret(x_merlin_secret)
+    agent = agents.known(req.agent)
+    if name not in mcp_tools.REPLY_TOOL_NAMES or not agents.answers(agent):
+        raise HTTPException(status_code=404, detail="No such tool for this agent")
+    try:
+        return await _reply_tool(name, {"reply_id": req.reply_id}, agent)
+    except mcp_tools.ToolError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
 
 
 @app.patch("/api/submissions/{sub_id}")
@@ -802,15 +864,17 @@ async def mcp_endpoint(request: Request, x_merlin_secret: Optional[str] = Header
     print(f"[mcp] {agent} {method} {str(params.get('name', ''))[:40]!r}", flush=True)
     if method == "tools/list":
         tools = ([_submit_tool_for(agent)] if may_submit else []) + (list(mcp_tools.READ_TOOLS) if may_read else [])
+        tools += list(mcp_tools.REPLY_TOOLS) if may_read or may_submit else []
         return _mcp_result(msg_id, {"tools": tools})
     if method == "tools/call":
         args = params.get("arguments") or {}
         name = params.get("name")
         if not isinstance(args, dict):
             return _mcp_error(msg_id, -32602, "Invalid arguments")
-        if name in mcp_tools.READ_TOOL_NAMES and may_read:
+        mine = name in mcp_tools.REPLY_TOOL_NAMES and (may_read or may_submit)
+        if mine or (name in mcp_tools.READ_TOOL_NAMES and may_read):
             try:
-                data = await asyncio.to_thread(mcp_tools.call_read_tool, name, args)
+                data = await (_reply_tool(name, args, agent) if mine else asyncio.to_thread(mcp_tools.call_read_tool, name, args))
             except mcp_tools.ToolError as exc:
                 return _mcp_tool_text(msg_id, str(exc), True)
             return _mcp_result(

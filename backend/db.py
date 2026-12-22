@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
@@ -164,6 +165,29 @@ class ModelCallRow(Base):
     model = Column(String(128), primary_key=True)
     calls = Column(Integer, nullable=False, default=0, server_default="0")  # every request, also failed ones and retries
     failed = Column(Integer, nullable=False, default=0, server_default="0")  # how many of them failed
+
+
+class ReplyRow(Base):
+    """What the owner answers to the sender of an entry. Only approved text is ever stored: a draft stays in the page it is written in."""
+
+    __tablename__ = "replies"
+
+    id = Column(String(32), primary_key=True)
+    submission_id = Column(String(32), nullable=False, index=True)
+    agent = Column(String(32), nullable=False, index=True)  # who it is for: the entry's sender when it was approved
+    text = Column(Text, nullable=False)
+    approved_at = Column(DateTime(timezone=True), nullable=False)
+    picked_up_at = Column(DateTime(timezone=True))  # when its agent said that it has it
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "id": self.id,
+            "submission_id": self.submission_id,
+            "status": "picked_up" if self.picked_up_at else "approved",
+            "text": self.text,
+            "approved_at": self.approved_at.isoformat(),
+            "picked_up_at": self.picked_up_at.isoformat() if self.picked_up_at else None,
+        }
 
 
 def init_db():
@@ -523,8 +547,65 @@ def past_trash_time() -> List[str]:
 def delete_submission(sub_id: str) -> None:
     db = SessionLocal()
     try:
+        db.query(ReplyRow).filter(ReplyRow.submission_id == sub_id).delete()
         db.query(SubmissionRow).filter(SubmissionRow.id == sub_id).delete()
         db.commit()
+    finally:
+        db.close()
+
+
+def add_reply(sub_id: str, words: str) -> Optional[Dict[str, Any]]:
+    """Stores an approved reply for the entry's sender. None if there is no such entry, or it is in the trash."""
+    db = SessionLocal()
+    try:
+        entry = db.query(SubmissionRow).filter(SubmissionRow.id == sub_id, SubmissionRow.deleted_at.is_(None)).first()
+        if not entry:
+            return None
+        row = ReplyRow(id=uuid.uuid4().hex[:12], submission_id=sub_id, agent=entry.source_agent, text=words, approved_at=datetime.now(timezone.utc))
+        db.add(row)
+        db.commit()
+        db.refresh(row)
+        return row.to_dict()
+    finally:
+        db.close()
+
+
+def newest_replies(sub_ids: List[str]) -> Dict[str, Dict[str, Any]]:
+    """The last approved reply of each of these entries."""
+    db = SessionLocal()
+    try:
+        rows = db.query(ReplyRow).filter(ReplyRow.submission_id.in_(sub_ids)).order_by(ReplyRow.approved_at).all()
+        return {r.submission_id: r.to_dict() for r in rows}
+    finally:
+        db.close()
+
+
+def pending_replies(agent: str, limit: int = 50) -> List[Dict[str, Any]]:
+    """Approved replies that this agent has not picked up, oldest first, without those of entries in the trash."""
+    db = SessionLocal()
+    try:
+        q = db.query(ReplyRow, SubmissionRow.title).join(SubmissionRow, SubmissionRow.id == ReplyRow.submission_id)
+        q = q.filter(ReplyRow.agent == agent, ReplyRow.picked_up_at.is_(None), SubmissionRow.deleted_at.is_(None))
+        return [
+            {"reply_id": r.id, "submission_id": r.submission_id, "title": title, "approved_at": r.approved_at.isoformat(), "text": r.text}
+            for r, title in q.order_by(ReplyRow.approved_at).limit(limit).all()
+        ]
+    finally:
+        db.close()
+
+
+def ack_reply(reply_id: str, agent: str) -> Optional[Dict[str, Any]]:
+    """Marks a reply as picked up. None if this agent has no such reply. A second time changes nothing."""
+    db = SessionLocal()
+    try:
+        row = db.query(ReplyRow).filter(ReplyRow.id == reply_id, ReplyRow.agent == agent).with_for_update().first()
+        if not row:
+            return None
+        if not row.picked_up_at:
+            row.picked_up_at = datetime.now(timezone.utc)
+            db.commit()
+            db.refresh(row)
+        return row.to_dict()
     finally:
         db.close()
 

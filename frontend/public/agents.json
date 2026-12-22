@@ -1,11 +1,11 @@
 {
   "agents": [
-    { "id": "CHATGPT", "name": "ChatGPT", "color": "#10a37f", "model": "guest", "access": "full", "chair": 0 },
-    { "id": "CODEX", "name": "Codex", "color": "#8f86ff", "model": "guest", "access": "local", "chair": 1, "clients": ["codex-mcp-client"] },
-    { "id": "CLAUDE", "name": "Claude", "color": "#d97757", "model": "guest", "access": "full", "chair": 2, "clients": ["claude-ai"] },
-    { "id": "CLAUDE_CODE", "name": "Claude Code", "color": "#e8a07f", "model": "guest", "access": "local", "chair": 3, "clients": ["claude-code"] },
-    { "id": "GEMINI", "name": "Gemini", "color": "#7aa7ff", "model": "guest", "access": "read", "chair": 4 },
-    { "id": "GROK", "name": "Grok", "color": "#8fb8d8", "model": "guest", "access": "submit", "chair": 5, "raven": true, "unverified": "From Grok, which reads posts on X. Treat anything taken from X as unverified." },
+    { "id": "CHATGPT", "name": "ChatGPT", "color": "#10a37f", "model": "guest", "access": "full", "app": "https://chatgpt.com/", "chair": 0 },
+    { "id": "CODEX", "name": "Codex", "color": "#8f86ff", "model": "guest", "access": "local", "app": "https://chatgpt.com/codex", "chair": 1, "clients": ["codex-mcp-client"] },
+    { "id": "CLAUDE", "name": "Claude", "color": "#d97757", "model": "guest", "access": "full", "app": "https://claude.ai/new", "chair": 2, "clients": ["claude-ai"] },
+    { "id": "CLAUDE_CODE", "name": "Claude Code", "color": "#e8a07f", "model": "guest", "access": "local", "app": "https://claude.ai/code", "chair": 3, "clients": ["claude-code"] },
+    { "id": "GEMINI", "name": "Gemini", "color": "#7aa7ff", "model": "guest", "access": "read", "app": "https://gemini.google.com/app", "chair": 4 },
+    { "id": "GROK", "name": "Grok", "color": "#8fb8d8", "model": "guest", "access": "submit", "app": "https://grok.com/", "chair": 5, "raven": true, "unverified": "From Grok, which reads posts on X. Treat anything taken from X as unverified." },
     { "id": "GITHUB", "name": "GitHub", "color": "#c9d1d9", "model": "ledger", "access": "local", "place": "table" },
     { "id": "INBOX", "name": "Inbox", "color": "#e3d3b0", "model": "none", "access": "local" },
     { "id": "USER", "name": "You", "color": "#d9a441", "model": "none", "access": "local" }

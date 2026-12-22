@@ -3,8 +3,8 @@
 M.E.R.L.I.N. Local MCP Server (Zero-Dependency Python Stdlib)
 Connects Claude Desktop, Claude Code, and Codex CLI directly to M.E.R.L.I.N..
 
-Exposes a single tool: `submit_to_merlin`
-so finished CFD ZIPs, reports, wing-section updates, and metrics push automatically to http://localhost:8000.
+Exposes `submit_to_merlin`, so finished CFD ZIPs, reports, wing-section updates, and metrics push automatically to http://localhost:8000,
+and `get_pending_replies` and `ack_reply` for what the owner answers.
 """
 import json
 import mimetypes
@@ -82,6 +82,14 @@ def _post_multipart(fields: dict, file_paths: list) -> dict:
         return json.loads(resp.read().decode("utf-8"))
 
 
+def _reply_tool(name: str, agent: str, args: dict) -> dict:
+    data = json.dumps({"agent": agent, "reply_id": args.get("reply_id")}).encode()
+    url = f"{MERLIN_URL.split('/api/')[0]}/api/replies/{name}"
+    req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json", "X-Merlin-Secret": _secret()}, method="POST")
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
 # The optional parts of an entry, written by the backend's details.py; backend/tests/test_details.py compares the two.
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "details.schema.json"), encoding="utf-8") as _f:
     DETAILS = json.load(_f)
@@ -129,7 +137,18 @@ TOOLS = [
             },
             "required": ["title", "summary"],
         },
-    }
+    },
+    {
+        "name": "get_pending_replies",
+        "description": "Get the replies that the owner wrote and approved for you about entries you submitted, oldest first. Only yours are returned. After you have read one, call ack_reply with its reply_id.",
+        "inputSchema": {"type": "object", "properties": {}},
+        "annotations": {"readOnlyHint": True},
+    },
+    {
+        "name": "ack_reply",
+        "description": "Mark one of your replies as picked up, so that the owner sees you have it and it is not returned again.",
+        "inputSchema": {"type": "object", "properties": {"reply_id": {"type": "string", "description": "The reply_id from get_pending_replies"}}, "required": ["reply_id"]},
+    },
 ]
 
 
@@ -178,6 +197,14 @@ def main():
         elif method == "tools/call":
             tool_name = params.get("name")
             args = params.get("arguments", {}) or {}
+            if tool_name in ("get_pending_replies", "ack_reply"):
+                try:
+                    _reply(msg_id, {"content": [{"type": "text", "text": json.dumps(_reply_tool(tool_name, agent, args), ensure_ascii=False)}]})
+                except urllib.error.HTTPError as exc:
+                    _reply(msg_id, {"isError": True, "content": [{"type": "text", "text": f"M.E.R.L.I.N. answered {exc.code}: {exc.read().decode('utf-8', 'replace')[:300]}"}]})
+                except Exception as exc:
+                    _reply(msg_id, {"isError": True, "content": [{"type": "text", "text": f"Failed to reach M.E.R.L.I.N.: {exc}"}]})
+                continue
             if tool_name != "submit_to_merlin":
                 _reply(msg_id, error={"code": -32601, "message": f"Unknown tool: {tool_name}"})
                 continue

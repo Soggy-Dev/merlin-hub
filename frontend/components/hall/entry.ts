@@ -1,3 +1,5 @@
+import type { Reply } from "../reply";
+
 /** Turns a stored entry into what the results view shows. Everything here is picked or trimmed from the record; nothing is worked out or invented. */
 export interface Metric { label: string; value: number; unit?: string }
 export type Rating = "needs_you" | "result" | "noise";
@@ -16,7 +18,7 @@ export interface Entry {
   rating: Rating | ""; rated_by: string; short_title: string; preview: string; asks: string; why: string; details: Details; worked_out: WorkedOut; on_board: boolean; doubts: { assumption: string; intentional: boolean }[];
   id: string; created_at: string | null; source_agent: string; domain: string; title: string; summary: string; audit_status: string; executive_summary: string;
   metrics: Metric[]; discrepancies: string[]; trends: string[]; next_steps: string[]; python_verification_output: string; plotly_chart: unknown; files: string[];
-  triage_warning?: string; source_notice?: string; archived: boolean; is_test: boolean; is_baseline: boolean;
+  reply?: Reply | null; triage_warning?: string; source_notice?: string; archived: boolean; is_test: boolean; is_baseline: boolean;
 }
 
 export type Tone = "green" | "red" | "amber" | "grey";

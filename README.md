@@ -124,6 +124,16 @@ MIT Licensed. See [CONTRIBUTING.md](CONTRIBUTING.md) to help expand parsers, con
 - An entry may also carry `confidence`, `assumptions`, `next_steps`, `series` (data for a trendline), `equations` and `cfd`. All are optional. The hub works out fits, results and differences itself (`backend/details.py`); what was not sent is shown as "not provided", and a simulation without a real test as "unvalidated".
 - After changing `backend/details.py`, copy its schema to the local server: `docker compose exec -T backend python -c "import json,details; print(json.dumps(details.schema(), indent=1))" > mcp_server/details.schema.json`.
 
+## Writing back
+
+**Write reply** on an entry, in the hall and on the dashboard, drafts a message to the agent that sent it. The draft is put together from the entry (title, ID, what it asks of you, why, and the figures that go with it); no model writes it.
+
+- **Draft**: edit it as you like. It stays in that browser, so the hall and the dashboard each keep their own and no agent can see it. **Cancel** throws it away.
+- **Approved**: it is saved in the database, copied to the clipboard, and **Open ChatGPT** (or the sender's own app) appears. Approving is only possible from the two pages, not for programs or agents.
+- **Picked up**: the agent fetched it with `get_pending_replies` and confirmed it with `ack_reply`. Each agent gets only its own replies, by the token it logs in with; Claude Code, Codex and Claude Desktop have the same two tools in the local connector.
+
+An agent looks for replies when you ask it to; nothing is pushed into its chat. An entry in the trash holds its replies back, and deleting it for good deletes them. Senders can be answered once they have an `app` address in `agents.json`.
+
 ## Deleting
 
 Only on the dashboard, never through a connector. Deleted entries leave the hall, the charts and the comparisons at once and stay in the trash for 30 days, where they can be restored or deleted for good.
@@ -150,6 +160,7 @@ Only on the dashboard, never through a connector. Deleted entries leave the hall
    - `chair` (optional): 0 to 5, from your left. Chairs 0 and 1, 2 and 3, 4 and 5 stand together. Without one the agent stands between the chairs.
    - `place`: `table` (optional) makes the model an object on the table instead of a member, as GitHub's ledger is.
    - `access`: `full` (submit and read), `submit` (submit only), `read` (read only) or `local` (no token; it submits from this computer).
+   - `app` (optional): the https address where you go on talking with it. With one, its entries get **Write reply**.
    - `unverified` (optional): a warning every entry of this agent carries. The auditor can then never mark one as verified. Grok has it, because it reads posts on X.
    - `raven` (optional): its entries come by raven instead of through the door, and the agent reads them before they go to the orb.
 2. Unless it is `local`, give it a token: `python tools/agents.py rotate NEWBIE`
@@ -174,6 +185,7 @@ It is exposed only through the `mcp-gateway` + `tunnel` containers, which forwar
 
 - Each agent has its own token, `MERLIN_MCP_<ID>_TOKEN` in `.env.agents` (git-ignored, read by the gateway only). Its URL is `https://<tunnel-host>/mcp/<token>`, or `POST /mcp` with `Authorization: Bearer <token>`.
 - The token decides who an entry is credited to; what a caller says about itself is ignored. `access` in `agents.json` decides which tools it sees.
+- Every agent with a token also has `get_pending_replies` and `ack_reply` for its own mail (see **Writing back**).
 - Reading means `list_submissions`, `get_submission`, `get_latest_handoff` and `ack_handoff` (which only appends an acknowledgement).
 - To replace tokens: `python tools/agents.py rotate --all` (or name the agents), then recreate the gateway. The old ones stop working at once.
 - `docker compose logs backend` shows which agent called which tool, as `[mcp] GROK tools/call 'submit_to_merlin'`.

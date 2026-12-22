@@ -8,7 +8,7 @@ from typing import Any, Dict, List
 
 import topics
 from artifacts import path_for
-from db import ack_handoff, get_latest_handoff, get_submission, list_submissions
+from db import ack_handoff, ack_reply, get_latest_handoff, get_submission, list_submissions, pending_replies
 
 DIVISIONS = topics.IDS
 _HEX = re.compile(r"^[0-9a-fA-F]+$")
@@ -67,6 +67,40 @@ READ_TOOLS: List[Dict[str, Any]] = [
     ),
 ]
 READ_TOOL_NAMES = {t["name"] for t in READ_TOOLS}
+
+# For every agent with a token, whatever else it may do: these two concern only its own mail.
+REPLY_TOOLS: List[Dict[str, Any]] = [
+    _tool(
+        "get_pending_replies",
+        "Get the replies that the owner wrote and approved for you about entries you submitted, oldest first. "
+        "Only yours are returned. After you have read one, call ack_reply with its reply_id.",
+        {},
+        [],
+        True,
+    ),
+    _tool(
+        "ack_reply",
+        "Mark one of your replies as picked up, so that the owner sees you have it and it is not returned again.",
+        {"reply_id": {"type": "string", "description": "The reply_id from get_pending_replies"}},
+        ["reply_id"],
+        False,
+    ),
+]
+REPLY_TOOL_NAMES = {t["name"] for t in REPLY_TOOLS}
+
+
+def call_reply_tool(name: str, args: Dict[str, Any], agent: str) -> Dict[str, Any]:
+    """`agent` comes from the login that was used, never from the arguments."""
+    if name == "get_pending_replies":
+        rows = pending_replies(agent)
+        return {"count": len(rows), "replies": rows}
+    if name == "ack_reply":
+        reply_id = _require_str(args, "reply_id", _ID, "a reply ID")
+        done = ack_reply(reply_id, agent)
+        if done is None:
+            raise ToolError(f"No reply with ID {reply_id} for you.")
+        return {"reply_id": reply_id, "submission_id": done["submission_id"], "status": done["status"], "picked_up_at": done["picked_up_at"]}
+    raise ToolError(f"Unknown tool: {name}")
 
 
 def _brief(item: Dict[str, Any]) -> Dict[str, Any]:

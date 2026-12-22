@@ -23,6 +23,8 @@ export interface AgentInfo {
   /** Filled in here: their own character if there is one, otherwise `model`. */
   look: Look;
   access: "full" | "submit" | "read" | "local";
+  /** Where the owner goes on talking with them. Only senders with an app can be answered. */
+  app?: string;
   /** Which of the hall's six chairs is theirs, from the viewer's left; 0 and 1, 2 and 3, 4 and 5 sit together. Without one they stand between the chairs. */
   chair?: number;
   /** "table": an object on the table (GitHub's ledger) rather than a member with a seat. */
