@@ -8,6 +8,7 @@ import type { AgentInfo } from "../agents";
 import { now, type Live } from "./live";
 import { RUNE_FRAG, RUNE_VERT } from "./shaders";
 import Shader from "./Shader";
+import { STAGE } from "./stage";
 import { HALL, LEDGER } from "./view";
 
 /** The Elder Futhark as strokes: x 0 to 2, y 0 (top) to 4. */
@@ -42,7 +43,7 @@ const MID = (1.09 + HALL.tableRadius - 0.42) / 2 + 0.3, HALF = 0.17;
 
 export default function Runes({ agents, live, still }: { agents: AgentInfo[] | null; live: React.RefObject<Live>; still: boolean }) {
   const places = useMemo(() => placesOf(agents ?? []), [agents]);
-  const u = useMemo(() => ({ uRunes: { value: runeTexture() }, uTime: { value: 4 }, uBusy: { value: 0 }, uBurst: { value: 99 }, uWork: { value: 0 }, uAngle: { value: 0 }, uMid: { value: MID }, uHalf: { value: HALF } }), []);
+  const u = useMemo(() => ({ uRunes: { value: runeTexture() }, uTime: { value: 4 }, uBusy: { value: 0 }, uBurst: { value: 99 }, uWork: { value: 0 }, uAngle: { value: 0 }, uMid: { value: MID }, uHalf: { value: HALF }, uWake: STAGE.orb }), []);
   useEffect(() => () => u.uRunes.value.dispose(), [u]);
   useFrame((s, dt) => {
     const L = live.current, k = still ? 1 : 1 - Math.exp(-Math.min(dt, 0.05) * 2.4);

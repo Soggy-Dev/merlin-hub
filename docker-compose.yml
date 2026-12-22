@@ -30,8 +30,10 @@ services:
       - UPLOAD_ROOT=/app/uploads
       - INBOX_ROOT=/app/inbox
       - HANDOFF_ROOT=/app/handoffs
-      # Audit gating. MERLIN_AUTO_AUDIT=false (default) saves submissions as AUDIT_DEFERRED without calling any LLM.
+      # Audit gating. MERLIN_AUTO_AUDIT=false (default) saves submissions as AUDIT_DEFERRED without auditing them.
       - MERLIN_AUTO_AUDIT=${MERLIN_AUTO_AUDIT:-false}
+      # Gemma sorts new entries by topic on this computer, also while audits are paused.
+      - MERLIN_LOCAL_SORT=${MERLIN_LOCAL_SORT:-true}
       - GEMINI_FALLBACK_MODELS=${GEMINI_FALLBACK_MODELS:-gemini-3.1-flash-lite,gemma-4-26b-it,gemma-4-31b-it}
       - MODEL_DAILY_CAPS=${MODEL_DAILY_CAPS:-gemini-helium=20}
     volumes:
@@ -39,6 +41,7 @@ services:
       - ./inbox:/app/inbox
       - ./handoffs:/app/handoffs
       - ./frontend/public/agents.json:/app/agents.json:ro  # who may submit or read; restart after a change
+      - ./frontend/public/topics.json:/app/topics.json:ro  # what entries are sorted into; restart after a change
     depends_on:
       postgres:
         condition: service_healthy
@@ -57,6 +60,7 @@ services:
       - NEXT_PUBLIC_WS_URL=${NEXT_PUBLIC_WS_URL:-ws://localhost:8000/ws}
     volumes:  # a new agent or character model needs no rebuild
       - ./frontend/public/agents.json:/app/public/agents.json:ro
+      - ./frontend/public/topics.json:/app/public/topics.json:ro
       - ./frontend/public/models:/app/public/models:ro
     depends_on:
       - backend

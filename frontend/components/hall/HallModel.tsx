@@ -1,14 +1,15 @@
 "use client";
 
 import { useFrame, useLoader, useThree } from "@react-three/fiber";
-import { useEffect, useMemo, useRef } from "react";
+import { useMemo, useRef } from "react";
 import * as THREE from "three";
 import Shader from "./Shader";
-import { DRACOLoader } from "three/examples/jsm/loaders/DRACOLoader.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import FLAMES from "./flames.json";
 import { FLAME_FRAG, FLAME_VERT, GLASS_FRAG, GLASS_VERT, SHAFT_FRAG, SHAFT_VERT } from "./shaders";
 import Post from "./Post";
+import { flicker } from "./Lights";
+import { fireMean, LightMapLoader, PictureLoader, STAGE, withDraco } from "./stage";
 import { now, type Live } from "./live";
 import { HALL } from "./view";
 
@@ -17,26 +18,16 @@ const TEX = "/hall/tex/";
 const SETS = { wall: "medieval_blocks_03", floor: "monastery_stone_floor", trim: "concrete_floor_worn_001", oak: "wood_table_worn" } as const;
 type SetName = keyof typeof SETS;
 
-const draco = new DRACOLoader().setDecoderPath("/draco/");
-
-function smoothNoise(t: number, seed: number) {
-  const h = (n: number) => { const s = Math.sin(n * 127.1 + seed * 311.7) * 43758.5453; return s - Math.floor(s); };
-  const i = Math.floor(t), f = t - i, u = f * f * (3 - 2 * f);
-  return h(i) + (h(i + 1) - h(i)) * u;
-}
-/** Around 1, the way a torch wavers. */
-const flicker = (t: number, seed: number) => 0.86 + 0.18 * smoothNoise(t * 4.1, seed) + 0.1 * smoothNoise(t * 9.7, seed + 5);
 
 function useMaterials() {
   const names = Object.keys(SETS) as SetName[];
   const urls = names.flatMap((n) => ["Diffuse", "nor_gl", "Rough"].map((k) => `${TEX}${SETS[n]}_${k}.webp`));
-  const maps = useLoader(THREE.TextureLoader, urls);
-  const [hallLight, furnitureLight] = useLoader(THREE.TextureLoader, ["/hall/light_hall.webp", "/hall/light_furniture.webp"]);
+  const maps = useLoader(PictureLoader, urls);
+  const [hallLight, furnitureLight] = useLoader(LightMapLoader, ["/hall/light_hall.webp", "/hall/light_furniture.webp"]);
   const aniso = useThree((s) => s.gl.capabilities.getMaxAnisotropy());
 
   return useMemo(() => {
     for (const t of [hallLight, furnitureLight]) {
-      t.flipY = false;
       t.channel = 1;
       t.colorSpace = THREE.SRGBColorSpace;
       t.anisotropy = 4;
@@ -85,17 +76,19 @@ function useMaterials() {
 }
 
 /** Shared by every surface the hall's fire falls on. */
-const FIRE = { uFire: { value: 0 }, uOrbGlow: { value: 1 } };
+const FIRE = { uFire: { value: 0 }, uOrbGlow: { value: 1 }, uLit: STAGE.lit, uHall: STAGE.hall };
 /** Each torch wavers in its own time, and the wall around it with it. Only the warm part of the baked light moves: moonlight stands still. */
 const FIRELIGHT = /* glsl */ `
-  varying vec3 vHall; uniform float uFire;
+  varying vec3 vHall; uniform float uFire; uniform float uLit[12]; uniform float uHall;
   float fh(float n){ return fract(sin(n*12.9898)*43758.5453); }
   float fn(float t,float s){ float i=floor(t),f=fract(t); f=f*f*(3.0-2.0*f); return mix(fh(i+s*31.7),fh(i+1.0+s*31.7),f); }
+  float lit(float s){ return min(uLit[int(min(s,11.0))],1.2); }
   float torch(float s){ return 0.70+0.38*fn(uFire*3.3,s)+0.22*fn(uFire*8.1,s+40.0); }
   vec3 firelight(vec3 c){ float b=clamp((-vHall.z-(${HALL.firstPier.toFixed(1)}))/${HALL.bay.toFixed(1)},1.0,${HALL.bays.toFixed(1)}), i=floor(b), f=smoothstep(0.2,0.8,fract(b));
     float l=mix(torch(i*2.0),torch(i*2.0+2.0),f), r=mix(torch(i*2.0+1.0),torch(i*2.0+3.0),f);
     float v=mix(l,r,smoothstep(-2.5,2.5,vHall.x)); float warm=clamp((c.r-c.b)/max(c.r,0.001),0.0,1.0)*(0.35+0.65*smoothstep(1.0,5.0,abs(vHall.x)));
-    return c*mix(1.0,v,warm); }`;
+    float have=mix(mix(lit(i*2.0),lit(i*2.0+2.0),f),mix(lit(i*2.0+1.0),lit(i*2.0+3.0),f),smoothstep(-2.5,2.5,vHall.x)); // before its torches are lit, a bay has only the moon
+    return c*mix(1.0,v,warm)*mix(1.0,have,clamp((c.r-c.b)/max(c.r,0.001)*1.8+0.15,0.0,1.0))*uHall; }`;
 function warm(m: THREE.MeshStandardMaterial, polished: boolean) {
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, FIRE);
@@ -114,8 +107,8 @@ function warm(m: THREE.MeshStandardMaterial, polished: boolean) {
 }
 
 /** Many flames in one draw call. */
-export function Flames({ at, still }: { at: { p: [number, number, number]; size: number }[]; still: boolean }) {
-  const uniforms = useMemo(() => ({ uTime: { value: 3 } }), []);
+export function Flames({ at, lit, still }: { at: { p: [number, number, number]; size: number }[]; lit: { value: Float32Array }; still: boolean }) {
+  const uniforms = useMemo(() => ({ uTime: { value: 3 }, uLit: lit }), [lit]);
   const geo = useMemo(() => {
     const quad = new THREE.PlaneGeometry(6, 6);
     const g = new THREE.InstancedBufferGeometry();
@@ -151,7 +144,7 @@ function Chandelier({ node, at, seed, still }: { node: THREE.Object3D; at: numbe
     <group position={[at[0], at[1] + 6, -at[2]]} ref={ref}>
       <group position={[0, -6, 0]}>
         <primitive object={copy} />
-        <Flames at={candles} still={still} />
+        <Flames at={candles} lit={STAGE.candles} still={still} />
       </group>
     </group>
   );
@@ -217,7 +210,7 @@ function Banners({ still }: { still: boolean }) {
     });
     return { mats, geo };
   }, [time]);
-  useFrame((s) => { if (!still) time.value = s.clock.elapsedTime; });
+  useFrame((s) => { if (!still) time.value = s.clock.elapsedTime; for (const m of mats) m.emissiveIntensity = 0.3 * fireMean(); });
   const { halfWidth, firstPier, bay } = HALL;
   return (
     <>
@@ -253,11 +246,11 @@ function Windows({ still }: { still: boolean }) {
           <group key={`${i}${s}`} position={[s * (halfWidth + 0.42), 0, z]}>
             <mesh position={[0, 5.2, 0]} rotation={[0, -s * Math.PI / 2, 0]}>
               <planeGeometry args={[1.8, 4.1]} />
-              <Shader vertexShader={GLASS_VERT} fragmentShader={GLASS_FRAG} uniforms={{ uSize: { value: new THREE.Vector2(1.8, 4.1) }, uSeed: { value: i * 3 + s } }} />
+              <Shader vertexShader={GLASS_VERT} fragmentShader={GLASS_FRAG} uniforms={{ uSize: { value: new THREE.Vector2(1.8, 4.1) }, uSeed: { value: i * 3 + s }, uHall: STAGE.hall }} />
             </mesh>
             {[-0.6, -0.3, 0, 0.3, 0.6].map((o) => (
               <mesh key={o} geometry={shaft} position={[0, 3.6, o]} scale={[s, 1, 1]} renderOrder={1}>
-                <Shader vertexShader={SHAFT_VERT} fragmentShader={SHAFT_FRAG} uniforms={{ uTime: time, uSeed: { value: i + o * 7 + s * 3 } }} transparent blending={THREE.AdditiveBlending} depthWrite={false} side={THREE.DoubleSide} />
+                <Shader vertexShader={SHAFT_VERT} fragmentShader={SHAFT_FRAG} uniforms={{ uTime: time, uSeed: { value: i + o * 7 + s * 3 }, uHall: STAGE.hall }} transparent blending={THREE.AdditiveBlending} depthWrite={false} side={THREE.DoubleSide} />
               </mesh>
             ))}
           </group>
@@ -266,19 +259,16 @@ function Windows({ still }: { still: boolean }) {
       {([[0, 1.6, 5.1], [-2.5, 1.4, 4], [2.5, 1.4, 4]] as const).map(([x, w, h], i) => (
         <mesh key={x} position={[x, 3.3 + h / 2, end]}>
           <planeGeometry args={[w, h]} />
-          <Shader vertexShader={GLASS_VERT} fragmentShader={GLASS_FRAG} uniforms={{ uSize: { value: new THREE.Vector2(w, h) }, uSeed: { value: 40 + i } }} />
+          <Shader vertexShader={GLASS_VERT} fragmentShader={GLASS_FRAG} uniforms={{ uSize: { value: new THREE.Vector2(w, h) }, uSeed: { value: 40 + i }, uHall: STAGE.hall }} />
         </mesh>
       ))}
     </>
   );
 }
 
-export default function HallModel({ still, live, onReady }: { still: boolean; live: React.RefObject<Live>; onReady: () => void }) {
-  const gltf = useLoader(GLTFLoader, "/models/hall.glb", (l) => l.setDRACOLoader(draco));
+export default function HallModel({ still, live }: { still: boolean; live: React.RefObject<Live> }) {
+  const gltf = useLoader(GLTFLoader, "/models/hall.glb", withDraco);
   const mats = useMaterials();
-  const { gl, scene } = useThree();
-  const orbLight = useRef<THREE.PointLight>(null);
-  const fires = useRef<(THREE.PointLight | null)[]>([]);
 
   const { hall, furniture, chandelier, door } = useMemo(() => {
     const out: Record<string, THREE.Object3D> = {};
@@ -306,50 +296,32 @@ export default function HallModel({ still, live, onReady }: { still: boolean; li
     return out as { hall: THREE.Object3D; furniture: THREE.Object3D; chandelier: THREE.Object3D; door: THREE.Object3D };
   }, [gltf, mats]);
 
-  // Reflections for metal and polished oak: one capture of the real hall from above the table. Shadows are static too.
-  useEffect(() => {
-    const pm = new THREE.PMREMGenerator(gl);
-    const probe = new THREE.WebGLCubeRenderTarget(256, { type: THREE.HalfFloatType });
-    const cam = new THREE.CubeCamera(0.3, 60, probe);
-    cam.position.set(0, 2.2, -HALL.tableDistance + 1);
-    scene.add(cam);
-    gl.shadowMap.autoUpdate = false;
-    gl.shadowMap.needsUpdate = true;
-    const raf = requestAnimationFrame(() => {
-      cam.update(gl, scene);
-      scene.environment = pm.fromCubemap(probe.texture).texture;
-      scene.remove(cam);
-      gl.shadowMap.needsUpdate = true;
-      onReady();
-    });
-    return () => { cancelAnimationFrame(raf); scene.remove(cam); probe.dispose(); pm.dispose(); };
-  }, [gl, scene, onReady]);
-
   const lit = useMemo(() => [...Object.values(mats.Hall), ...Object.values(mats.Furniture)], [mats]);
   useFrame((s) => {
+    const mean = fireMean();
+    s.scene.environmentIntensity = mean; // metal has nothing to mirror in the dark
+    mats.Chandelier.wax.emissiveIntensity = 0.55 * STAGE.candles.value[0];
+    FIRE.uOrbGlow.value = STAGE.orb.value;
     if (still) return;
     const t = s.clock.elapsedTime;
     const all = LIGHT_SCALE * Math.PI * (0.97 + 0.06 * (flicker(t * 0.6, 1) - 0.86) / 0.28);
     for (const m of lit) m.lightMapIntensity = all;
     FIRE.uFire.value = t;
-    FIRE.uOrbGlow.value = 1 + 0.1 * Math.sin(t * 0.8) + 0.5 * Math.min(1, live.current.busy ? 1 : 0) + 2.6 * Math.exp(-Math.max(0, now() - live.current.gulpAt) * 1.8);
-    fires.current.forEach((l, i) => l && (l.intensity = 9 * flicker(t, i * 3 + 2) ** 2));
-    if (orbLight.current) orbLight.current.intensity = 19 + 1.6 * Math.sin(t * 0.8) + 26 * Math.exp(-Math.max(0, now() - live.current.gulpAt) * 2.2);
+    FIRE.uOrbGlow.value *= 1 + 0.1 * Math.sin(t * 0.8) + 0.5 * Math.min(1, live.current.busy ? 1 : 0) + 2.6 * Math.exp(-Math.max(0, now() - live.current.gulpAt) * 1.8);
   });
 
-  const torches = useMemo(() => FLAMES.map((p) => ({ p: [p[0], p[1] - 0.1, p[2]] as [number, number, number], size: 0.36 })), []);
-  const near = FLAMES.slice(2, 6);
   return (
     <>
       <primitive object={hall} />
       <primitive object={furniture} />
       {HALL.chandeliers.map((c, i) => <Chandelier key={i} node={chandelier} at={c} seed={i * 2.4} still={still} />)}
-      <Flames at={torches} still={still} />
       <Banners still={still} />
       <Post door={door} live={live} still={still} />
       <Windows still={still} />
-      <pointLight ref={orbLight} position={[0, HALL.orbHeight, -HALL.tableDistance]} color="#ff8a35" intensity={19} distance={13} decay={2} castShadow shadow-mapSize={[1024, 1024]} shadow-bias={-0.002} shadow-normalBias={0.03} shadow-radius={5} />
-      {near.map((p, i) => <pointLight key={i} ref={(l) => { fires.current[i] = l; }} position={[p[0] * 0.94, p[1] + 0.2, p[2]]} color="#ff9040" intensity={9} distance={9} decay={2} />)}
     </>
   );
 }
+
+const TORCHES = FLAMES.map((p) => ({ p: [p[0], p[1] - 0.1, p[2]] as [number, number, number], size: 0.36 }));
+/** The torches burn before anything else is there: they are the first thing the opening shows. */
+export const Torches = ({ still }: { still: boolean }) => <Flames at={TORCHES} lit={STAGE.lit} still={still} />;

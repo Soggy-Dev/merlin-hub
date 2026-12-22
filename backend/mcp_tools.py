@@ -6,10 +6,11 @@ and Plotly chart JSON are never inlined.
 import re
 from typing import Any, Dict, List
 
+import topics
 from artifacts import path_for
 from db import ack_handoff, get_latest_handoff, get_submission, list_submissions
 
-DIVISIONS = ("AEROSPACE", "APPAREL")
+DIVISIONS = topics.IDS
 _HEX = re.compile(r"^[0-9a-fA-F]+$")
 _AGENT = re.compile(r"^[A-Za-z0-9_.-]{1,32}$")
 _ID = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
@@ -124,7 +125,7 @@ def _require_str(args: Dict[str, Any], key: str, pattern: "re.Pattern[str]", lab
 def call_read_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
     if name == "list_submissions":
         division = args.get("division")
-        if division is not None and division not in DIVISIONS:
+        if division is not None and not topics.resolve(division if isinstance(division, str) else ""):
             raise ToolError(f"'division' must be one of {', '.join(DIVISIONS)}.")
         limit = args.get("limit", 20)
         if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= MAX_LIST:
@@ -145,8 +146,8 @@ def call_read_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
         return _detail(item)
 
     if name == "get_latest_handoff":
-        division = args.get("division")
-        if division not in DIVISIONS:
+        division = topics.resolve(args.get("division") if isinstance(args.get("division"), str) else "")
+        if not division:
             raise ToolError(f"'division' must be one of {', '.join(DIVISIONS)}.")
         handoff = get_latest_handoff(division)
         return {"handoff": _handoff_view(handoff) if handoff else None, "division": division}

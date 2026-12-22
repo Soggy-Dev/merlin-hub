@@ -1,15 +1,14 @@
 "use client";
 
-import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Chart from "./Chart";
 import { pretty, readFigure } from "./figure";
 import { nameIn, useAgents } from "../agents";
 import { findingOf, headlineOf, statsOf, verdictOf, type Entry, type Stat, type Tone } from "./entry";
 import css from "./results.module.css";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
-const Chart = dynamic(() => import("./Chart"), { ssr: false });
-const CLOSE_MS = 420;
+const CLOSE_MS = 460;
 
 /** A wax seal; its mark repeats the verdict in shape, so colour is never the only cue. */
 function Seal({ tone }: { tone: Tone }) {
@@ -64,8 +63,8 @@ function Figures({ stats, still, note }: { stats: Stat[]; still: boolean; note?:
 
 type Run = { state: "idle" | "running" } | { state: "failed"; why: string };
 
-/** One entry, read in full: everything else in the hall steps back while this sheet is open. */
-export default function Results({ id, still, news, onClose, onChanged }: { id: string; still: boolean; news: number; onClose: () => void; onChanged: () => void }) {
+/** One entry, written up on a board that is let down into the hall. It comes down once it has something to show. */
+export default function Results({ id, still, news, onWait, onBurn, onClose, onChanged }: { id: string; still: boolean; news: number; onWait: (waiting: boolean) => void; onBurn: (way: "away" | "back") => void; onClose: () => void; onChanged: () => void }) {
   const agents = useAgents();
   const dialog = useRef<HTMLDialogElement>(null);
   const [entry, setEntry] = useState<Entry | null>(null);
@@ -85,12 +84,14 @@ export default function Results({ id, still, news, onClose, onChanged }: { id: s
   }, [id]);
   useEffect(() => { void load(); }, [load, news]);
 
+  const here = !!entry || !!lost;
   useEffect(() => {
+    if (!here) { onWait(true); return () => onWait(false); }
     const d = dialog.current!;
     if (!d.open) d.showModal();
     document.body.dataset.reading = "1";
     return () => { delete document.body.dataset.reading; if (d.open) d.close(); };
-  }, []);
+  }, [here, onWait]);
   const close = useCallback(() => setClosing(true), []);
   useEffect(() => {
     if (!closing) return;
@@ -127,12 +128,17 @@ export default function Results({ id, still, news, onClose, onChanged }: { id: s
       setRun(r.ok || r.status === 409 ? { state: "running" } : { state: "failed", why: `The audit didn’t start (error ${r.status}).` });
     } catch { setRun({ state: "failed", why: "The audit didn’t start: can’t reach the MERLIN hub." }); }
   };
+  const archive = async () => {
+    if (!entry || (!entry.archived && !window.confirm(`Archive "${entry.title}"? You can restore it from the archive view.`))) return;
+    if (await mark({ archived: !entry.archived }, entry.archived ? "Restored." : "Archived.")) { onBurn(entry.archived ? "back" : "away"); close(); }
+  };
   const mark = async (body: Partial<Pick<Entry, "archived" | "is_test" | "is_baseline">>, done: string) => {
     try {
       const r = await fetch(`${API_URL}/api/submissions/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
       if (!r.ok) throw new Error();
-      setSaid(done); await load(); onChanged();
-    } catch { setSaid("That change wasn’t saved. Try again."); }
+      setSaid(done); if (!("archived" in body)) await load(); onChanged();
+      return true;
+    } catch { setSaid("That change wasn’t saved. Try again."); return false; }
   };
 
   const verdict = verdictOf(entry?.audit_status ?? ""), chartJson = JSON.stringify(entry?.plotly_chart ?? null);
@@ -153,7 +159,7 @@ export default function Results({ id, still, news, onClose, onChanged }: { id: s
       onClick={(e) => e.target === e.currentTarget && close()}
     >
       <div className={css.scroll}>
-        <i className={css.roll} data-end="top" aria-hidden /><i className={css.roll} data-end="bottom" aria-hidden />
+        <i className={css.chain} data-side="left" aria-hidden /><i className={css.chain} data-side="right" aria-hidden /><i className={css.tray} aria-hidden><b /><b /><b /></i>
         <article className={css.sheet} data-tone={verdict.tone} aria-busy={!entry && !lost}>
           <button type="button" className={css.close} onClick={close} aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden><path d="M5 5 L19 19 M19 5 L5 19" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" /></svg></button>
           {!entry ? (
@@ -213,7 +219,7 @@ export default function Results({ id, still, news, onClose, onChanged }: { id: s
                 {verdict.audited && auditButton}
                 <button type="button" onClick={() => mark({ is_baseline: !entry.is_baseline }, entry.is_baseline ? "Baseline cleared." : "This is now the baseline.")}>{entry.is_baseline ? "Clear baseline" : "Set as baseline"}</button>
                 <button type="button" onClick={() => mark({ is_test: !entry.is_test }, entry.is_test ? "Test tag removed." : "Tagged as a test.")}>{entry.is_test ? "Remove test tag" : "Tag as test"}</button>
-                <button type="button" onClick={() => (entry.archived || window.confirm(`Archive "${entry.title}"? You can restore it from the archive view.`)) && mark({ archived: !entry.archived }, entry.archived ? "Restored." : "Archived. It leaves the orb when you close this.")}>{entry.archived ? "Restore" : "Archive"}</button>
+                <button type="button" onClick={archive}>{entry.archived ? "Restore" : "Archive"}</button>
                 <span role="status">{said}</span>
               </footer>
             </>
@@ -221,5 +227,27 @@ export default function Results({ id, still, news, onClose, onChanged }: { id: s
         </article>
       </div>
     </dialog>
+  );
+}
+
+const EXAMPLE = readFigure({ data: [{ type: "bar", x: ["a", "b", "c"], y: [1, 2, 3], text: ["1", "2", "3"] }, { type: "scatter", mode: "lines+markers", x: ["a", "b", "c"], y: [2, 1, 3] }], layout: { title: "Example" } });
+/** Drawn once, too faint to see, while the hall is loading. The browser prepares its own drawing programs the first time it meets each kind of element, which would otherwise hold up the first board for a third of a second. */
+export function Rehearsal() {
+  return (
+    <div className={css.rehearsal} aria-hidden inert>
+      <div className={css.scroll}>
+        <i className={css.chain} data-side="left" /><i className={css.tray}><b /><b /><b /></i>
+        <article className={css.sheet} data-tone="red">
+          <header className={css.head}><Seal tone="red" /><div><p className={css.verdict}>Example</p><h2>Example</h2><p className={css.from}>Example</p></div></header>
+          <p className={css.warning}><strong>Example.</strong> Example</p>
+          <div className={css.body} data-chart>
+            <Figures stats={[{ label: "Example", value: 1234.5, unit: "m" }, { label: "Example 2", word: "Missing" }] as Stat[]} still={false} />
+            {EXAMPLE && <figure className={css.figure}><figcaption>Example</figcaption><Chart figure={EXAMPLE} still={false} className={css.chart} /></figure>}
+          </div>
+          <section className={css.steps}><h3>Example</h3><ol><li>Example</li></ol></section>
+          <footer className={css.actions}><button type="button" className={css.audit}>Example</button><button type="button">Example</button></footer>
+        </article>
+      </div>
+    </div>
   );
 }

@@ -6,6 +6,7 @@ import * as THREE from "three";
 import Shader from "./Shader";
 import { BEAM_FRAG, BEAM_VERT, CORE_FRAG, GLOBE_FRAG, GLOBE_VERT, HALO_FRAG, HALO_VERT, LINK_FRAG, LINK_VERT, NODE_FRAG, NODE_VERT } from "./shaders";
 import { now, type Live } from "./live";
+import { STAGE } from "./stage";
 import { HALL, ORB } from "./view";
 
 export const MAX_TURN = THREE.MathUtils.degToRad(40);
@@ -91,11 +92,12 @@ export default function Orb({
   const picked = useRef(-1);
   const drag = useRef<{ x: number; y: number; yaw: number; pitch: number; moved: boolean } | null>(null);
   const uniforms = useMemo(
-    () => ({ uTime: { value: 4 }, uRes: { value: new THREE.Vector2(1, 1) }, uPick: { value: -1 }, uPickAmt: { value: 0 }, uFocus: { value: 0 }, uBusy: { value: 0 }, uBurst: { value: 99 } }),
+    () => ({ uTime: { value: 4 }, uRes: { value: new THREE.Vector2(1, 1) }, uPick: { value: -1 }, uPickAmt: { value: 0 }, uFocus: { value: 0 }, uBusy: { value: 0 }, uBurst: { value: 99 }, uWake: STAGE.orb }),
     [],
   );
-  const halo = useMemo(() => ({ uR: { value: HALL.orbRadius }, uPower: { value: 1 } }), []);
-  const beam = useMemo(() => ({ uPower: { value: 1 }, uTime: { value: 0 } }), []);
+  const halo = useMemo(() => ({ uR: { value: HALL.orbRadius }, uPower: { value: 1 }, uWake: STAGE.orb }), []);
+  const beam = useMemo(() => ({ uPower: { value: 1 }, uTime: { value: 0 }, uWake: STAGE.orb }), []);
+  const globe = useMemo(() => ({ uWake: STAGE.orb }), []);
 
   useFrame((state, dt) => {
     const k = still ? 1 : 1 - Math.exp(-dt * 7);
@@ -201,7 +203,7 @@ export default function Orb({
         }}
       >
         <sphereGeometry args={[HALL.orbRadius, 64, 48]} />
-        <Shader vertexShader={GLOBE_VERT} fragmentShader={GLOBE_FRAG} transparent depthWrite={false} />
+        <Shader vertexShader={GLOBE_VERT} fragmentShader={GLOBE_FRAG} uniforms={globe} transparent depthWrite={false} />
       </mesh>
     </group>
   );

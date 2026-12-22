@@ -9,15 +9,14 @@ import {
   Compass,
   FileArchive,
   GitBranch,
-  Rocket,
   ShieldCheck,
-  Shirt,
   TrendingUp,
   Upload,
   Users,
 } from "lucide-react";
 import MerlinChart from "@/components/MerlinChart";
 import { useAgents } from "@/components/agents";
+import { topicName, useTopics } from "@/components/topics";
 import RoundTableStage from "@/components/RoundTableStage";
 import { statusStyle } from "@/components/status";
 
@@ -29,7 +28,7 @@ interface Submission {
   id: string;
   created_at?: string;
   source_agent: string;
-  domain: "AEROSPACE" | "APPAREL";
+  domain: string;
   title: string;
   summary: string;
   local_visual_notes?: string;
@@ -61,7 +60,8 @@ type TestView = "hide" | "show" | "only";
 export default function MerlinDashboard() {
   const [submissions, setSubmissions] = useState<Submission[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [domainFilter, setDomainFilter] = useState<"ALL" | "AEROSPACE" | "APPAREL">("ALL");
+  const [domainFilter, setDomainFilter] = useState("ALL");
+  const topics = useTopics();
   const [liveStatus, setLiveStatus] = useState<string>(
     "The Round Table is listening for Claude MCP, ChatGPT Action, GitHub & Inbox pushes..."
   );
@@ -125,7 +125,7 @@ export default function MerlinDashboard() {
         if (evt.stage === "AUDIT_COMPLETE") {
           refreshSubmissions(true);
           refreshAuditInfo();
-        } else if (evt.stage === "AUDIT_DEFERRED" || evt.stage === "AUDIT_SKIPPED") {
+        } else if (["AUDIT_DEFERRED", "AUDIT_SKIPPED", "SORTED"].includes(evt.stage)) {
           refreshSubmissions(); // keep the current selection
           refreshAuditInfo();
         }
@@ -184,7 +184,7 @@ export default function MerlinDashboard() {
     await refreshSubmissions();
   }
 
-  async function changeSubmission(id: string, method: "PATCH" | "DELETE", body?: { archived?: boolean; is_test?: boolean; is_baseline?: boolean }) {
+  async function changeSubmission(id: string, method: "PATCH" | "DELETE", body?: { domain?: string; archived?: boolean; is_test?: boolean; is_baseline?: boolean }) {
     try {
       const res = await fetch(`${API_URL}/api/submissions/${id}`, {
         method,
@@ -343,7 +343,7 @@ export default function MerlinDashboard() {
       <div className="pointer-events-auto relic-panel min-w-0 flex-1 px-4 py-2 flex items-center justify-between gap-4 text-xs">
         <span className="text-slate-300 truncate font-mono">{liveStatus}</span>
         <div className="flex gap-1.5 shrink-0">
-          {(["ALL", "AEROSPACE", "APPAREL"] as const).map((tab) => (
+          {["ALL", ...topics.map((t) => t.id).filter((id) => submissions.some((s) => s.domain === id))].map((tab) => (
             <button
               key={tab}
               onClick={() => setDomainFilter(tab)}
@@ -351,7 +351,7 @@ export default function MerlinDashboard() {
                 domainFilter === tab ? "bg-amber-400 text-slate-950" : "text-slate-400 hover:text-white"
               }`}
             >
-              {tab}
+              {tab === "ALL" ? "All" : topicName(topics, tab)}
             </button>
           ))}
         </div>
@@ -514,8 +514,7 @@ export default function MerlinDashboard() {
                       {item.source_agent}
                     </span>
                     <span className="text-[10px] text-slate-400 flex items-center gap-1">
-                      {item.domain === "AEROSPACE" ? <Rocket className="h-3 w-3 text-cyan-400" /> : <Shirt className="h-3 w-3 text-emerald-400" />}
-                      {item.domain}
+                      {topicName(topics, item.domain)}
                     </span>
                   </div>
                   <p className="text-sm font-medium text-slate-100 line-clamp-1">{item.title}</p>
@@ -556,7 +555,11 @@ export default function MerlinDashboard() {
                 <div>
                   <h2 className="text-base font-bold text-slate-100">{active.title}</h2>
                   <p className="text-xs text-slate-400">
-                    Round Table Member: {active.source_agent} • Division: {active.domain} • ID #{active.id}
+                    Round Table Member: {active.source_agent} • Topic:{" "}
+                    <select aria-label="Topic" value={active.domain} onChange={(e) => changeSubmission(active.id, "PATCH", { domain: e.target.value })} className="bg-transparent border border-slate-700 rounded px-1 text-slate-200">
+                      {[...new Set([...topics.map((t) => t.id), active.domain])].map((id) => <option key={id} value={id} className="bg-slate-900">{topicName(topics, id)}</option>)}
+                    </select>{" "}
+                    • ID #{active.id}
                   </p>
                 </div>
                 <span

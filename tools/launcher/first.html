@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><title>M.E.R.L.I.N.</title>
+<style>
+  html, body { height: 100%; margin: 0; background: #060404; color: #e3bd86; font: 21px/1.4 "Palatino Linotype", Palatino, serif; overflow: hidden; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; }
+  p { position: fixed; left: 0; right: 0; bottom: 34px; margin: 0; text-align: center; }
+</style>
+<canvas></canvas><p role="status">Preparing the hall. This happens once after an update and takes about a minute.</p>
+<script>
+  // Two torches in a dark hall, for the one minute in which the hall itself is not there yet. They burn without a beginning or an end.
+  const c = document.querySelector("canvas"), g = c.getContext("2d"), still = matchMedia("(prefers-reduced-motion: reduce)").matches, sparks = Array.from({ length: 150 }, (_, i) => ({ side: i % 2, at: Math.random(), pace: .5 + Math.random() * .7, off: Math.random() * 2 - 1, size: .5 + Math.random() }));
+  function draw(t) {
+    const w = c.width = innerWidth, h = c.height = innerHeight, r = h * .034; g.globalCompositeOperation = "lighter";
+    for (const s of [0, 1]) { const x = w * (s ? .7 : .3), y = h * .46, f = 1 + .08 * Math.sin(t * 7.3 + s) + .05 * Math.sin(t * 13.1 + s * 2), glow = g.createRadialGradient(x, y, 0, x, y, h * .42 * f); glow.addColorStop(0, "rgba(255,130,40,.26)"); glow.addColorStop(.35, "rgba(190,70,15,.08)"); glow.addColorStop(1, "rgba(0,0,0,0)"); g.fillStyle = glow; g.fillRect(0, 0, w, h); }
+    for (const p of sparks) { const k = (p.at + t * p.pace) % 1, x = w * (p.side ? .7 : .3) + (p.off * (1 - k) * .62 + Math.sin(t * 5 + p.at * 40 + k * 5) * .22 * k) * r, y = h * .47 - k * r * 3.6, q = r * .62 * p.size * (1 - k) + 1, f = g.createRadialGradient(x, y, 0, x, y, q); f.addColorStop(0, `rgba(255,${Math.round(190 - 110 * k)},${Math.round(90 - 70 * k)},${.32 * (1 - k)})`); f.addColorStop(1, "rgba(255,80,10,0)"); g.fillStyle = f; g.fillRect(x - q, y - q, q * 2, q * 2); }
+    if (!still) requestAnimationFrame((m) => draw(m / 1000));
+  }
+  draw(1);
+  const boot = new URLSearchParams(location.search).get("boot");
+  if (boot && boot.startsWith("file:")) setInterval(() => { const s = document.createElement("script"); s.src = boot + "?" + Date.now(); s.onload = () => { document.querySelector("p").textContent = (window.MERLIN && (MERLIN.error || MERLIN.step)) || ""; s.remove(); }; document.head.append(s); }, 1500);
+</script></html>

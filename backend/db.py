@@ -8,6 +8,7 @@ from sqlalchemy import Boolean, Column, DateTime, String, Text, create_engine, t
 from sqlalchemy.orm import declarative_base, sessionmaker
 
 import agents
+import topics
 
 DATABASE_URL = os.getenv("DATABASE_URL", "")
 if not DATABASE_URL:
@@ -28,7 +29,7 @@ class SubmissionRow(Base):
     id = Column(String(32), primary_key=True, index=True)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), index=True)
     source_agent = Column(String(32), nullable=False, index=True)  # an ID from agents.json
-    domain = Column(String(32), nullable=False, index=True)  # AEROSPACE, APPAREL
+    domain = Column(String(32), nullable=False, index=True)  # a topic from topics.json
     title = Column(String(256), nullable=False)
     summary = Column(Text, default="")
     local_visual_notes = Column(Text, default="")
@@ -166,6 +167,54 @@ def init_db():
         conn.execute(
             text("CREATE UNIQUE INDEX IF NOT EXISTS ux_handoffs_run ON handoffs (revision, run_id) WHERE revision IS NOT NULL")
         )
+        _rename_older_topics(conn)
+
+
+def _rename_older_topics(conn) -> None:
+    """Moves everything filed under a name that topics.json lists as older. The old name stays with the entry."""
+    for old, new in topics.OLDER.items():
+        names = {"old": old, "new": new}
+        conn.execute(
+            text(
+                "UPDATE submissions SET domain = :new, context_json = (COALESCE(NULLIF(context_json, ''), '{}')::jsonb "
+                "|| jsonb_build_object('division_by', 'older name', 'older_name', CAST(:old AS text)))::text WHERE domain = :old"
+            ),
+            names,
+        )
+        conn.execute(  # at most one hand-off per topic is active
+            text("UPDATE handoffs SET is_active = FALSE WHERE division = :old AND is_active AND EXISTS (SELECT 1 FROM handoffs h WHERE h.division = :new AND h.is_active)"),
+            names,
+        )
+        conn.execute(text("UPDATE handoffs SET division = :new WHERE division = :old"), names)
+
+
+def list_unsorted(limit: int = 200) -> List[Dict[str, Any]]:
+    """Entries whose topic nobody has really chosen yet, newest first. Tests and baselines stay where they are."""
+    db = SessionLocal()
+    try:
+        by = text("(COALESCE(NULLIF(context_json, ''), '{}')::jsonb ->> 'division_by') IN ('older name', 'keywords')")
+        q = db.query(SubmissionRow).filter(SubmissionRow.is_test.is_(False), SubmissionRow.is_baseline.is_(False), by)
+        return [r.to_dict() for r in q.order_by(SubmissionRow.created_at.desc()).limit(limit).all()]
+    finally:
+        db.close()
+
+
+def set_topic(sub_id: str, topic: str, chosen_by: str) -> Optional[Dict[str, Any]]:
+    """Files an entry under another topic. A baseline that moves to a topic with its own baseline stops being one."""
+    db = SessionLocal()
+    try:
+        row = db.query(SubmissionRow).filter(SubmissionRow.id == sub_id).with_for_update().first()
+        if not row:
+            return None
+        if row.is_baseline and row.domain != topic:
+            row.is_baseline = not db.query(SubmissionRow).filter(SubmissionRow.domain == topic, SubmissionRow.is_baseline.is_(True)).first()
+        row.domain = topic
+        row.context_json = json.dumps({**json.loads(row.context_json or "{}"), "division_by": chosen_by})
+        db.commit()
+        db.refresh(row)
+        return row.to_dict()
+    finally:
+        db.close()
 
 
 def backfill_artifacts(scan) -> int:
@@ -206,7 +255,7 @@ def save_submission(data: Dict[str, Any]) -> Dict[str, Any]:
             row.context_json = json.dumps(data["context"])
 
         row.source_agent = data.get("source_agent", "USER")
-        row.domain = data.get("domain", "AEROSPACE")
+        row.domain = data.get("domain") or topics.DEFAULT
         row.title = data.get("title", "Untitled Submission")
         row.summary = data.get("summary", "")
         row.local_visual_notes = data.get("local_visual_notes", "")
@@ -245,8 +294,8 @@ def list_submissions(
             q = q.filter(SubmissionRow.is_test.is_(True))
         elif not include_test:
             q = q.filter(SubmissionRow.is_test.is_(False))
-        if domain and domain in ("AEROSPACE", "APPAREL"):
-            q = q.filter(SubmissionRow.domain == domain)
+        if topics.resolve(domain):
+            q = q.filter(SubmissionRow.domain == topics.resolve(domain))
         rows = q.order_by(SubmissionRow.created_at.desc()).limit(limit).all()
         return [r.to_dict() for r in rows]
     finally:

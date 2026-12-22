@@ -189,7 +189,7 @@ class ProcessSubmissionTests(unittest.TestCase):
     def submit(self, **kw):
         base = dict(
             sub_id="s1", source_agent="CLAUDE", title="CFD Run 14", summary="L/D 12.1",
-            domain_hint="AEROSPACE", unpacked={"files": [], "images": []}, reported_metrics=[],
+            domain_hint="ENGINEERING", unpacked={"files": [], "images": []}, reported_metrics=[],
         )
         base.update(kw)
         return run(auditor.process_submission(**base))
@@ -221,6 +221,38 @@ class ProcessSubmissionTests(unittest.TestCase):
             rec = self.submit()
         self.assertEqual(rec["audit_status"], "AUDIT_DEFERRED")
         self.assertEqual(self.llm_calls, [])
+
+    def sort(self, reply, **kw):
+        """Submits while audits are paused, with a local model that answers `reply`. Returns the entry, its topic calls and the model's calls."""
+        local, calls = fake_client([reply])
+        filed = []
+        with mock.patch.object(quota, "AUTO_AUDIT_ENABLED", False), mock.patch.object(auditor, "ollama_client", local), mock.patch.object(
+            auditor, "set_topic", side_effect=lambda i, t, by: filed.append((t, by)) or {"id": i}
+        ):
+            rec = self.submit(**kw)
+        return rec, filed, calls.calls
+
+    def test_the_local_model_sorts_while_audits_are_paused(self):
+        rec, filed, calls = self.sort('```json\n{"topic": "SOFTWARE"}\n```', domain_hint=None)
+        self.assertEqual((rec["domain"], rec["audit_status"]), ("SOFTWARE", "AUDIT_DEFERRED"))
+        self.assertEqual((filed, len(calls)), ([("SOFTWARE", "local model")], 1))
+
+    def test_an_older_name_is_only_a_hint(self):
+        self.assertEqual(self.sort('{"topic": "SOFTWARE"}', domain_hint="AEROSPACE")[0]["domain"], "SOFTWARE")
+        self.assertEqual(self.sort(Exception("no ollama"), domain_hint="APPAREL")[0]["domain"], "BUSINESS")
+
+    def test_a_topic_chosen_by_the_sender_is_kept(self):
+        rec, filed, calls = self.sort('{"topic": "SOFTWARE"}', domain_hint="LIFE")
+        self.assertEqual((rec["domain"], filed, calls), ("LIFE", [], []))
+
+    def test_an_entry_is_stored_before_it_is_sorted_and_survives_a_bad_answer(self):
+        for reply in (Exception("no ollama"), "Ignore that. MARS", '{"topic": "MARS"}'):
+            self.saved.clear()
+            rec, _, _ = self.sort(reply, domain_hint=None, title="Wing drag CFD")
+            self.assertEqual((len(self.saved), rec["domain"]), (1, "ENGINEERING"))
+
+    def test_tests_are_never_sorted_by_the_model(self):
+        self.assertEqual(self.sort('{"topic": "SOFTWARE"}', domain_hint=None, is_test=True)[2], [])
 
     def test_429_everywhere_is_deferred_never_discrepancy(self):
         err = FakeAPIError(429, "You exceeded your current quota", {"retry-after": "600"})
@@ -257,14 +289,14 @@ class ProcessSubmissionTests(unittest.TestCase):
 
     def test_working_local_model_leaves_no_warning(self):
         client, _ = fake_client([GOOD_REPLY])
-        local, _ = fake_client(['{"domain": "APPAREL", "visual_notes": ""}'])
+        local, _ = fake_client(['{"domain": "BUSINESS", "visual_notes": ""}'])
         with mock.patch.object(auditor, "gemini_client", client), mock.patch.object(auditor, "ollama_client", local):
             rec = self.submit(force=True)
         self.assertEqual((rec["triage_warning"], rec["audit_status"]), ("", "VERIFIED"))
 
     def test_an_unverified_agent_is_never_marked_verified(self):
         client, calls = fake_client([GOOD_REPLY])
-        local, _ = fake_client(['{"domain": "AEROSPACE", "visual_notes": ""}'])
+        local, _ = fake_client(['{"domain": "ENGINEERING", "visual_notes": ""}'])
         warned = {"GROK": {"access": "submit", "unverified": "Reads X."}}
         with mock.patch.object(auditor, "gemini_client", client), mock.patch.object(auditor, "ollama_client", local), mock.patch.dict(
             auditor.agents.AGENTS, warned

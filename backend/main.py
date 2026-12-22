@@ -10,7 +10,7 @@ from contextlib import asynccontextmanager
 from typing import Any, Dict, List, Literal, Optional, Set, Tuple
 from urllib.parse import urlparse
 
-from fastapi import FastAPI, File, Form, Header, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -20,8 +20,9 @@ import agents
 import handoffs
 import mcp_tools
 import quota
+import topics
 from artifacts import HANDOFF_ROOT, scan_upload_folder
-from auditor import deferred_retry_loop, process_submission, rebuild_unpacked
+from auditor import deferred_retry_loop, process_submission, rebuild_unpacked, sort_later_loop
 from db import (
     archive_bulk,
     backfill_artifacts,
@@ -33,6 +34,7 @@ from db import (
     list_handoffs,
     list_submissions,
     set_flags,
+    set_topic,
     set_handoff_active,
 )
 from guard import ALLOWED_ORIGINS, OriginGuard
@@ -135,11 +137,13 @@ async def lifespan(app: FastAPI):
     github_task = asyncio.create_task(poll_github_repos_loop(trigger_ingest))
     handoff_task = asyncio.create_task(handoffs.watch_handoffs_loop(register_handoff_submission))
     retry_task = asyncio.create_task(deferred_retry_loop(broadcast_event))  # no-op unless MERLIN_AUTO_AUDIT is on
+    sort_task = asyncio.create_task(sort_later_loop())
     yield
     inbox_task.cancel()
     github_task.cancel()
     handoff_task.cancel()
     retry_task.cancel()
+    sort_task.cancel()
 
 
 app = FastAPI(
@@ -192,9 +196,9 @@ def _decode_inline(files: List[InlineFile]) -> List[Tuple[str, bytes]]:
 
 class JsonIngestRequest(BaseModel):
     source_agent: str = Field(default="UNKNOWN", description="An ID from agents.json, e.g. CLAUDE, CHATGPT or USER")
-    title: str = Field(..., description="Short title e.g. 'CFD Run 14 Results' or 'Weekly Apparel Orders + Wing Section B'")
+    title: str = Field(..., description="Short title e.g. 'CFD Run 14 Results' or 'Weekly orders'")
     summary: str = Field(..., description="Finished deliverable summary, findings, and assumptions")
-    domain: Optional[str] = Field(default=None, description="Optional: AEROSPACE or APPAREL (auto-classified if omitted)")
+    domain: Optional[str] = Field(default=None, description=f"Optional: {', '.join(topics.IDS)}. Sorted by the local model if omitted")
     metrics: List[Dict] = Field(default_factory=list, description="List of {label, value, unit} numeric claims")
     is_test: bool = Field(default=False, description="Tag as a test/smoke entry: stored, but never sent to an LLM for audit")
     files: List[InlineFile] = Field(default_factory=list, description="Raw scripts, logs and small text files, sent whole")
@@ -216,7 +220,7 @@ class HandoffArtifact(BaseModel):
 
 
 class HandoffCreateRequest(BaseModel):
-    division: str = Field(..., pattern="^(AEROSPACE|APPAREL)$")
+    division: str = Field(..., max_length=32)
     title: str = Field(..., max_length=256)
     summary: str = ""
     commit_sha: str = Field(..., pattern=r"^[0-9a-fA-F]{7,64}$")
@@ -233,7 +237,15 @@ class HandoffActiveRequest(BaseModel):
     is_active: bool
 
 
+def _topic(name: str) -> str:
+    found = topics.resolve(name)
+    if not found:
+        raise HTTPException(status_code=422, detail=f"The topic must be one of {', '.join(topics.IDS)}")
+    return found
+
+
 class FlagsRequest(BaseModel):
+    domain: Optional[str] = None
     archived: Optional[bool] = None
     is_test: Optional[bool] = None
     is_baseline: Optional[bool] = None
@@ -250,9 +262,9 @@ async def health():
 
 @app.get("/api/submissions")
 async def api_list_submissions(
-    domain: Optional[str] = None, archived: bool = False, include_test: bool = True, only_test: bool = False
+    domain: Optional[str] = None, archived: bool = False, include_test: bool = True, only_test: bool = False, limit: int = Query(40, ge=1, le=500)
 ):
-    return list_submissions(domain=domain, archived=archived, include_test=include_test, only_test=only_test)
+    return list_submissions(domain=domain, limit=limit, archived=archived, include_test=include_test, only_test=only_test)
 
 
 @app.get("/api/submissions/{sub_id}")
@@ -265,6 +277,8 @@ async def api_get_submission(sub_id: str):
 
 @app.patch("/api/submissions/{sub_id}")
 async def api_update_submission(sub_id: str, req: FlagsRequest):
+    if req.domain is not None and not set_topic(sub_id, _topic(req.domain), "you"):
+        raise HTTPException(status_code=404, detail="Submission not found")
     item = set_flags(sub_id, archived=req.archived, is_test=req.is_test, is_baseline=req.is_baseline)
     if not item:
         raise HTTPException(status_code=404, detail="Submission not found")
@@ -322,6 +336,7 @@ async def api_create_handoff(req: HandoffCreateRequest, x_merlin_secret: Optiona
     return create_handoff(
         {
             **req.model_dump(),
+            "division": _topic(req.division),
             "id": uuid.uuid4().hex[:8],
             "commit_sha": req.commit_sha.lower(),
             "manifest_sha256": req.manifest_sha256.lower(),
@@ -340,9 +355,9 @@ async def api_publish_handoff(req: HandoffPublishRequest, x_merlin_secret: Optio
 
 
 @app.get("/api/handoffs")
-async def api_list_handoffs(division: Optional[Literal["AEROSPACE", "APPAREL"]] = None):
+async def api_list_handoffs(division: Optional[str] = None):
     """Every published iteration, newest first."""
-    return list_handoffs(division)
+    return list_handoffs(_topic(division) if division else None)
 
 
 @app.get("/api/handoffs/{handoff_id}/verify")
@@ -495,7 +510,6 @@ async def github_webhook(request: Request):
 
 MCP_PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 MCP_ALLOWED_ORIGIN_HOSTS = {"localhost", "127.0.0.1", "chatgpt.com", "chat.openai.com"}
-MCP_DIVISIONS = ("AEROSPACE", "APPAREL")
 
 
 def _mcp_agent(request: Request) -> str:
@@ -540,8 +554,8 @@ MCP_SUBMIT_TOOL = {
             "summary": {"type": "string", "description": "Concise summary of findings, changes, and assumptions"},
             "division": {
                 "type": "string",
-                "enum": list(MCP_DIVISIONS),
-                "description": "Optional division (auto-classified if omitted)",
+                "enum": list(topics.IDS),
+                "description": "Optional topic. Leave it out unless you are sure: the hub sorts every entry itself",
             },
             "metrics": {
                 "type": "array",
@@ -594,8 +608,8 @@ async def _mcp_submit(msg_id, args: dict, source_agent: str) -> JSONResponse:
         return _mcp_tool_text(msg_id, "'title' and 'summary' are required non-empty strings.", True)
     if division:
         division = str(division).upper()
-        if division not in MCP_DIVISIONS:
-            return _mcp_tool_text(msg_id, f"'division' must be one of {', '.join(MCP_DIVISIONS)}.", True)
+        if not topics.resolve(division):
+            return _mcp_tool_text(msg_id, f"'division' must be one of {', '.join(topics.IDS)}.", True)
     if not isinstance(metrics, list) or not all(
         isinstance(m, dict) and "label" in m and "value" in m for m in metrics
     ):

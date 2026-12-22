@@ -1,7 +1,7 @@
 "use client";
 
 import { Fragment, useMemo, useState } from "react";
-import type { AgentInfo } from "./agents";
+import type { AgentInfo, Look } from "./agents";
 import { statusStyle } from "./status";
 
 // Purely presentational: it renders the submissions it is given and reports clicks.
@@ -20,7 +20,7 @@ const RADIUS = 230; // table radius in px, before the tilt flattens it
 const NODES_PER_SEAT = 4;
 const TILT_DEG = 62;
 
-export interface HudSeat { id: string; name: string; color: string; model?: string }
+export interface HudSeat { id: string; name: string; color: string; look?: Look }
 
 /** One seat per member of the council, and the viewer's own, which also collects entries from everywhere else. */
 export const seatsOf = (agents: AgentInfo[]): HudSeat[] => {

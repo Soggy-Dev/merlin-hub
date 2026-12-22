@@ -29,7 +29,7 @@ export default function Streams({ agents, live, still }: { agents: AgentInfo[] |
 
   useFrame((s, dt) => {
     const L = live.current, u = uniforms, k = still ? 1 : 1 - Math.exp(-Math.min(dt, 0.05) * 2.4);
-    u.uBusy.value += ((L.busy ? 1 : 0) - u.uBusy.value) * k;
+    u.uBusy.value += ((L.busy ? 1 : L.fetching ? 0.7 : 0) - u.uBusy.value) * k;
     u.uWork.value += ((L.worker ? 1 : 0) - u.uWork.value) * k;
     if (!still) u.uTime.value = s.clock.elapsedTime;
     u.uPx.value = gl.domElement.height;

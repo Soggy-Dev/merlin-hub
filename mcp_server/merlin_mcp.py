@@ -96,8 +96,7 @@ TOOLS = [
                 "summary": {"type": "string", "description": "Concise summary of findings, changes, and assumptions"},
                 "domain": {
                     "type": "string",
-                    "enum": ["AEROSPACE", "APPAREL"],
-                    "description": "Optional domain tag (auto-detected if omitted)",
+                    "description": "Optional topic: ENGINEERING, SOFTWARE, BUSINESS, RESEARCH, CREATIVE, LIFE or GENERAL. Leave it out unless you are sure: the hub sorts every entry itself",
                 },
                 "file_paths": {
                     "type": "array",

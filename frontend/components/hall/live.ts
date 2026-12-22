@@ -10,23 +10,28 @@ const WS_URL = process.env.NEXT_PUBLIC_WS_URL || "ws://localhost:8000/ws";
 
 /** What the scene is acting out. Read every frame, so it lives in a ref rather than in state. */
 export interface Live {
-  letters: number; // waiting at the door
+  letters: string[]; // waiting at the door, by who sent them
   busy: boolean; // Merlin is reading or auditing
   worker: Agent | null; // whose entry it is
   burstAt: number; // seconds (performance clock) of the last pulse through the orb
   gulpAt: number; // the same, for a letter going in: a deeper pulse
   gaze: THREE.Vector3 | null; // something everyone looks at: the door, or a letter in flight
-  thanks: Partial<Record<Agent, number>>; // when each member last handed something in, same clock
+  thanks: Partial<Record<Agent, number>>; // when each member's last letter was picked up, same clock
+  poke: Partial<Record<Agent, number>>; // when each was last clicked, same clock
+  spark: { at: number; pos: THREE.Vector3; hue: string; wide: number } | null; // the last shower of sparks
+  burns: ("away" | "back")[]; // scrolls waiting to burn, or to come back
+  fetching: boolean; // something was asked for and has not come yet: the orb's rings turn until it has
+  sorting: boolean; // Gemma is reading an entry to sort it
 }
 export const now = () => performance.now() / 1000;
 
-interface Evt { submission_id: string; agent: string; stage: string; payload?: { title?: string; audit_status?: string; source_agent?: string } | null }
+interface Evt { submission_id: string; agent: string; stage: string; payload?: { title?: string; topic?: string; audit_status?: string; source_agent?: string } | null }
 
 const VERDICT: Record<string, string> = { VERIFIED: "verified", DISCREPANCY_FOUND: "discrepancy found", MISMATCH_DETECTED: "mismatch found", UNVERIFIED: "could not be verified" };
 
 /** Follows the backend's event feed. Add ?rehearse to the address to watch the animations without a real entry. */
 export function useLive(ready: boolean, agents: AgentInfo[] | null) {
-  const live = useRef<Live>({ letters: 0, busy: false, worker: null, burstAt: -99, gulpAt: -99, gaze: null, thanks: {} });
+  const live = useRef<Live>({ letters: [], busy: false, worker: null, burstAt: -99, gulpAt: -99, gaze: null, thanks: {}, poke: {}, spark: null, burns: [], fetching: false, sorting: false });
   const [status, setStatus] = useState("");
   const [news, setNews] = useState(0); // goes up when an entry arrives or its audit ends
 
@@ -36,6 +41,7 @@ export function useLive(ready: boolean, agents: AgentInfo[] | null) {
     const seat = (a?: string): Agent | null => council.find((c) => c.id === a)?.id ?? null;
     const nameOf = (a?: string) => (a === "USER" ? "you" : agents.find((c) => c.id === a)?.name ?? "an unknown sender");
     const known = new Map<string, { title: string; agent: string }>();
+    const came = new Map<string, number>(), filing: ReturnType<typeof setTimeout>[] = [];
     const running = new Map<string, ReturnType<typeof setTimeout>>();
     let clear: ReturnType<typeof setTimeout> | undefined, retry: ReturnType<typeof setTimeout> | undefined, ws: WebSocket | undefined, gone = false;
     const say = (text: string, seconds?: number) => {
@@ -47,11 +53,13 @@ export function useLive(ready: boolean, agents: AgentInfo[] | null) {
       clearTimeout(running.get(id));
       const was = running.delete(id);
       live.current.busy = running.size > 0;
+      if (!running.size) live.current.sorting = false;
       const next = [...running.keys()].pop();
       live.current.worker = next ? seat(known.get(next)?.agent) : null;
       return was;
     };
-    const start = async (id: string) => {
+    const start = async (id: string, sorting: boolean) => {
+      live.current.sorting = sorting;
       clearTimeout(running.get(id));
       running.set(id, setTimeout(() => { finish(id); setStatus(""); }, 10 * 60_000)); // never think forever if the end is missed
       live.current.busy = true;
@@ -63,19 +71,21 @@ export function useLive(ready: boolean, agents: AgentInfo[] | null) {
       }
       if (!running.has(id)) return; // finished while we were asking
       live.current.worker = seat(known.get(id)!.agent);
-      say(`Merlin is reading \u201c${known.get(id)!.title}\u201d`);
+      say(`${live.current.sorting ? "Gemma is sorting" : "Merlin is reading"} \u201c${known.get(id)!.title}\u201d`);
     };
     const on = (e: Evt) => {
       const id = e.submission_id;
       if (e.stage === "INGESTED" || e.stage.startsWith("AUDIT_")) setNews((n) => n + 1);
       if (e.stage === "INGESTED") {
         known.set(id, { title: e.payload?.title ?? "an entry", agent: e.agent });
-        live.current.letters = Math.min(live.current.letters + 1, 3);
-        const from = seat(e.agent);
-        if (from) live.current.thanks[from] = now();
+        came.set(id, now());
+        if (live.current.letters.length < 3) live.current.letters.push(seat(e.agent) ?? "");
         say(`New from ${nameOf(e.agent)}: ${known.get(id)!.title}`, 9);
+      } else if (e.stage === "SORTED") { // often done before the letter has reached the orb, so it is shown after that
+        const title = e.payload?.title ?? "an entry", wait = Math.max(0, (came.get(id) ?? -99) + 9.6 - now()) * 1000;
+        filing.push(setTimeout(() => { live.current.sorting = true; say(`Gemma is filing \u201c${title}\u201d under ${e.payload?.topic}`, 8); }, wait), setTimeout(() => { if (!running.size) live.current.sorting = false; setNews((n) => n + 1); }, wait + 4500));
       } else if (e.stage === "TRIAGING" || e.stage === "TRIAGED" || e.stage === "AUDITING") {
-        void start(id);
+        void start(id, e.stage === "TRIAGING");
       } else if (e.stage.startsWith("AUDIT_")) {
         if (!finish(id)) return; // filed without an audit: the letter is the whole story
         live.current.burstAt = now();
@@ -90,11 +100,11 @@ export function useLive(ready: boolean, agents: AgentInfo[] | null) {
         const only = new URLSearchParams(location.search).get("rehearse")?.toUpperCase();
         const who = seat(only) ?? council[Math.floor(Math.random() * council.length)].id, title = "Rehearsal letter, nothing is saved";
         const step = (s: number, stage: string, payload: Evt["payload"] = { title }) => timers.push(setTimeout(() => on({ submission_id: "rehearsal", agent: who, stage, payload }), s * 1000));
-        step(0, "INGESTED"); step(6.5, "TRIAGING"); step(16, "AUDIT_COMPLETE", { title, audit_status: "" });
-        timers.push(setTimeout(act, 23_000));
+        step(0, "INGESTED"); step(1, "SORTED", { title, topic: "General" }); step(16, "AUDITING"); step(21, "AUDIT_COMPLETE", { title, audit_status: "" });
+        timers.push(setTimeout(act, 28_000));
       };
       timers.push(setTimeout(act, 1500));
-      return () => { timers.forEach(clearTimeout); clearTimeout(clear); running.forEach(clearTimeout); };
+      return () => { timers.forEach(clearTimeout); clearTimeout(clear); filing.forEach(clearTimeout); running.forEach(clearTimeout); };
     }
 
     const connect = () => {
@@ -107,7 +117,7 @@ export function useLive(ready: boolean, agents: AgentInfo[] | null) {
       };
     };
     connect();
-    return () => { gone = true; clearTimeout(retry); clearTimeout(clear); running.forEach(clearTimeout); ws?.close(); };
+    return () => { gone = true; clearTimeout(retry); clearTimeout(clear); filing.forEach(clearTimeout); running.forEach(clearTimeout); ws?.close(); };
   }, [ready, agents]);
 
   return { live, status, news };

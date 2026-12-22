@@ -1,4 +1,4 @@
-"""Web copies of the CC0 Poly Haven textures and the baked light maps.  python tools/blender/pack_textures.py <bake dir>"""
+"""Web copies of the CC0 Poly Haven textures and the baked light maps.  python tools/blender/pack_textures.py <bake dir>   or   --probe <probe.png>"""
 import os, sys
 import numpy as np
 from PIL import Image
@@ -6,6 +6,8 @@ from scipy.ndimage import gaussian_filter
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 OUT = os.path.join(ROOT, "frontend/public/hall"); SRC = os.path.join(ROOT, "design-refs/textures")
 SCALE = 2.0  # LIGHT_SCALE in hall.py and HallModel.tsx
+if "--probe" in sys.argv:  # the file that /hall?probe saves: what polished metal mirrors. It has to stay lossless, because its lower half holds exponents.
+    Image.open(sys.argv[sys.argv.index("--probe") + 1]).convert("RGB").save(os.path.join(OUT, "probe.webp"), lossless=True, method=6); sys.exit()
 for name in ("light_hall", "light_furniture"):
     a = np.load(os.path.join(sys.argv[1], name + ".npy")).astype(np.float32)
     a = np.stack([gaussian_filter(a[..., c], .7) for c in range(3)], -1); v = np.clip(a / SCALE, 0, 1)

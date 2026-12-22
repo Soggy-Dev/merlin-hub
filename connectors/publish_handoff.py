@@ -4,10 +4,10 @@ Publishes one iteration (STEP files + raw scripts + reports) as the active MERLI
 
   # a folder or ZIP exported by ChatGPT:
   python connectors/publish_handoff.py --source C:\\path\\to\\exports\\bracket_rev_a.zip --revision REV-A --run run-01 \\
-      --division AEROSPACE --title "Bracket Rev A" --summary "Three hole patterns"
+      --division ENGINEERING --title "Bracket Rev A" --summary "Three hole patterns"
 
   # files already in handoffs/REV-A/run-01/ :
-  python connectors/publish_handoff.py --revision REV-A --run run-01 --division AEROSPACE --title "Bracket Rev A"
+  python connectors/publish_handoff.py --revision REV-A --run run-01 --division ENGINEERING --title "Bracket Rev A"
 
 An existing run folder is never written over: use a new --run for each iteration.
 The commit defaults to HEAD of the repository given by --repo (this repository if omitted).
@@ -87,7 +87,7 @@ def main():
     p.add_argument("--source", help="Folder or ZIP to copy in. Omit if the files are already in handoffs/<revision>/<run>/")
     p.add_argument("--revision", required=True)
     p.add_argument("--run", required=True, help="Run ID, one per iteration")
-    p.add_argument("--division", choices=["AEROSPACE", "APPAREL"])
+    p.add_argument("--division", help="a topic from frontend/public/topics.json, e.g. ENGINEERING")
     p.add_argument("--title")
     p.add_argument("--summary")
     p.add_argument("--agent", help="Who made it, e.g. CHATGPT (UNKNOWN if omitted)")

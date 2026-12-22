@@ -3,6 +3,7 @@ const nextConfig = {
   distDir: process.env.MERLIN_DIST_DIR || ".next", // the launcher's build has its own folder, so a development server can run beside it
   reactStrictMode: true,
   devIndicators: false,
+  headers: async () => [{ source: "/:path*", headers: [{ key: "Origin-Agent-Cluster", value: "?1" }] }], // a process of its own, so God's Eye View loading inside the hall does not hold it up
   allowedDevOrigins: ["127.0.0.1"], // with localhost, the only pages that may use the development server; other sites are refused
 };
 export default nextConfig;

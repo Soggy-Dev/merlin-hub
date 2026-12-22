@@ -1,0 +1,18 @@
+{
+  "topics": [
+    { "id": "ENGINEERING", "name": "Engineering", "covers": "physical things being designed, analysed or built: aircraft, drones, CAD and STEP files, CFD, structures, electronics, manufacturing",
+      "words": ["cfd", "wing", "airfoil", "drag", "thrust", "propulsion", "rocket", "cad", "step", "gimbal", "fluent", "airframe", "drone", "motor", "battery", "pcb", "structural", "aerospace"] },
+    { "id": "SOFTWARE", "name": "Software", "covers": "computer work: code, commits, bugs, apps, web pages, user interfaces, 3D scenes, servers, databases, security, automations, AI agents, and any plan, prompt or checkpoint for them (M.E.R.L.I.N., its hub, hall, orb and God's Eye View are software)",
+      "words": ["code", "commit", "repo", "bug", "api", "server", "backend", "frontend", "database", "docker", "deploy", "security", "token", "script", "merlin", "website", "gateway", "tunnel", "automation"] },
+    { "id": "BUSINESS", "name": "Business", "covers": "shops, products, orders, stock, prices, customers, marketing, money, contracts and grants",
+      "words": ["shopify", "order", "orders", "store", "checkout", "sku", "margin", "inventory", "price", "customer", "revenue", "invoice", "marketing", "contract", "grant", "shirt", "hoodie", "apparel", "supplier", "catalog"] },
+    { "id": "RESEARCH", "name": "Research", "covers": "news, digests, papers, fact checks, comparisons and explanations of a subject",
+      "words": ["research", "paper", "study", "news", "digest", "survey", "literature", "comparison", "clarification"] },
+    { "id": "CREATIVE", "name": "Creative", "covers": "art, graphic design, photos, video, music, stories and branding made for their own sake",
+      "words": ["logo", "artwork", "illustration", "photo", "video", "music", "lyrics", "story", "brand", "poster"] },
+    { "id": "LIFE", "name": "Life", "covers": "studies, career, travel, health, events and personal plans",
+      "words": ["class", "homework", "exam", "internship", "resume", "travel", "trip", "hike", "recipe", "workout", "health", "appointment"] },
+    { "id": "GENERAL", "name": "General", "covers": "only what fits none of the others", "words": [] }
+  ],
+  "older_names": { "AEROSPACE": "ENGINEERING", "APPAREL": "BUSINESS" }
+}

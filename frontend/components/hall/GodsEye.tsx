@@ -8,8 +8,8 @@ import styles from "@/app/hall/hall.module.css";
 const EYE_ORIGIN = "http://localhost:4173";
 const EYE_URL = `${EYE_ORIGIN}/`;
 
-/** God's Eye View, behind the hall. Nothing is loaded until the first visit; after that it is kept, so going back in is instant. */
-export default function GodsEye({ gate, onLeave }: { gate: Gate; onLeave: () => void }) {
+/** God's Eye View, behind the hall. Nothing is loaded until its node is pointed at for the first time; after that it is kept, so going back in is instant. */
+export default function GodsEye({ gate, wanted, beyond, onLeave }: { gate: Gate; wanted: boolean; beyond: React.RefObject<boolean>; onLeave: () => void }) {
   const [shown, setShown] = useState(false);
   const [state, setState] = useState<"unasked" | "looking" | "up" | "down" | "refused">("unasked");
   const loaded = useRef(false), silence = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -22,9 +22,14 @@ export default function GodsEye({ gate, onLeave }: { gate: Gate; onLeave: () => 
       setState("up");
     } catch { setState("down"); }
   }, []);
-  useEffect(() => { if (gate === "opening" && !loaded.current) void look(); }, [gate, look]);
+  useEffect(() => {
+    if (loaded.current) return;
+    if (gate === "opening") void look();
+    else if (wanted) { const t = setTimeout(() => { if (!loaded.current) void look(); }, 220); return () => clearTimeout(t); }
+  }, [gate, wanted, look]);
+  beyond.current = shown || state === "down" || state === "refused"; // the way through opens on something that can be seen
   useEffect(() => { // Esc belongs to God's Eye View while it has the keyboard; pressed twice quickly it is passed back to us
-    const heard = (e: MessageEvent) => { if (e.origin === EYE_ORIGIN && e.data?.type === "merlin:return") onLeave(); else if (e.origin === EYE_ORIGIN && e.data?.type === "merlin:ready") { clearTimeout(silence.current); setShown(true); } };
+    const heard = (e: MessageEvent) => { if (e.origin === EYE_ORIGIN && e.data?.type === "merlin:return") onLeave(); else if (e.origin === EYE_ORIGIN && e.data?.type === "merlin:shown") { clearTimeout(silence.current); setShown(true); } else if (e.origin === EYE_ORIGIN && e.data?.type === "merlin:ready") { clearTimeout(silence.current); silence.current = setTimeout(() => setShown(true), 25000); } }; // ready: it is alive; shown: its own loading screen is over
     window.addEventListener("message", heard);
     return () => window.removeEventListener("message", heard);
   }, [onLeave]);
@@ -38,15 +43,14 @@ export default function GodsEye({ gate, onLeave }: { gate: Gate; onLeave: () => 
   return (
     <section className={styles.beyond} data-gate={gate} aria-label="God's Eye View" inert={gate !== "open"}>
       {state === "up" && <iframe className={styles.globe} data-shown={shown} onLoad={() => { // a refused frame also "loads", but never says it is ready
-        clearTimeout(silence.current);
-        if (!shown) silence.current = setTimeout(() => { loaded.current = false; setState("refused"); }, 5000);
+        if (!shown && silence.current === undefined) silence.current = setTimeout(() => { loaded.current = false; setState("refused"); }, 5000);
       }} src={EYE_URL} title="God's Eye View" allow="microphone; fullscreen; autoplay; clipboard-write; geolocation" />}
-      {(state === "looking" || (state === "up" && !shown)) && <p className={styles.waiting} role="status"><i aria-hidden="true" />Opening God’s Eye View</p>}
+      {gate !== "shut" && !shown && (state === "looking" || state === "up") && <p className={styles.unseen} role="status">Opening God’s Eye View</p>}
       {(state === "down" || state === "refused") && (
         <div className={styles.notice} role="alert">
           <h2>{state === "down" ? "God’s Eye View isn’t running" : "God’s Eye View won’t open here"}</h2>
-          <p>{state === "down" ? "Start it in a terminal, then try again:" : "It was started without MERLIN’s settings. Stop it, start it like this, then try again:"}</p>
-          <pre>cd C:\path\to\gods-eye-view{"\n"}npx vite --config vite.merlin.config.js</pre>
+          <p>{state === "down" ? "It starts with M.E.R.L.I.N’s desktop icon. You can also start it in a terminal, in its own folder, and then try again:" : "It was started without MERLIN’s settings. Stop it, start it like this in its own folder, then try again:"}</p>
+          <pre>npx vite --config vite.merlin.config.js</pre>
           <button type="button" onClick={look}>Try again</button>
         </div>
       )}

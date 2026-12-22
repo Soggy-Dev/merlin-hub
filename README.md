@@ -58,7 +58,7 @@ python connectors/push_to_merlin.py --agent CODEX --title "Wing Section B Rebuil
 ### 4. GitHub Auto-Sync
 Add your repos to `.env`:
 ```env
-GITHUB_REPOS=yourusername/aerospace-cfd,yourusername/apparel-store
+GITHUB_REPOS=yourusername/first-project,yourusername/second-project
 GITHUB_TOKEN=ghp_optional_for_private_repos
 ```
 M.E.R.L.I.N. automatically ingests new commits and diffs every 60 seconds (or instantly via `POST /api/webhooks/github`; set the webhook's secret on GitHub to `MERLIN_INGEST_SECRET`).
@@ -74,12 +74,12 @@ MIT Licensed. See [CONTRIBUTING.md](CONTRIBUTING.md) to help expand parsers, Rou
 - Browsers: only the pages in `MERLIN_ALLOWED_ORIGINS` (default: ports 3000 and 3100 on localhost) may call the API. Every other website is refused, including one that points its own name at 127.0.0.1.
 - Adding an entry needs `X-Merlin-Secret: <MERLIN_INGEST_SECRET>`. The scripts here read it from `.env`; the dashboard asks for it on the first upload and keeps it in that browser. Files dropped in `inbox/` or `handoffs/` need no secret, only access to those folders.
 - Reading, archiving, tagging and auditing from this computer need no secret.
-- If the local model fails, the entry says so and shows that its division was picked by keywords.
-- The 3D hall runs with `npm run hall` in `frontend/` (http://localhost:3100/hall) or at http://localhost:3000/hall.
+- If the local model fails during an audit, the entry says so and shows that its topic was picked by keywords.
+- The 3D hall runs from its desktop icon (see below), with `npm run hall` in `frontend/` (http://localhost:3100/hall) or at http://localhost:3000/hall.
 
 ## Audit gating and quota handling
 
-- `MERLIN_AUTO_AUDIT` (default `false`): while off, new submissions are stored as `AUDIT_DEFERRED` and **no LLM is called**. Use **Run audit** on one entry, or set it to `true`.
+- `MERLIN_AUTO_AUDIT` (default `false`): while off, new submissions are stored as `AUDIT_DEFERRED` and **not audited**. Only the local model sorts them by topic, at no cost. Use **Run audit** on one entry, or set it to `true`.
 - Test/smoke entries (`is_test: true`, or a `[TEST]` / `[SMOKE]` / "smoke test" title) and duplicate re-submissions are stored as `AUDIT_SKIPPED` and never audited automatically. Duplicates are archived.
 - HTTP 429 / `RESOURCE_EXHAUSTED` and provider 5xx outages become `AUDIT_DEFERRED`, never `DISCREPANCY_FOUND`. At most one short Retry-After wait per model, then the next model in `GEMINI_FALLBACK_MODELS` is tried. `MODEL_DAILY_CAPS` stops a model before its daily limit.
 - Fallback models get text-only prompts; images stay stored as artifacts and are listed by name/URL.
@@ -87,12 +87,37 @@ MIT Licensed. See [CONTRIBUTING.md](CONTRIBUTING.md) to help expand parsers, Rou
 - `GET /api/audit/status` shows gating and per-model usage. `POST /api/submissions/{id}/audit` runs one audit on demand.
 - Backend tests: `docker compose exec backend python -m unittest discover -s tests -v`
 
+## Desktop icon (Windows)
+
+`powershell -ExecutionPolicy Bypass -File tools\launcher\install.ps1` puts two icons on the desktop.
+
+- **M.E.R.L.I.N** starts what is not running yet (Docker Desktop, the database and backend, the hall's production build, God's Eye View) and opens the hall in an Edge window with a profile of its own. On mains power that window uses the fast graphics chip, on battery the frugal one; this is decided when it opens.
+- **Stop M.E.R.L.I.N** closes the window and stops all of it, the tunnel included. Entries are kept and Docker Desktop stays open.
+- The icon does not start the tunnel. Remote agents need `docker compose --profile tunnel up -d`.
+- God's Eye View is looked for in `../gods-eye-view`, or in `MERLIN_GODS_EYE_DIR` from `.env`. Without it the hall opens all the same.
+- After an update the hall is built once, which takes about a minute. Logs are in `%LOCALAPPDATA%\MERLIN`.
+
+## The hall
+
+- `/hall?opening` plays the long opening again, `/hall?rehearse` (or `?rehearse=GEMINI`) plays the arrival of a letter; nothing is saved.
+- The boards at the back show real entries only. The orb holds one node per topic in use.
+- An aircraft on the table: set `MERLIN_CAD` in `.env` to a pattern such as `C:\path\to\cad\**\*.step`, make an environment with `python -m venv local/cadenv` and `local/cadenv/Scripts/pip install -r tools/drone/requirements.txt`, then run `local/cadenv/Scripts/python tools/drone/update.py`. It takes the newest file, splits it into parts and keeps the result in `local/`, which Git ignores.
+- After changing the hall's lighting or materials, `tools/blender/` bakes them again; `/hall?probe` saves the picture that metal reflects (`pack_textures.py --probe`).
+
+## Topics
+
+`frontend/public/topics.json` lists what an entry can be about. Every new entry is stored first and then read by the local model (`LOCAL_VISION_MODEL` in Ollama), which files it under one of them. If Ollama is not running, keywords decide and the model catches up later.
+
+- To change the list, edit the file and run `docker compose up -d --force-recreate backend frontend`. `covers` is what the model reads; `words` are only for the keywords. The last topic takes whatever fits none of the others.
+- When you rename a topic, add the old name under `older_names`: entries move over and are sorted again.
+- A wrong one can be corrected on the dashboard, next to the entry's title. `MERLIN_LOCAL_SORT=false` turns the model off.
+
 ## Adding an agent
 
 `frontend/public/agents.json` is the one list of who sits at the Round Table. Both pages, the backend and the local tools read it.
 
 1. Add a line: `{ "id": "NEWBIE", "name": "Newbie", "color": "#66ccff", "model": "guest", "access": "submit" }`
-   - `model`: a file in `frontend/public/models/` without `.glb`. `guest` is a hooded stand-in in the agent's color; `none` keeps the agent out of the hall.
+   - `model`: `guest`, the blank hooded figure in the agent's color; `none` keeps the agent out of the hall. For a character of its own, see below.
    - `chair` (optional): 0 to 5, from your left. Chairs 0 and 1, 2 and 3, 4 and 5 stand together. Without one the agent stands between the chairs.
    - `place`: `table` (optional) makes the model an object on the table instead of a member, as GitHub's ledger is.
    - `access`: `full` (submit and read), `submit` (submit only), `read` (read only) or `local` (no token; it submits from this computer).
@@ -101,6 +126,16 @@ MIT Licensed. See [CONTRIBUTING.md](CONTRIBUTING.md) to help expand parsers, Rou
 3. `docker compose --profile tunnel up -d --force-recreate backend frontend mcp-gateway`, then `python tools/agents.py copy NEWBIE` puts its connector URL on the clipboard.
 
 `python tools/agents.py check` shows whether every remote agent has its own token. Nothing here ever prints one.
+
+## Making a character
+
+Every agent starts as the same blank figure, so that everyone can make their own. Put `<agent id in small letters>.glb` in `frontend/public/models/mine/` and reload the page. That folder is ignored by Git. `gemma.glb` is Gemma, who writes the boards.
+
+- Shape: metres, facing +Z, origin on the floor under the chair. The seat is at 0.60, the table top at 0.80 with its edge at z = 0.55. Draco compression is fine; keep it under about 100,000 triangles.
+- Named parts, each with its origin at the joint. `Body` is required. `Head`, `Eyes`, `ArmL` and `ArmR` move if they are there. A full figure adds `Chest`, `Mark`, `ForeL`, `ForeR`, `HandL` and `HandR`, and may hold a `Scythe`, `Staff` or `Flag`.
+- Materials named `tint`, `tinttrim` and `tintglow` take the agent's color.
+- `<same name>.json` (optional): `move` when clicked (`nod`, `hops`, `hammer`, `typing`, `scythe`, `staff`, `float`), `height` of the name in metres, `rim` light for dark cloth (0 to 0.4), `accent` and `rainbow` for the mark.
+- With Blender: `guest()` in `tools/blender/characters.py` is the example. Write your own functions in `local/characters.py`, list their names in `OWN`, and run `blender -b -P tools/blender/characters.py -- <folder for previews> <name>`.
 
 ## Remote agents (MCP through the tunnel)
 
@@ -118,7 +153,7 @@ The tunnel is a named Cloudflare tunnel: `docker compose --profile tunnel up -d`
 For a throwaway ngrok URL instead: `ngrok http 8080` (needs the gateway port published), then use `https://<ngrok-host>/mcp/<token>`.
 
 Register a hand-off whose files live elsewhere (local only, needs `X-Merlin-Secret`; for files on this PC use **Publishing hand-offs** below):
-`curl -X POST localhost:8000/api/handoffs -H "X-Merlin-Secret: $MERLIN_INGEST_SECRET" -H "Content-Type: application/json" -d '{"division":"AEROSPACE","title":"...","commit_sha":"<sha>","manifest_sha256":"<64 hex>","artifacts":[{"name":"a.step","sha256":"<64 hex>","size_bytes":1,"uri":"/uploads/..."}]}'`
+`curl -X POST localhost:8000/api/handoffs -H "X-Merlin-Secret: $MERLIN_INGEST_SECRET" -H "Content-Type: application/json" -d '{"division":"ENGINEERING","title":"...","commit_sha":"<sha>","manifest_sha256":"<64 hex>","artifacts":[{"name":"a.step","sha256":"<64 hex>","size_bytes":1,"uri":"/uploads/..."}]}'`
 
 Check from a terminal: `curl -X POST <url> -H "Content-Type: application/json" -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'`
 
@@ -129,14 +164,14 @@ Each iteration is one folder, `handoffs/<revision>/<run_id>/`. Publishing hashes
 
 **From an exported folder or ZIP** (copies it in, fills in the git commit, publishes):
 ```powershell
-python connectors/publish_handoff.py --source C:\path\to\exports\bracket_rev_a.zip --revision REV-A --run run-01 --division AEROSPACE --title "Bracket Rev A" --script bracket.step=scripts/bracket.py
+python connectors/publish_handoff.py --source C:\path\to\exports\bracket_rev_a.zip --revision REV-A --run run-01 --division ENGINEERING --title "Bracket Rev A" --script bracket.step=scripts/bracket.py
 ```
 
 **Drop zone**: copy or sync files into `handoffs/<revision>/<run_id>/` and add `handoff.json` last, or drop
 `handoffs/<revision>/<run_id>.zip` containing one. The backend publishes it once the folder stops changing, and writes the
 outcome to `_status.json`. Minimum `handoff.json`:
 ```json
-{"division": "AEROSPACE", "title": "Bracket Rev A", "commit_sha": "<git commit>", "files": ["bracket.step", "scripts/bracket.py"]}
+{"division": "ENGINEERING", "title": "Bracket Rev A", "commit_sha": "<git commit>", "files": ["bracket.step", "scripts/bracket.py"]}
 ```
 - List every expected file in `files`; if one is missing, empty, or has a different `sha256`, nothing is published.
 - A file kept in a GitHub release or LFS is listed with an `https` `uri`, `sha256` and `size_bytes`. It is recorded, not downloaded.
@@ -147,7 +182,7 @@ outcome to `_status.json`. Minimum `handoff.json`:
 | Endpoint | Does |
 |---|---|
 | `POST /api/handoffs/publish` `{"revision","run_id"}` | publish a run folder (needs `X-Merlin-Secret`) |
-| `GET /api/handoffs?division=AEROSPACE` | all iterations, newest first |
+| `GET /api/handoffs?division=ENGINEERING` | all iterations, newest first |
 | `GET /api/handoffs/{id}/verify` | re-hash the files and manifest |
 | `PATCH /api/handoffs/{id}` `{"is_active": true}` | go back to an earlier hand-off, or withdraw with `false` (needs `X-Merlin-Secret`) |
 

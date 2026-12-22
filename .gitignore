@@ -30,7 +30,22 @@ test-results/
 playwright-report/
 .playwright-mcp/
 
+# Your own characters: the repository ships one blank figure for every agent
+frontend/public/models/mine/*
+!frontend/public/models/mine/README.md
+# Any other model is refused too, wherever a tool may put it: only these four belong to the project
+frontend/public/models/*.glb
+!frontend/public/models/guest.glb
+!frontend/public/models/hall.glb
+!frontend/public/models/ledger.glb
+!frontend/public/models/letter.glb
+*.blend
+*.blend1
+*.gltf
+recordings/
+
 # Local runtime data
+local/
 inbox/*
 !inbox/.gitkeep
 uploads/*

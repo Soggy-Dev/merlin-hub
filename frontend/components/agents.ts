@@ -2,13 +2,26 @@
 
 import { useEffect, useState } from "react";
 
+/** A character of the owner's own, from public/models/mine. Everything but the file is optional. */
+export interface Look {
+  url: string;
+  move?: string; // what it does when clicked: scythe, typing, hops, hammer, staff, float or nod
+  height?: number; // metres from the floor to its name
+  rim?: number; // light along its edges, 0 to 0.4, for dark cloth
+  accent?: number; // how much of the cool light its pale parts take, 0 to 1
+  rainbow?: boolean; // the mark runs from blue to rose
+}
+export const BLANK: Look = { url: "/models/guest.glb" };
+
 /** One member of the Round Table, from public/agents.json. See "Adding an agent" in README.md. */
 export interface AgentInfo {
   id: string;
   name: string;
   color: string;
-  /** File in public/models without .glb. "guest" is the hooded stand-in, tinted with the agent's color; "none" keeps them out of the hall. */
+  /** File in public/models without .glb. "guest" is the blank hooded figure, tinted with the agent's color; "none" keeps them out of the hall. */
   model: string;
+  /** Filled in here: their own character if there is one, otherwise `model`. */
+  look: Look;
   access: "full" | "submit" | "read" | "local";
   /** Which of the hall's six chairs is theirs, from the viewer's left; 0 and 1, 2 and 3, 4 and 5 sit together. Without one they stand between the chairs. */
   chair?: number;
@@ -16,9 +29,19 @@ export interface AgentInfo {
   place?: "table";
 }
 
+let looks: Promise<Record<string, Look>> | null = null;
+const fetchLooks = () => (looks ??= fetch("/hall/characters").then((r) => (r.ok ? r.json() : {}) as Promise<Record<string, Look>>).catch((): Record<string, Look> => ({})));
+/** The character of someone who is not on the list of agents (Gemma), or null while it is being looked up. */
+export function useLook(name: string): Look | null {
+  const [look, setLook] = useState<Look | null>(null);
+  useEffect(() => { let gone = false; void fetchLooks().then((l) => !gone && setLook(l[name] ?? BLANK)); return () => { gone = true; }; }, [name]);
+  return look;
+}
+
 let list: Promise<AgentInfo[]> | null = null;
 const fetchAgents = () =>
-  (list ??= fetch("/agents.json").then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status))))).then((j) => j.agents as AgentInfo[]).catch((e) => { list = null; throw e; }));
+  (list ??= Promise.all([fetch("/agents.json").then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status))))), fetchLooks()]).then(([j, looks]) =>
+    (j.agents as AgentInfo[]).map((a) => ({ ...a, look: (a.model !== "none" && looks[a.id.toLowerCase()]) || { url: `/models/${a.model}.glb` } }))).catch((e) => { list = null; throw e; }));
 
 /** The members, or null while they are being read. An unreadable list gives an empty table rather than a broken page. */
 export function useAgents(): AgentInfo[] | null {

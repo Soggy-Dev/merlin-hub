@@ -6,21 +6,43 @@ import { useCallback, useEffect, useState } from "react";
 const KEY = "merlin-muted";
 let ctx: AudioContext | null = null, out: GainNode | null = null, noise: AudioBuffer | null = null, muted = false;
 
-/** Twelve seconds of a low fire: a soft rumble, and crackles at uneven moments. Its end runs into its start. */
-function fireBuffer(c: AudioContext) {
-  const n = c.sampleRate * 12, over = c.sampleRate, b = c.createBuffer(2, n, c.sampleRate);
+/** Twelve seconds of a low fire: a soft rumble, and crackles at uneven moments. Its end runs into its start. Made in small steps, because all at once it holds up the picture for a fifth of a second. */
+function* fireBuffer(): Generator<undefined, AudioBuffer> {
+  const rate = 48000, n = rate * 12, over = rate, b = new AudioBuffer({ numberOfChannels: 2, length: n, sampleRate: rate }), pause = (i: number) => i % 24000 === 23999;
   for (let ch = 0; ch < 2; ch++) {
     const d = b.getChannelData(ch), raw = new Float32Array(n + over);
     let low = 0;
-    for (let i = 0; i < raw.length; i++) { low = low * 0.985 + (Math.random() * 2 - 1) * 0.015; raw[i] = low * 1.5 * (0.8 + 0.2 * Math.sin((i / n) * Math.PI * 6 + ch)); }
-    for (let i = 0; i < n; i++) d[i] = i < over ? raw[i] * (i / over) + raw[n + i] * (1 - i / over) : raw[i];
+    for (let i = 0; i < raw.length; i++) { low = low * 0.985 + (Math.random() * 2 - 1) * 0.015; raw[i] = low * 1.5 * (0.8 + 0.2 * Math.sin((i / n) * Math.PI * 6 + ch)); if (pause(i)) yield; }
+    for (let i = 0; i < n; i++) { d[i] = i < over ? raw[i] * (i / over) + raw[n + i] * (1 - i / over) : raw[i]; if (pause(i)) yield; }
     for (let k = 0; k < 74; k++) {
       const at = Math.floor(Math.random() * (n - 4000)), len = 60 + Math.random() ** 2 * 900, loud = 0.05 + 0.5 * Math.random() ** 4;
       let prev = 0;
       for (let i = 0; i < len * 4; i++) { const w = Math.random() * 2 - 1, hp = w - prev * 0.6; prev = w; d[at + i] += hp * loud * Math.exp(-i / len); }
+      if (k % 8 === 7) yield;
     }
   }
   return b;
+}
+
+let making = false;
+/** Prepares the fire while the hall opens; it starts to burn as soon as it is ready and sound is allowed. */
+function kindle() {
+  if (noise || making) return;
+  making = true;
+  const steps = fireBuffer(), step = () => { const s = steps.next(); if (!s.done) { setTimeout(step, 6); return; } noise = s.value; making = false; burn(); };
+  setTimeout(step, 300);
+}
+let burning = false;
+function burn() {
+  if (!ctx || !out || !noise || burning) return;
+  burning = true;
+  const fire = ctx.createBufferSource(), level = ctx.createGain(), soften = ctx.createBiquadFilter();
+  fire.buffer = noise; fire.loop = true;
+  soften.type = "lowpass"; soften.frequency.value = 5200;
+  level.gain.setValueAtTime(0, ctx.currentTime);
+  level.gain.linearRampToValueAtTime(0.2, ctx.currentTime + 3);
+  fire.connect(soften).connect(level).connect(out);
+  fire.start();
 }
 
 function wake() {
@@ -29,19 +51,12 @@ function wake() {
     out = ctx.createGain();
     out.gain.value = muted ? 0 : 1;
     out.connect(ctx.destination);
-    noise = fireBuffer(ctx);
-    const fire = ctx.createBufferSource(), level = ctx.createGain(), soften = ctx.createBiquadFilter();
-    fire.buffer = noise; fire.loop = true;
-    soften.type = "lowpass"; soften.frequency.value = 5200;
-    level.gain.setValueAtTime(0, ctx.currentTime);
-    level.gain.linearRampToValueAtTime(0.2, ctx.currentTime + 3);
-    fire.connect(soften).connect(level).connect(out);
-    fire.start();
+    burn();
   }
   if (!document.hidden) void ctx.resume();
 }
 
-const ready = () => (ctx && out && ctx.state === "running" ? { c: ctx, o: out, t: ctx.currentTime } : null);
+const ready = () => (ctx && out && noise && ctx.state === "running" ? { c: ctx, o: out, t: ctx.currentTime } : null);
 function tone(from: number, to: number, peak: number, seconds: number, delay = 0, attack = 0.004) {
   const r = ready();
   if (!r) return;
@@ -55,10 +70,37 @@ function tone(from: number, to: number, peak: number, seconds: number, delay = 0
   osc.start(t);
   osc.stop(t + seconds + 0.02);
 }
+function hiss(seconds: number, pitch: number, peak: number) {
+  const r = ready();
+  if (!r || !noise) return;
+  const s = r.c.createBufferSource(), f = r.c.createBiquadFilter(), v = r.c.createGain();
+  s.buffer = noise; s.playbackRate.value = 3; f.type = "bandpass"; f.frequency.value = pitch; f.Q.value = 0.7;
+  v.gain.setValueAtTime(peak * 2.4, r.t); v.gain.exponentialRampToValueAtTime(0.0001, r.t + seconds);
+  s.connect(f).connect(v).connect(r.o); s.start(r.t, Math.random() * 8, seconds * 4);
+}
 /** Three knuckles on oak. */
 export const knock = (at: number[]) => at.forEach((k) => [[96, 0.26, 0.16], [173, 0.14, 0.09], [410, 0.04, 0.03]].forEach(([f, g, d]) => tone(f * 1.25, f, g, d, k)));
-/** The door falling shut. */
-export const thud = () => { tone(92, 44, 0.3, 0.42); tone(190, 110, 0.08, 0.12); };
+/** The door slammed: a deep blow, the boards, and the iron on them. */
+export const slam = () => { tone(88, 38, 0.5, 0.6); tone(170, 92, 0.2, 0.2); tone(420, 300, 0.05, 0.09); hiss(0.12, 700, 0.5); tone(1240, 1180, 0.012, 0.3, 0.02); };
+/** Something heavy set down. */
+export const thump = (delay = 0) => { tone(104, 52, 0.24, 0.3, delay); tone(230, 150, 0.05, 0.09, delay); };
+/** Paper on stone. */
+export const slap = (hard: number) => { hiss(0.07, 2600, 0.5 * hard); tone(210, 120, 0.05 * hard, 0.07); };
+/** Parchment catching fire. */
+export function blaze(seconds: number) {
+  const r = ready();
+  if (!r || !noise) return;
+  const s = r.c.createBufferSource(), f = r.c.createBiquadFilter(), v = r.c.createGain();
+  s.buffer = noise; s.playbackRate.value = 1.7; f.type = "lowpass"; f.frequency.setValueAtTime(300, r.t); f.frequency.exponentialRampToValueAtTime(3200, r.t + 0.22); f.frequency.exponentialRampToValueAtTime(700, r.t + seconds);
+  v.gain.setValueAtTime(0.0001, r.t); v.gain.exponentialRampToValueAtTime(1.5, r.t + 0.12); v.gain.exponentialRampToValueAtTime(0.0001, r.t + seconds);
+  s.connect(f).connect(v).connect(r.o); s.start(r.t, Math.random() * 6, seconds * 2);
+}
+/** Hammer on iron. */
+export const clink = (delay = 0) => [[2140, 0.05, 0.5], [3370, 0.028, 0.36], [5120, 0.012, 0.2]].forEach(([f, g, d]) => tone(f, f, g, d, delay, 0.002));
+/** Light gathering. */
+export const shimmer = () => [523, 659, 784, 1047, 1319].forEach((f, i) => tone(f, f * 1.004, 0.022, 1.1, i * 0.09, 0.05));
+/** Keys. */
+export const tick = (delay = 0) => tone(1500, 900, 0.022, 0.03, delay, 0.001);
 /** The orb taking the letter in: a low bell with a few high partials. */
 export const chime = () => [[196, 0.13, 2.4], [392, 0.07, 1.9], [587, 0.045, 1.6], [988, 0.02, 1.1]].forEach(([f, g, d], i) => tone(f, f, g, d, i * 0.03, 0.012));
 /** Air rushing past, rising and then falling. */
@@ -84,6 +126,8 @@ export function useSound() {
   useEffect(() => {
     try { muted = localStorage.getItem(KEY) === "1"; } catch { /* storage is blocked: start with sound */ }
     setOff(muted);
+    kindle();
+    if (matchMedia("(display-mode: standalone)").matches) wake(); // the desktop window may play from the start
     const hidden = () => { if (ctx) void (document.hidden ? ctx.suspend() : ctx.resume()); };
     window.addEventListener("pointerdown", wake);
     window.addEventListener("keydown", wake);
@@ -93,7 +137,7 @@ export function useSound() {
       window.removeEventListener("keydown", wake);
       document.removeEventListener("visibilitychange", hidden);
       void ctx?.close();
-      ctx = out = noise = null;
+      ctx = out = null; burning = false;
     };
   }, []);
   const toggle = useCallback(() => {

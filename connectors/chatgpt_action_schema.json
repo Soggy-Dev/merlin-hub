@@ -37,8 +37,8 @@
                   },
                   "domain": {
                     "type": "string",
-                    "enum": ["AEROSPACE", "APPAREL"],
-                    "description": "Optional domain tag"
+                    "enum": ["ENGINEERING", "SOFTWARE", "BUSINESS", "RESEARCH", "CREATIVE", "LIFE", "GENERAL"],
+                    "description": "Optional topic. Leave it out unless you are sure: the hub sorts every entry itself"
                   },
                   "files": {
                     "type": "array",

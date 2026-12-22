@@ -25,6 +25,7 @@ export function merlinFramingPlugin() {
       server.middlewares.use((req, res, next) => {
         if (!isAppDocument(req.url)) return next();
         const setHeader = res.setHeader.bind(res);
+        setHeader('Origin-Agent-Cluster', '?1'); // a process of its own, so that loading it does not hold up the hall
         res.setHeader = (name, value) => {
           const key = String(name).toLowerCase();
           if (key === 'x-frame-options') return res;

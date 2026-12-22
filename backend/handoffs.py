@@ -4,7 +4,7 @@ A bundle is a folder, handoffs/<revision>/<run_id>/, holding the STEP files, raw
 plus a handoff.json describing it:
 
   {
-    "division": "AEROSPACE",            required
+    "division": "ENGINEERING",          required, a topic from topics.json
     "title": "Bracket Rev A",           required
     "commit_sha": "<git commit>",       required (connectors/publish_handoff.py fills it in from git)
     "summary": "...", "source_agent": "CHATGPT", "iteration_id": "...", "is_test": false,
@@ -25,10 +25,10 @@ import uuid
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
 import db
+import topics
 from artifacts import HANDOFF_ROOT, describe, extract_zip, kind_of, path_for, sha256_file, uri_for
 
 SCHEMA = "merlin.handoff/1"
-DIVISIONS = ("AEROSPACE", "APPAREL")
 SLUG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 HEX64 = re.compile(r"^[0-9a-fA-F]{64}$")
 COMMIT = re.compile(r"^[0-9a-fA-F]{7,64}$")
@@ -87,8 +87,10 @@ def read_meta(folder: str) -> Dict[str, Any]:
         raise HandoffError(f"{META} is not readable JSON: {exc}")
     if not isinstance(meta, dict):
         raise HandoffError(f"{META} must be a JSON object.")
-    if meta.get("division") not in DIVISIONS:
-        raise HandoffError(f"{META}: 'division' must be AEROSPACE or APPAREL.")
+    topic = topics.resolve(meta["division"]) if isinstance(meta.get("division"), str) else None
+    if not topic:
+        raise HandoffError(f"{META}: 'division' must be one of {', '.join(topics.IDS)}.")
+    meta["division"] = topic
     if not isinstance(meta.get("title"), str) or not 0 < len(meta["title"].strip()) <= 256:
         raise HandoffError(f"{META}: 'title' is required (max 256 characters).")
     if not isinstance(meta.get("commit_sha"), str) or not COMMIT.match(meta["commit_sha"]):

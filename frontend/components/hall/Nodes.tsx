@@ -13,7 +13,7 @@ const UP = new THREE.Vector3(0, 1, 0);
 
 function Node({ node, index, hot, still, turn, button, eye }: { node: OrbNode; index: number; hot: boolean; still: boolean; turn: React.RefObject<{ yaw: number; pitch: number }>; button: (id: string) => HTMLElement | null | undefined; eye: React.RefObject<THREE.Vector3> }) {
   const group = useRef<THREE.Group>(null), thread = useRef<THREE.Mesh>(null), globe = useRef<THREE.Mesh>(null);
-  const u = useMemo(() => ({ uTime: { value: 0 }, uIn: { value: 0 }, uHot: { value: 0 }, uSeed: { value: index * 0.37 }, uTone: { value: new THREE.Vector3(...node.tone) }, uBig: { value: node.kind === "division" ? 1 : 0 } }), [node.id, index]); // eslint-disable-line react-hooks/exhaustive-deps
+  const u = useMemo(() => ({ uTime: { value: 0 }, uIn: { value: 0 }, uHot: { value: 0 }, uSeed: { value: index * 0.37 }, uTone: { value: new THREE.Vector3(...node.tone) }, uBig: { value: node.kind === "topic" ? 1 : 0 } }), [node.id, index]); // eslint-disable-line react-hooks/exhaustive-deps
   const home = useMemo(() => new THREE.Vector3(...node.at).multiplyScalar(R), [node]);
   const v = useMemo(() => ({ p: new THREE.Vector3(), e: new THREE.Euler(), q: new THREE.Quaternion() }), []);
   const born = useRef<number | null>(null);
