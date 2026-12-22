@@ -7,6 +7,8 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy import Boolean, Column, DateTime, String, Text, create_engine, text
 from sqlalchemy.orm import declarative_base, sessionmaker
 
+import agents
+
 DATABASE_URL = os.getenv("DATABASE_URL", "")
 if not DATABASE_URL:
     raise RuntimeError("DATABASE_URL is not set. docker-compose.yml builds it from POSTGRES_PASSWORD in .env.")
@@ -25,12 +27,13 @@ class SubmissionRow(Base):
 
     id = Column(String(32), primary_key=True, index=True)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), index=True)
-    source_agent = Column(String(32), nullable=False, index=True)  # CLAUDE, CHATGPT, CODEX, GITHUB, INBOX, USER
+    source_agent = Column(String(32), nullable=False, index=True)  # an ID from agents.json
     domain = Column(String(32), nullable=False, index=True)  # AEROSPACE, APPAREL
     title = Column(String(256), nullable=False)
     summary = Column(Text, default="")
     local_visual_notes = Column(Text, default="")
     triage_warning = Column(Text, default="")  # set when the local model failed and keywords were used instead
+    source_notice = Column(Text, default="")  # why everything in this entry is unverified, e.g. its agent reads posts on X
     audit_status = Column(String(32), default="PENDING")  # VERIFIED, MISMATCH_DETECTED, DISCREPANCY_FOUND, PENDING
     executive_summary = Column(Text, default="")
     metrics_json = Column(Text, default="[]")
@@ -58,6 +61,7 @@ class SubmissionRow(Base):
             "summary": self.summary,
             "local_visual_notes": self.local_visual_notes,
             "triage_warning": self.triage_warning or "",
+            "source_notice": self.source_notice or "",
             "audit_status": self.audit_status,
             "executive_summary": self.executive_summary,
             "metrics": json.loads(self.metrics_json or "[]"),
@@ -135,6 +139,7 @@ def init_db():
         conn.execute(text("ALTER TABLE submissions ADD COLUMN IF NOT EXISTS content_hash VARCHAR(64)"))
         conn.execute(text("ALTER TABLE submissions ADD COLUMN IF NOT EXISTS context_json TEXT DEFAULT '{}'"))
         conn.execute(text("ALTER TABLE submissions ADD COLUMN IF NOT EXISTS triage_warning TEXT DEFAULT ''"))
+        conn.execute(text("ALTER TABLE submissions ADD COLUMN IF NOT EXISTS source_notice TEXT DEFAULT ''"))
         conn.execute(text("CREATE INDEX IF NOT EXISTS ix_submissions_content_hash ON submissions (content_hash)"))
         conn.execute(text("ALTER TABLE submissions ADD COLUMN IF NOT EXISTS artifacts_json TEXT DEFAULT '[]'"))
         for column, kind in (
@@ -192,6 +197,7 @@ def save_submission(data: Dict[str, Any]) -> Dict[str, Any]:
                 id=data["id"],
                 is_test=bool(data.get("is_test")) or looks_like_test(data.get("title", "")),
                 archived=bool(data.get("archived")),
+                source_notice=agents.notice(data.get("source_agent", "")),  # stays with the entry if the list changes later
             )
             db.add(row)
         if data.get("content_hash"):
@@ -298,6 +304,7 @@ def _compact(r: "SubmissionRow", role: str) -> Dict[str, Any]:
         "source_agent": r.source_agent,
         "title": r.title,
         "audit_status": r.audit_status,
+        "source_notice": r.source_notice or "",
         "summary": (r.summary or "")[:400],
         "metrics": json.loads(r.metrics_json or "[]"),
     }

@@ -75,7 +75,7 @@ class AccessTests(unittest.TestCase):
             for headers in ({}, {"X-Merlin-Secret": "wrong"}, {"Origin": HALL}):
                 self.assertEqual(self.client.post(path, headers=headers, **body).status_code, 401, (path, headers))
             self.assertEqual(self.added, [])
-            self.assertEqual(self.client.post(path, headers={"X-Merlin-Secret": SECRET}, **body).status_code, 200, path)
+            self.assertEqual(self.client.post(path, headers={"X-Merlin-Secret": SECRET, "X-Merlin-Mcp-Agent": "CLAUDE"}, **body).status_code, 200, path)
             self.assertEqual(len(self.added), 1, path)
             self.added.clear()
 

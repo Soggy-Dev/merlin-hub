@@ -38,6 +38,7 @@ services:
       - ./uploads:/app/uploads
       - ./inbox:/app/inbox
       - ./handoffs:/app/handoffs
+      - ./frontend/public/agents.json:/app/agents.json:ro  # who may submit or read; restart after a change
     depends_on:
       postgres:
         condition: service_healthy
@@ -54,25 +55,27 @@ services:
     environment:
       - NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL:-http://localhost:8000}
       - NEXT_PUBLIC_WS_URL=${NEXT_PUBLIC_WS_URL:-ws://localhost:8000/ws}
+    volumes:  # a new agent or character model needs no rebuild
+      - ./frontend/public/agents.json:/app/public/agents.json:ro
+      - ./frontend/public/models:/app/public/models:ro
     depends_on:
       - backend
 
-  # Public entry point for the tunnel: forwards only POST /mcp/<token> (or Bearer on /mcp for the read-only token); everything else is 404.
+  # Public entry point for the tunnel: forwards only POST /mcp with an agent's token; everything else is 404.
+  # The agents' tokens are in .env.agents, and this is the only container that gets them.
   mcp-gateway:
     image: nginx:alpine
     container_name: merlin-mcp-gateway
     profiles: ["tunnel"]
+    env_file:
+      - path: .env.agents
+        required: false
     environment:
       - MERLIN_INGEST_SECRET=${MERLIN_INGEST_SECRET:?Set MERLIN_INGEST_SECRET in .env}
-      - MERLIN_MCP_TOKEN=${MERLIN_MCP_TOKEN:-}
-      - MERLIN_MCP_CLAUDE_TOKEN=${MERLIN_MCP_CLAUDE_TOKEN:-}
-      - MERLIN_MCP_GEMINI_TOKEN=${MERLIN_MCP_GEMINI_TOKEN:-}
     volumes:
       - ./gateway/templates:/etc/nginx/templates:ro
-    entrypoint:
-      - /bin/sh
-      - -c
-      - 'test $${#MERLIN_MCP_TOKEN} -ge 32 || { echo "Set MERLIN_MCP_TOKEN (32+ chars) in .env"; exit 1; }; test $${#MERLIN_MCP_GEMINI_TOKEN} -ge 32 || { echo "Set MERLIN_MCP_GEMINI_TOKEN (32+ chars) in .env"; exit 1; }; test $${#MERLIN_MCP_CLAUDE_TOKEN} -ge 32 || { echo "Set MERLIN_MCP_CLAUDE_TOKEN (32+ chars) in .env"; exit 1; }; test "$$MERLIN_MCP_TOKEN" != "$$MERLIN_MCP_GEMINI_TOKEN" && test "$$MERLIN_MCP_TOKEN" != "$$MERLIN_MCP_CLAUDE_TOKEN" && test "$$MERLIN_MCP_CLAUDE_TOKEN" != "$$MERLIN_MCP_GEMINI_TOKEN" || { echo "The three MCP tokens must differ"; exit 1; }; exec /docker-entrypoint.sh nginx -g "daemon off;"'
+      - ./gateway/start.sh:/start.sh:ro
+    entrypoint: ["/bin/sh", "/start.sh"]
     depends_on:
       - backend
 

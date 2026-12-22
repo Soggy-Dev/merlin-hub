@@ -28,6 +28,7 @@ backups/
 screenshots/
 test-results/
 playwright-report/
+.playwright-mcp/
 
 # Local runtime data
 inbox/*

@@ -16,6 +16,7 @@ from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError
 
+import agents
 import handoffs
 import mcp_tools
 import quota
@@ -190,7 +191,7 @@ def _decode_inline(files: List[InlineFile]) -> List[Tuple[str, bytes]]:
 
 
 class JsonIngestRequest(BaseModel):
-    source_agent: str = Field(default="UNKNOWN", description="CLAUDE, CHATGPT, CODEX, GITHUB, or USER")
+    source_agent: str = Field(default="UNKNOWN", description="An ID from agents.json, e.g. CLAUDE, CHATGPT or USER")
     title: str = Field(..., description="Short title e.g. 'CFD Run 14 Results' or 'Weekly Apparel Orders + Wing Section B'")
     summary: str = Field(..., description="Finished deliverable summary, findings, and assumptions")
     domain: Optional[str] = Field(default=None, description="Optional: AEROSPACE or APPAREL (auto-classified if omitted)")
@@ -495,13 +496,20 @@ async def github_webhook(request: Request):
 MCP_PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 MCP_ALLOWED_ORIGIN_HOSTS = {"localhost", "127.0.0.1", "chatgpt.com", "chat.openai.com"}
 MCP_DIVISIONS = ("AEROSPACE", "APPAREL")
-# Who is calling. The gateway stamps X-Merlin-Mcp-Agent from the token that was used, so an agent cannot claim another's work.
-MCP_AGENTS = {"CLAUDE", "CHATGPT", "GEMINI"}
 
 
 def _mcp_agent(request: Request) -> str:
-    agent = request.headers.get("x-merlin-mcp-agent", "").upper()
-    return agent if agent in MCP_AGENTS else "UNKNOWN"
+    """Who is calling. The gateway stamps X-Merlin-Mcp-Agent from the token that was used, so an agent cannot claim another's work."""
+    return agents.known(request.headers.get("x-merlin-mcp-agent", ""))
+
+
+def _submit_tool_for(agent: str) -> dict:
+    """An agent whose sources nobody has checked is told to say which claims come from them."""
+    if not agents.notice(agent):
+        return MCP_SUBMIT_TOOL
+    extra = " Start every claim taken from a post on X with 'X (unverified):' and give the post's link. Entries sent here are marked as unverified."
+    return {**MCP_SUBMIT_TOOL, "description": MCP_SUBMIT_TOOL["description"] + extra}
+
 
 MCP_SUBMIT_TOOL = {
     "name": "submit_to_merlin",
@@ -662,17 +670,18 @@ async def mcp_endpoint(request: Request, x_merlin_secret: Optional[str] = Header
         )
     if method == "ping":
         return _mcp_result(msg_id, {})
-    # The gateway stamps this header from the token that was used; a client cannot widen its own access with it.
-    readonly = request.headers.get("x-merlin-mcp-profile") == "readonly"
+    agent = _mcp_agent(request)  # an agent missing from agents.json may neither read nor submit
+    may_read, may_submit = agents.may(agent, "read"), agents.may(agent, "submit")
+    print(f"[mcp] {agent} {method} {str(params.get('name', ''))[:40]!r}", flush=True)
     if method == "tools/list":
-        tools = list(mcp_tools.READ_TOOLS) if readonly else [MCP_SUBMIT_TOOL, *mcp_tools.READ_TOOLS]
+        tools = ([_submit_tool_for(agent)] if may_submit else []) + (list(mcp_tools.READ_TOOLS) if may_read else [])
         return _mcp_result(msg_id, {"tools": tools})
     if method == "tools/call":
         args = params.get("arguments") or {}
         name = params.get("name")
         if not isinstance(args, dict):
             return _mcp_error(msg_id, -32602, "Invalid arguments")
-        if name in mcp_tools.READ_TOOL_NAMES:
+        if name in mcp_tools.READ_TOOL_NAMES and may_read:
             try:
                 data = await asyncio.to_thread(mcp_tools.call_read_tool, name, args)
             except mcp_tools.ToolError as exc:
@@ -681,8 +690,8 @@ async def mcp_endpoint(request: Request, x_merlin_secret: Optional[str] = Header
                 msg_id,
                 {"content": [{"type": "text", "text": json.dumps(data, default=str)}], "structuredContent": data, "isError": False},
             )
-        if name == "submit_to_merlin" and not readonly:
-            return await _mcp_submit(msg_id, args, _mcp_agent(request))
+        if name == "submit_to_merlin" and may_submit:
+            return await _mcp_submit(msg_id, args, agent)
         return _mcp_error(msg_id, -32602, "Unknown tool or invalid arguments")
     return _mcp_error(msg_id, -32601, f"Method not found: {method}")
 

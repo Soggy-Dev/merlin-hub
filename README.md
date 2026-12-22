@@ -42,12 +42,13 @@ Add the snippet from `mcp_server/claude_desktop_config.example.json` to your Cla
 - **Claude Code:** Run `claude mcp add merlin-round-table python C:\path\to\merlin-hub\mcp_server\merlin_mcp.py`
 
 It reads `MERLIN_INGEST_SECRET` from this repository's `.env`. Restart the client after changing it.
+Entries are credited to the app that started it (`clients` in `agents.json`: Claude Desktop, Claude Code, Codex). For any other app, set `MERLIN_AGENT` to an ID from that list.
 
 Then add one line to your Claude project instructions:
 > *"Whenever you finish a CFD run, report, or deliverable, call `submit_to_merlin` with the title, summary, key metrics, and file/ZIP paths."*
 
-### 2. ChatGPT, Claude and Gemini on the web
-They connect through the tunnel with one secret URL each: see **Gemini custom connected app (remote MCP)** below.
+### 2. ChatGPT, Claude, Grok and Gemini on the web
+They connect through the tunnel with one secret URL each: see **Remote agents (MCP through the tunnel)** below.
 
 ### 3. Codex CLI / Local Scripts
 ```powershell
@@ -86,16 +87,29 @@ MIT Licensed. See [CONTRIBUTING.md](CONTRIBUTING.md) to help expand parsers, Rou
 - `GET /api/audit/status` shows gating and per-model usage. `POST /api/submissions/{id}/audit` runs one audit on demand.
 - Backend tests: `docker compose exec backend python -m unittest discover -s tests -v`
 
-## Gemini custom connected app (remote MCP)
+## Adding an agent
+
+`frontend/public/agents.json` is the one list of who sits at the Round Table. Both pages, the backend and the local tools read it.
+
+1. Add a line: `{ "id": "NEWBIE", "name": "Newbie", "color": "#66ccff", "model": "guest", "access": "submit" }`
+   - `model`: a file in `frontend/public/models/` without `.glb`. `guest` is a hooded stand-in in the agent's color; `none` keeps the agent out of the hall.
+   - `access`: `full` (submit and read), `submit` (submit only), `read` (read only) or `local` (no token; it submits from this computer).
+   - `unverified` (optional): a warning every entry of this agent carries. The auditor can then never mark one as verified. Grok has it, because it reads posts on X.
+2. Unless it is `local`, give it a token: `python tools/agents.py rotate NEWBIE`
+3. `docker compose --profile tunnel up -d --force-recreate backend frontend mcp-gateway`, then `python tools/agents.py copy NEWBIE` puts its connector URL on the clipboard.
+
+`python tools/agents.py check` shows whether every remote agent has its own token. Nothing here ever prints one.
+
+## Remote agents (MCP through the tunnel)
 
 The backend serves stateless Streamable HTTP MCP at `POST /mcp` (JSON responses; `GET` returns 405; no SSE or stdio needed).
 It is exposed only through the `mcp-gateway` + `tunnel` containers, which forward nothing except `POST /mcp...` and rate-limit it.
 
-| Token (in `.env`) | Scope | URL |
-|---|---|---|
-| `MERLIN_MCP_GEMINI_TOKEN` | read-only: `list_submissions`, `get_submission`, `get_latest_handoff`, `ack_handoff` (the only write: appends an acknowledgement) | `https://<tunnel-host>/mcp/<token>`, or `POST /mcp` with `Authorization: Bearer <token>` |
-| `MERLIN_MCP_TOKEN` | full, adds `submit_to_merlin`; saved as `CHATGPT` | `https://<tunnel-host>/mcp/<token>` |
-| `MERLIN_MCP_CLAUDE_TOKEN` | full, adds `submit_to_merlin`; saved as `CLAUDE` | `https://<tunnel-host>/mcp/<token>` |
+- Each agent has its own token, `MERLIN_MCP_<ID>_TOKEN` in `.env.agents` (git-ignored, read by the gateway only). Its URL is `https://<tunnel-host>/mcp/<token>`, or `POST /mcp` with `Authorization: Bearer <token>`.
+- The token decides who an entry is credited to; what a caller says about itself is ignored. `access` in `agents.json` decides which tools it sees.
+- Reading means `list_submissions`, `get_submission`, `get_latest_handoff` and `ack_handoff` (which only appends an acknowledgement).
+- To replace tokens: `python tools/agents.py rotate --all` (or name the agents), then recreate the gateway. The old ones stop working at once.
+- `docker compose logs backend` shows which agent called which tool, as `[mcp] GROK tools/call 'submit_to_merlin'`.
 
 None of the tools can start an LLM audit. Responses contain hashes, sizes and URIs only; no file bytes and no chart JSON.
 The tunnel is a named Cloudflare tunnel: `docker compose --profile tunnel up -d` (token in `CLOUDFLARE_TUNNEL_TOKEN`; its public hostname must point at `http://mcp-gateway:8080`).

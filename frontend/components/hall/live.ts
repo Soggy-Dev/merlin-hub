@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { COUNCIL, type Agent } from "./HallCharacters";
+import type { AgentInfo } from "../agents";
+import type { Agent } from "./HallCharacters";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 const WS_URL = process.env.NEXT_PUBLIC_WS_URL || "ws://localhost:8000/ws";
@@ -18,18 +19,19 @@ export const now = () => performance.now() / 1000;
 
 interface Evt { submission_id: string; agent: string; stage: string; payload?: { title?: string; audit_status?: string; source_agent?: string } | null }
 
-const seat = (a?: string): Agent | null => COUNCIL.find((c) => c.id === a)?.id ?? null;
-const nameOf = (a?: string) => COUNCIL.find((c) => c.id === a)?.name ?? "you";
 const VERDICT: Record<string, string> = { VERIFIED: "verified", DISCREPANCY_FOUND: "discrepancy found", MISMATCH_DETECTED: "mismatch found", UNVERIFIED: "could not be verified" };
 
 /** Follows the backend's event feed. Add ?rehearse to the address to watch the animations without a real entry. */
-export function useLive(ready: boolean) {
+export function useLive(ready: boolean, agents: AgentInfo[] | null) {
   const live = useRef<Live>({ letters: 0, busy: false, worker: null, burstAt: -99, thanks: {} });
   const [status, setStatus] = useState("");
   const [news, setNews] = useState(0); // goes up when an entry arrives or its audit ends
 
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || !agents) return;
+    const council = agents.filter((a) => a.model !== "none");
+    const seat = (a?: string): Agent | null => council.find((c) => c.id === a)?.id ?? null;
+    const nameOf = (a?: string) => (a === "USER" ? "you" : agents.find((c) => c.id === a)?.name ?? "an unknown sender");
     const known = new Map<string, { title: string; agent: string }>();
     const running = new Map<string, ReturnType<typeof setTimeout>>();
     let clear: ReturnType<typeof setTimeout> | undefined, retry: ReturnType<typeof setTimeout> | undefined, ws: WebSocket | undefined, gone = false;
@@ -83,7 +85,7 @@ export function useLive(ready: boolean) {
       const timers: ReturnType<typeof setTimeout>[] = [];
       const act = () => {
         const only = new URLSearchParams(location.search).get("rehearse")?.toUpperCase();
-        const who = seat(only) ?? COUNCIL[Math.floor(Math.random() * COUNCIL.length)].id, title = "Rehearsal letter, nothing is saved";
+        const who = seat(only) ?? council[Math.floor(Math.random() * council.length)].id, title = "Rehearsal letter, nothing is saved";
         const step = (s: number, stage: string, payload: Evt["payload"] = { title }) => timers.push(setTimeout(() => on({ submission_id: "rehearsal", agent: who, stage, payload }), s * 1000));
         step(0, "INGESTED"); step(6.5, "TRIAGING"); step(16, "AUDIT_COMPLETE", { title, audit_status: "" });
         timers.push(setTimeout(act, 23_000));
@@ -103,7 +105,7 @@ export function useLive(ready: boolean) {
     };
     connect();
     return () => { gone = true; clearTimeout(retry); clearTimeout(clear); running.forEach(clearTimeout); ws?.close(); };
-  }, [ready]);
+  }, [ready, agents]);
 
   return { live, status, news };
 }

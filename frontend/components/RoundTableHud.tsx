@@ -1,6 +1,7 @@
 "use client";
 
 import { Fragment, useMemo, useState } from "react";
+import type { AgentInfo } from "./agents";
 import { statusStyle } from "./status";
 
 // Purely presentational: it renders the submissions it is given and reports clicks.
@@ -15,14 +16,18 @@ export interface HudItem {
   is_test: boolean;
 }
 
-const SEATS = ["CLAUDE", "CHATGPT", "CODEX", "GITHUB", "INBOX", "USER"] as const;
 const RADIUS = 230; // table radius in px, before the tilt flattens it
 const NODES_PER_SEAT = 4;
 const TILT_DEG = 62;
 
-function seatFor(agent: string): (typeof SEATS)[number] {
-  return (SEATS as readonly string[]).includes(agent) ? (agent as (typeof SEATS)[number]) : "USER";
-}
+export interface HudSeat { id: string; name: string; color: string }
+
+/** One seat per agent that can send something in, and the viewer's own, which also collects entries from unknown senders. */
+export const seatsOf = (agents: AgentInfo[]): HudSeat[] => {
+  const seats: HudSeat[] = agents.filter((a) => a.id !== "USER" && a.access !== "read");
+  return [...seats, agents.find((a) => a.id === "USER") ?? { id: "USER", name: "You", color: "#d9a441" }];
+};
+export const seatFor = (seats: HudSeat[], agent: string) => (seats.some((s) => s.id === agent) ? agent : "USER");
 
 // Every ancestor up to .hud-tilt must keep preserve-3d (no plain wrapper divs), or the counter-tilt is lost.
 // Positions an element on the rotating table and keeps it facing the viewer.
@@ -49,10 +54,12 @@ function Upright({
 }
 
 export default function RoundTableHud({
+  agents,
   items,
   activeId,
   onSelect,
 }: {
+  agents: AgentInfo[];
   items: HudItem[];
   activeId: string | null;
   onSelect: (id: string) => void;
@@ -60,11 +67,12 @@ export default function RoundTableHud({
   const [paused, setPaused] = useState(false);
 
   const seats = useMemo(() => {
-    return SEATS.map((name, index) => {
-      const mine = items.filter((i) => seatFor(i.source_agent) === name);
-      return { name, theta: (360 / SEATS.length) * index, total: mine.length, shown: mine.slice(0, NODES_PER_SEAT) };
+    const all = seatsOf(agents);
+    return all.map(({ id, name }, index) => {
+      const mine = items.filter((i) => seatFor(all, i.source_agent) === id);
+      return { name, theta: (360 / all.length) * index, total: mine.length, shown: mine.slice(0, NODES_PER_SEAT) };
     });
-  }, [items]);
+  }, [items, agents]);
 
   return (
     <div className="relative rounded-2xl border border-slate-800 bg-[#0c1424] overflow-hidden">

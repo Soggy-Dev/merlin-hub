@@ -3,7 +3,8 @@
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { MathUtils } from "three";
-import { COUNCIL, type Agent } from "@/components/hall/HallCharacters";
+import { useAgents } from "@/components/agents";
+import type { Agent } from "@/components/hall/HallCharacters";
 import GodsEye from "@/components/hall/GodsEye";
 import Results from "@/components/hall/Results";
 import { useNodes, type Layer, type OrbNode } from "@/components/hall/useNodes";
@@ -34,6 +35,7 @@ export default function HallPage() {
     else if (n.kind === "eye") { setHotNode(null); setGate("opening"); }
     else { setHotNode(null); setReading(n.id); }
   };
+  const agents = useAgents();
   const [agent, setAgent] = useState<Agent | null>(null);
   const [ready, setReady] = useState(false);
   const [still, setStill] = useState(false);
@@ -62,7 +64,7 @@ export default function HallPage() {
   }, [hover, agent]);
 
   const onAgent = useCallback((id: Agent, over: boolean) => setAgent((now) => (over ? id : now === id ? null : now)), []);
-  const { live, status, news } = useLive(ready);
+  const { live, status, news } = useLive(ready, agents);
   useEffect(() => { if (news && focus) void reload(); }, [news]); // eslint-disable-line react-hooks/exhaustive-deps
   const onThrough = useCallback(() => setGate("open"), []), onBack = useCallback(() => setGate("shut"), []);
   const came = useRef(false);
@@ -80,11 +82,11 @@ export default function HallPage() {
   };
 
   return (
-    <main ref={root} className={styles.hall} data-ready={ready} data-gate={gate} data-reading={!!reading}>
+    <main ref={root} className={styles.hall} data-ready={ready && !!agents} data-gate={gate} data-reading={!!reading}>
       <GodsEye gate={gate} onLeave={back} />
-      <HallScene hover={hover} focus={focus} turn={turn} still={still} live={live} agent={agent} onAgent={onAgent} onHover={setHover} onPick={() => layer === "hall" && go("divisions")} onAway={() => gate === "shut" && back()} nodes={nodes} hotNode={hotNode} nodeButton={nodeButton} gate={gate} onThrough={onThrough} onBack={onBack} onReady={onReady} labels={root} />
+      <HallScene hover={hover} focus={focus} turn={turn} still={still} live={live} agents={agents} agent={agent} onAgent={onAgent} onHover={setHover} onPick={() => layer === "hall" && go("divisions")} onAway={() => gate === "shut" && back()} nodes={nodes} hotNode={hotNode} nodeButton={nodeButton} gate={gate} onThrough={onThrough} onBack={onBack} onReady={onReady} labels={root} />
       <h1 className={styles.title}>Merlin</h1>
-      <span className={styles.agentName} data-shown={!!agent}>{COUNCIL.find((c) => c.id === agent)?.name}</span>
+      <span className={styles.agentName} data-shown={!!agent}>{agents?.find((c) => c.id === agent)?.name}</span>
       <button
         type="button"
         className={styles.orbName}

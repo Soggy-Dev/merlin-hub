@@ -262,6 +262,17 @@ class ProcessSubmissionTests(unittest.TestCase):
             rec = self.submit(force=True)
         self.assertEqual((rec["triage_warning"], rec["audit_status"]), ("", "VERIFIED"))
 
+    def test_an_unverified_agent_is_never_marked_verified(self):
+        client, calls = fake_client([GOOD_REPLY])
+        local, _ = fake_client(['{"domain": "AEROSPACE", "visual_notes": ""}'])
+        warned = {"GROK": {"access": "submit", "unverified": "Reads X."}}
+        with mock.patch.object(auditor, "gemini_client", client), mock.patch.object(auditor, "ollama_client", local), mock.patch.dict(
+            auditor.agents.AGENTS, warned
+        ):
+            rec = self.submit(source_agent="GROK", force=True)
+        self.assertEqual(rec["audit_status"], "UNVERIFIED")
+        self.assertIn("Reads X.", str(calls.calls))  # the auditor was told
+
 
 if __name__ == "__main__":
     unittest.main()

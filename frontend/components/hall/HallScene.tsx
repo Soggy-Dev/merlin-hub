@@ -3,6 +3,7 @@
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { Suspense, useMemo, useRef } from "react";
 import * as THREE from "three";
+import type { AgentInfo } from "../agents";
 import Orb from "./Orb";
 import HallCharacters, { type Agent } from "./HallCharacters";
 import HallModel from "./HallModel";
@@ -84,6 +85,7 @@ export default function HallScene(props: {
   focus: boolean;
   turn: React.MutableRefObject<{ yaw: number; pitch: number }>;
   still: boolean;
+  agents: AgentInfo[] | null;
   agent: Agent | null;
   live: React.RefObject<Live>;
   onAgent: (a: Agent, over: boolean) => void;
@@ -114,10 +116,10 @@ export default function HallScene(props: {
       <fogExp2 attach="fog" args={["#1c100a", 0.016]} />
       <Suspense fallback={null}>
         <Viewer focus={props.focus} still={props.still} passage={passage} eye={eye} labels={props.labels} />
-        <HallCharacters hot={props.agent} still={props.still} live={props.live} onHover={props.onAgent} labels={props.labels} />
+        {props.agents && <HallCharacters agents={props.agents} hot={props.agent} still={props.still} live={props.live} onHover={props.onAgent} labels={props.labels} />}
         <HallModel still={props.still} live={props.live} onReady={props.onReady} />
         <Orb hover={props.hover} focus={props.focus} turn={props.turn} still={props.still} live={props.live} onHover={props.onHover} onPick={props.onPick} />
-        <Streams live={props.live} still={props.still} />
+        <Streams agents={props.agents} live={props.live} still={props.still} />
         <Dust still={props.still} />
         <Nodes nodes={props.nodes} hot={props.hotNode} still={props.still} turn={props.turn} button={props.nodeButton} eye={eye} />
         <Portal gate={props.gate} passage={passage} eye={eye} still={props.still} onThrough={props.onThrough} onBack={props.onBack} />

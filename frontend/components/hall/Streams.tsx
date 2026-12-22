@@ -4,7 +4,8 @@ import { useFrame, useThree } from "@react-three/fiber";
 import { useMemo, useRef } from "react";
 import * as THREE from "three";
 import Shader from "./Shader";
-import { COUNCIL } from "./HallCharacters";
+import { placesOf } from "./HallCharacters";
+import type { AgentInfo } from "../agents";
 import type { Live } from "./live";
 import { RING_FRAG, RING_VERT, STREAM_FRAG, STREAM_VERT } from "./shaders";
 import { HALL, ORB } from "./view";
@@ -12,8 +13,9 @@ import { HALL, ORB } from "./view";
 const COUNT = 420;
 
 /** Merlin at work: rings turn around the orb, data climbs from the table, and light flows in from whoever wrote the entry. */
-export default function Streams({ live, still }: { live: React.RefObject<Live>; still: boolean }) {
+export default function Streams({ agents, live, still }: { agents: AgentInfo[] | null; live: React.RefObject<Live>; still: boolean }) {
   const gl = useThree((s) => s.gl);
+  const places = useMemo(() => placesOf(agents ?? []), [agents]);
   const rings = useRef<(THREE.Mesh | null)[]>([]);
   const uniforms = useMemo(() => ({ uTime: { value: 0 }, uBusy: { value: 0 }, uWork: { value: 0 }, uPx: { value: 1000 }, uFrom: { value: new THREE.Vector3() }, uOrb: { value: ORB.clone() }, uTop: { value: HALL.tableTop }, uR: { value: HALL.orbRadius } }), []);
   const seeds = useMemo(() => {
@@ -30,8 +32,9 @@ export default function Streams({ live, still }: { live: React.RefObject<Live>; 
     u.uWork.value += ((L.worker ? 1 : 0) - u.uWork.value) * k;
     if (!still) u.uTime.value = s.clock.elapsedTime;
     u.uPx.value = gl.domElement.height;
-    if (L.worker) {
-      const a = THREE.MathUtils.degToRad(HALL.seatAngles[COUNCIL.find((c) => c.id === L.worker)!.seat]), r = HALL.seatRadius - 0.1;
+    const from = L.worker && places.find((p) => p.who.id === L.worker);
+    if (from) {
+      const a = THREE.MathUtils.degToRad(from.degrees), r = from.radius - 0.1;
       u.uFrom.value.set(r * Math.sin(a), 1.75, -HALL.tableDistance - r * Math.cos(a));
     }
     const t = u.uTime.value, open = 0.9 + 0.1 * u.uBusy.value;

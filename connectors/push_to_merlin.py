@@ -9,12 +9,12 @@ import os
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "mcp_server"))
-from merlin_mcp import _post_multipart
+from merlin_mcp import _post_multipart, agent_list
 
 
 def main():
     parser = argparse.ArgumentParser(description="Push finished work directly into The Round Table (M.E.R.L.I.N.)")
-    parser.add_argument("--agent", required=True, choices=["CLAUDE", "CHATGPT", "CODEX", "USER"])
+    parser.add_argument("--agent", required=True, choices=[a["id"] for a in agent_list()])
     parser.add_argument("--title", required=True)
     parser.add_argument("--summary", default="")
     parser.add_argument("--domain", default=None, choices=["AEROSPACE", "APPAREL"])

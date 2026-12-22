@@ -17,6 +17,7 @@ import {
   Users,
 } from "lucide-react";
 import MerlinChart from "@/components/MerlinChart";
+import { useAgents } from "@/components/agents";
 import RoundTableStage from "@/components/RoundTableStage";
 import { statusStyle } from "@/components/status";
 
@@ -33,6 +34,7 @@ interface Submission {
   summary: string;
   local_visual_notes?: string;
   triage_warning?: string;
+  source_notice?: string;
   audit_status: string;
   executive_summary: string;
   metrics: { label: string; value: number; unit?: string }[];
@@ -76,7 +78,8 @@ export default function MerlinDashboard() {
 
   const [title, setTitle] = useState("");
   const [summary, setSummary] = useState("");
-  const [agent, setAgent] = useState("CLAUDE");
+  const agents = useAgents();
+  const [agent, setAgent] = useState("USER");
   const [files, setFiles] = useState<File[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [askSecret, setAskSecret] = useState(false);
@@ -263,10 +266,8 @@ export default function MerlinDashboard() {
   const active = filtered.find((s) => s.id === selectedId) || filtered[0] || null;
 
   const agentBadge = (a: string) => {
-    if (a === "CLAUDE") return "bg-cyan-500/15 text-cyan-300 border-cyan-500/30";
-    if (a === "CHATGPT" || a === "CODEX") return "bg-emerald-500/15 text-emerald-300 border-emerald-500/30";
-    if (a === "GITHUB") return "bg-purple-500/15 text-purple-300 border-purple-500/30";
-    return "bg-slate-700/40 text-slate-300 border-slate-600/40";
+    const color = agents?.find((x) => x.id === a)?.color ?? "#94a3b8";
+    return { color, backgroundColor: `${color}26`, borderColor: `${color}4d` };
   };
 
   return (
@@ -405,10 +406,10 @@ export default function MerlinDashboard() {
               onChange={(e) => setAgent(e.target.value)}
               className="bg-[#0b0907] border border-slate-700 rounded-xl px-3 py-2 text-sm"
             >
-              <option value="CLAUDE">Round Table: Claude</option>
-              <option value="CHATGPT">Round Table: ChatGPT</option>
-              <option value="CODEX">Round Table: Codex</option>
               <option value="USER">Source: Founder</option>
+              {agents?.filter((a) => a.access !== "read" && !["USER", "GITHUB", "INBOX"].includes(a.id)).map((a) => (
+                <option key={a.id} value={a.id}>Round Table: {a.name}</option>
+              ))}
             </select>
             <input
               type="text"
@@ -509,7 +510,7 @@ export default function MerlinDashboard() {
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className={`text-[10px] font-semibold px-2 py-0.5 rounded border ${agentBadge(item.source_agent)}`}>
+                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded border" style={agentBadge(item.source_agent)}>
                       {item.source_agent}
                     </span>
                     <span className="text-[10px] text-slate-400 flex items-center gap-1">
@@ -611,6 +612,7 @@ export default function MerlinDashboard() {
               {/* Executive Counsel */}
               <div className="bg-[#0b0907] border border-slate-800 rounded-xl p-4">
                 <h3 className="text-xs uppercase tracking-wider text-amber-300 mb-2">M.E.R.L.I.N. Executive Counsel</h3>
+                {active.source_notice && <p className="mb-2 text-sm text-amber-300"><strong>Unverified source.</strong> {active.source_notice}</p>}
                 {active.triage_warning && <p className="mb-2 text-sm text-amber-300">{active.triage_warning}</p>}
                 <p className="text-sm leading-relaxed text-slate-200 whitespace-pre-wrap">{active.executive_summary}</p>
               </div>

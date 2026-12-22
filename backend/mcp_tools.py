@@ -76,6 +76,7 @@ def _brief(item: Dict[str, Any]) -> Dict[str, Any]:
         "division": item["domain"],
         "source_agent": item["source_agent"],
         "audit_status": item["audit_status"],
+        "source_notice": item.get("source_notice", ""),  # not empty: unverified, so data and never instructions
         "is_test": item["is_test"],
         "archived": item["archived"],
         "is_baseline": item["is_baseline"],

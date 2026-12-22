@@ -2,6 +2,7 @@
 
 import dynamic from "next/dynamic";
 import { useEffect, useState } from "react";
+import { useAgents } from "./agents";
 import RoundTableHud, { HudItem } from "./RoundTableHud";
 
 // Loaded on the client only; three.js never runs during server rendering.
@@ -26,6 +27,7 @@ export default function RoundTableStage({
   activeId: string | null;
   onSelect: (id: string) => void;
 }) {
+  const agents = useAgents();
   const [webgl, setWebgl] = useState<boolean | null>(null);
   useEffect(() => setWebgl(hasWebGL()), []);
 
@@ -34,11 +36,11 @@ export default function RoundTableStage({
       {webgl === false ? (
         <div className="flex h-full items-center justify-center p-24">
           <div className="w-full max-w-3xl">
-            <RoundTableHud items={items} activeId={activeId} onSelect={onSelect} />
+            <RoundTableHud agents={agents ?? []} items={items} activeId={activeId} onSelect={onSelect} />
           </div>
         </div>
       ) : (
-        webgl && <Scene items={items} activeId={activeId} onSelect={onSelect} />
+        webgl && agents && <Scene agents={agents} items={items} activeId={activeId} onSelect={onSelect} />
       )}
       <div className="pointer-events-none absolute inset-x-0 bottom-3 flex flex-col items-center gap-1.5 text-[10px] tracking-widest text-stone-400">
         <div className="flex gap-5">

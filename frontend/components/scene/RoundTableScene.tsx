@@ -6,14 +6,14 @@ import { Bloom, ChromaticAberration, EffectComposer, Noise, SMAA, Vignette } fro
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { statusStyle } from "../status";
-import type { HudItem } from "../RoundTableHud";
-import { CHARACTERS } from "./characters";
+import type { AgentInfo } from "../agents";
+import { seatFor, seatsOf, type HudItem, type HudSeat } from "../RoundTableHud";
+import { CHARACTERS, Guest } from "./characters";
 import { noiseTexture, radialGlowTexture } from "./textures";
 
 // Read-only scene: renders the items it is given and reports clicks. It never fetches or audits.
 // Animation runs in useFrame on refs, so React does not re-render per frame.
 
-const SEATS = ["CLAUDE", "CHATGPT", "CODEX", "GITHUB", "INBOX", "USER"] as const;
 const TABLE_R = 4.4;
 const TABLE_TOP = 0.78;
 const BRASS = "#b98a4e";
@@ -22,10 +22,6 @@ const ORB_CYAN = "#5ee6ff";
 const ORB_Y = 3.3;
 const ORB_R = 1.15;
 const NODES_PER_SEAT = 4;
-
-function seatFor(agent: string): (typeof SEATS)[number] {
-  return (SEATS as readonly string[]).includes(agent) ? (agent as (typeof SEATS)[number]) : "USER";
-}
 
 /** Procedural image-based lighting: no downloads, gives metals something to reflect. */
 function Lighting() {
@@ -434,11 +430,11 @@ function Floor() {
   );
 }
 
-function Hall() {
+function Hall({ seats }: { seats: HudSeat[] }) {
   const stone = useMemo(() => noiseTexture({ freq: 6, octaves: 6, seed: 5, repeat: 2, contrast: 1.8 }), []);
   const columnAngles = useMemo(() => Array.from({ length: 8 }, (_, i) => (i / 8) * Math.PI * 2 + Math.PI / 8), []);
   const windowAngles = useMemo(() => [0, 60, 120, 180, 240, 300].map((d) => (d * Math.PI) / 180), []);
-  const bannerAngles = useMemo(() => SEATS.map((_, i) => ((60 * i - 90) * Math.PI) / 180), []);
+  const bannerAngles = useMemo(() => seats.map((_, i) => ((360 / seats.length) * i - 90) * (Math.PI / 180)), [seats]);
   return (
     <group>
       <Floor />
@@ -450,7 +446,7 @@ function Hall() {
         <ArchWindow key={a} angle={a} />
       ))}
       {bannerAngles.map((a, i) => (
-        <Banner key={a} angle={a} color={CHARACTERS[SEATS[i]].glow} />
+        <Banner key={a} angle={a} color={seats[i].color} />
       ))}
       <Sparkles count={320} scale={[40, 12, 40]} position={[0, 5, 0]} size={1.8} speed={0.12} color="#e8c48a" opacity={0.55} />
     </group>
@@ -537,12 +533,12 @@ function Nameplate({ name, count }: { name: string; count: number }) {
   );
 }
 
-function Seat({ name, angle, items, total, activeId, onSelect }: {
-  name: (typeof SEATS)[number]; angle: number; items: HudItem[]; total: number; activeId: string | null; onSelect: (id: string) => void;
+function Seat({ seat, angle, items, total, activeId, onSelect }: {
+  seat: HudSeat; angle: number; items: HudItem[]; total: number; activeId: string | null; onSelect: (id: string) => void;
 }) {
   const dir = new THREE.Vector3(Math.cos(angle), 0, Math.sin(angle));
   const seatPos = dir.clone().multiplyScalar(TABLE_R + 1.55);
-  const { Comp, glow } = CHARACTERS[name];
+  const { id, name, color: glow } = seat, Comp = CHARACTERS[id];
   const hover = useRef<THREE.Group>(null);
   const hovered = useRef(false);
   useFrame(() => {
@@ -594,7 +590,7 @@ function Seat({ name, angle, items, total, activeId, onSelect }: {
             document.body.classList.remove("cursor-hot");
           }}
         >
-          <Comp />
+          {Comp ? <Comp /> : <Guest color={glow} />}
         </group>
         <pointLight position={[0, 2.2, -0.8]} color={glow} intensity={7} distance={5} decay={2} />
         <group position={[0, 4.6, 0.55]}>
@@ -609,7 +605,7 @@ function Seat({ name, angle, items, total, activeId, onSelect }: {
   );
 }
 
-export default function RoundTableScene({ items, activeId, onSelect }: { items: HudItem[]; activeId: string | null; onSelect: (id: string) => void }) {
+export default function RoundTableScene({ agents, items, activeId, onSelect }: { agents: AgentInfo[]; items: HudItem[]; activeId: string | null; onSelect: (id: string) => void }) {
   const [visible, setVisible] = useState(true);
 
   // Pause rendering while the tab is hidden (this effect only toggles a flag).
@@ -619,13 +615,14 @@ export default function RoundTableScene({ items, activeId, onSelect }: { items: 
     return () => document.removeEventListener("visibilitychange", onVis);
   }, []);
 
+  const chairs = useMemo(() => seatsOf(agents), [agents]);
   const seats = useMemo(
     () =>
-      SEATS.map((name, i) => {
-        const mine = items.filter((it) => seatFor(it.source_agent) === name);
-        return { name, angle: (i / SEATS.length) * Math.PI * 2 - Math.PI / 2, total: mine.length, shown: mine.slice(0, NODES_PER_SEAT) };
+      chairs.map((seat, i) => {
+        const mine = items.filter((it) => seatFor(chairs, it.source_agent) === seat.id);
+        return { seat, angle: (i / chairs.length) * Math.PI * 2 - Math.PI / 2, total: mine.length, shown: mine.slice(0, NODES_PER_SEAT) };
       }),
-    [items]
+    [items, chairs]
   );
 
   return (
@@ -658,11 +655,11 @@ export default function RoundTableScene({ items, activeId, onSelect }: { items: 
           shadow-bias={-0.0004}
           shadow-radius={6}
         />
-        <Hall />
+        <Hall seats={chairs} />
         <Table />
         <Orb />
         {seats.map((s) => (
-          <Seat key={s.name} name={s.name} angle={s.angle} items={s.shown} total={s.total} activeId={activeId} onSelect={onSelect} />
+          <Seat key={s.seat.id} seat={s.seat} angle={s.angle} items={s.shown} total={s.total} activeId={activeId} onSelect={onSelect} />
         ))}
         <OrbitControls
           enablePan={false}

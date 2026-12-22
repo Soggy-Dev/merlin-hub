@@ -14,6 +14,22 @@ import urllib.request
 import uuid
 
 MERLIN_URL = os.getenv("MERLIN_URL", "http://localhost:8000/api/ingest")
+AGENTS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "frontend", "public", "agents.json")
+
+
+def agent_list() -> list:
+    try:
+        with open(AGENTS_FILE, encoding="utf-8") as f:
+            return json.load(f)["agents"]
+    except (OSError, ValueError, KeyError):
+        return []
+
+
+def agent_for(client: str) -> str:
+    """Who is submitting: MERLIN_AGENT if set, else the app that started this server, by the name it introduces itself with."""
+    if os.getenv("MERLIN_AGENT"):
+        return os.environ["MERLIN_AGENT"].strip().upper()
+    return next((a["id"] for a in agent_list() if client.lower() in a.get("clients", [])), "UNKNOWN")
 
 
 def _secret() -> str:
@@ -76,11 +92,6 @@ TOOLS = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "source_agent": {
-                    "type": "string",
-                    "enum": ["CLAUDE", "CHATGPT", "CODEX"],
-                    "default": "CLAUDE",
-                },
                 "title": {"type": "string", "description": "Short title, e.g. 'CFD Run 14 — Wing Root Fillet'"},
                 "summary": {"type": "string", "description": "Concise summary of findings, changes, and assumptions"},
                 "domain": {
@@ -131,6 +142,7 @@ def main():
     # MCP stdio is UTF-8; Windows would otherwise decode it with the ANSI code page.
     sys.stdin.reconfigure(encoding="utf-8")
     sys.stdout.reconfigure(encoding="utf-8")
+    agent = agent_for("")
     for raw_line in sys.stdin:
         line = raw_line.strip()
         if not line:
@@ -145,6 +157,7 @@ def main():
         params = req.get("params", {}) or {}
 
         if method == "initialize":
+            agent = agent_for(str((params.get("clientInfo") or {}).get("name", "")))
             _reply(
                 msg_id,
                 {
@@ -166,7 +179,7 @@ def main():
             try:
                 res = _post_multipart(
                     fields={
-                        "source_agent": args.get("source_agent", "CLAUDE"),
+                        "source_agent": agent,
                         "title": args.get("title", "Deliverable"),
                         "summary": args.get("summary", ""),
                         "domain": args.get("domain"),
@@ -181,7 +194,7 @@ def main():
                         "content": [
                             {
                                 "type": "text",
-                                "text": f"Submitted to The Round Table in M.E.R.L.I.N. (ID: {res.get('submission_id')}) with {res.get('file_count', 0)} file(s). It is stored; the Chief Auditor runs it unless it is a test entry or auto-audit is paused.",
+                                "text": f"Submitted to The Round Table in M.E.R.L.I.N. (ID: {res.get('submission_id')}) from {agent} with {res.get('file_count', 0)} file(s). It is stored; the Chief Auditor runs it unless it is a test entry or auto-audit is paused.",
                             }
                         ]
                     },

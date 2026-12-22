@@ -3,7 +3,8 @@
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { pretty, readFigure } from "./figure";
-import { agentName, findingOf, headlineOf, statsOf, verdictOf, type Entry, type Stat, type Tone } from "./entry";
+import { nameIn, useAgents } from "../agents";
+import { findingOf, headlineOf, statsOf, verdictOf, type Entry, type Stat, type Tone } from "./entry";
 import css from "./results.module.css";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
@@ -65,6 +66,7 @@ type Run = { state: "idle" | "running" } | { state: "failed"; why: string };
 
 /** One entry, read in full: everything else in the hall steps back while this sheet is open. */
 export default function Results({ id, still, news, onClose, onChanged }: { id: string; still: boolean; news: number; onClose: () => void; onChanged: () => void }) {
+  const agents = useAgents();
   const dialog = useRef<HTMLDialogElement>(null);
   const [entry, setEntry] = useState<Entry | null>(null);
   const [lost, setLost] = useState("");
@@ -166,20 +168,21 @@ export default function Results({ id, still, news, onClose, onChanged }: { id: s
                 <div>
                   <p className={css.verdict}>{verdict.say}</p>
                   <h2 id="results-title">{verdict.audited ? findingOf(entry) : headlineOf(entry.title)}</h2>
-                  <p className={css.from}>{verdict.audited && <>{entry.title}<br /></>}From {agentName(entry.source_agent)}, {when}{entry.is_baseline && ". Current baseline"}{entry.is_test && ". Test entry"}{entry.archived && ". Archived"}</p>
+                  <p className={css.from}>{verdict.audited && <>{entry.title}<br /></>}From {nameIn(agents, entry.source_agent)}, {when}{entry.is_baseline && ". Current baseline"}{entry.is_test && ". Test entry"}{entry.archived && ". Archived"}</p>
                 </div>
               </header>
+              {entry.source_notice && <p className={css.warning}><strong>Unverified source.</strong> {entry.source_notice}</p>}
               {entry.triage_warning && <p className={css.warning}>{entry.triage_warning}</p>}
 
               {verdict.audited ? (
                 <div className={css.body} data-chart={!!figure || stats.length > 0}>
-                  <Figures stats={stats} still={still} note={verdict.tone === "amber" ? `Reported by ${agentName(entry.source_agent)}, not checked` : undefined} />
+                  <Figures stats={stats} still={still} note={verdict.tone === "amber" ? `Reported by ${nameIn(agents, entry.source_agent)}, not checked` : undefined} />
                   {figure ? <figure className={css.figure}><figcaption>{figure.title}</figcaption><Chart figure={figure} still={still} className={css.chart} /></figure>
                     : <div className={css.summary}><p>{entry.executive_summary}</p><p className={css.none}>The auditor didn’t draw a chart for this entry.</p></div>}
                 </div>
               ) : (
                 <div className={css.body} data-chart={stats.length > 0}>
-                  <Figures stats={stats} still={still} note={`Reported by ${agentName(entry.source_agent)}, not checked`} />
+                  <Figures stats={stats} still={still} note={`Reported by ${nameIn(agents, entry.source_agent)}, not checked`} />
                   <div className={css.summary}><p>{entry.summary || "No summary came with this entry."}</p></div>
                 </div>
               )}

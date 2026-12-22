@@ -3,7 +3,7 @@ export interface Metric { label: string; value: number; unit?: string }
 export interface Entry {
   id: string; created_at: string | null; source_agent: string; domain: string; title: string; summary: string; audit_status: string; executive_summary: string;
   metrics: Metric[]; discrepancies: string[]; trends: string[]; next_steps: string[]; python_verification_output: string; plotly_chart: unknown; files: string[];
-  triage_warning?: string; archived: boolean; is_test: boolean; is_baseline: boolean;
+  triage_warning?: string; source_notice?: string; archived: boolean; is_test: boolean; is_baseline: boolean;
 }
 
 export type Tone = "green" | "red" | "amber" | "grey";
@@ -14,9 +14,6 @@ export const verdictOf = (status: string): { say: string; tone: Tone; audited: b
   : status === "MISMATCH_DETECTED" ? { say: "Mismatch found", tone: "red", audited: true }
   : status === "UNVERIFIED" ? { say: "Could not be verified", tone: "amber", audited: true }
   : NOT_YET;
-
-const AGENTS: Record<string, string> = { CLAUDE: "Claude", CLAUDE_CODE: "Claude Code", CHATGPT: "ChatGPT", CODEX: "Codex", GITHUB: "GitHub", INBOX: "the inbox", USER: "you" };
-export const agentName = (a: string) => AGENTS[a] ?? "an unknown sender";
 
 const words = (s: string) => s.trim().split(/\s+/);
 /** The auditor's opening sentence, cut to twelve words. The full text is in the counsel below it. */
