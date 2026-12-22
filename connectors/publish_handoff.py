@@ -92,7 +92,7 @@ def main():
     p.add_argument("--summary")
     p.add_argument("--agent", help="Who made it, e.g. CHATGPT (UNKNOWN if omitted)")
     p.add_argument("--iteration", help="Iteration ID (default <revision>/<run>)")
-    p.add_argument("--submission", help="Link an existing Round Table entry instead of adding one")
+    p.add_argument("--submission", help="Link an existing entry instead of adding one")
     p.add_argument("--commit", help="Git commit the bundle was built from")
     p.add_argument("--repo", default=REPO, help="Repository to read the commit from")
     p.add_argument("--script", action="append", default=[], metavar="FILE=SCRIPT", help="Raw script behind a file, e.g. bracket.step=scripts/bracket.py")

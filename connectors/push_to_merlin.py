@@ -13,7 +13,7 @@ from merlin_mcp import _post_multipart, agent_list
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Push finished work directly into The Round Table (M.E.R.L.I.N.)")
+    parser = argparse.ArgumentParser(description="Push finished work directly into M.E.R.L.I.N.")
     parser.add_argument("--agent", required=True, choices=[a["id"] for a in agent_list()])
     parser.add_argument("--title", required=True)
     parser.add_argument("--summary", default="")

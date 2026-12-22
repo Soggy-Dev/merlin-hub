@@ -284,7 +284,7 @@ def _prepare_and_store(revision: str, run_id: str) -> Tuple[Dict[str, Any], Dict
 
 
 async def publish(revision: str, run_id: str, register: RegisterCallback) -> Dict[str, Any]:
-    """Publishes one run folder and adds the matching Round Table entry. Publishing the same content again is a no-op."""
+    """Publishes one run folder and adds the matching entry. Publishing the same content again is a no-op."""
     data, row = await asyncio.to_thread(_prepare_and_store, revision, run_id)
     if data.get("new_submission"):
         await register(data, bundle_files(run_dir(revision, run_id)), data["artifacts"])

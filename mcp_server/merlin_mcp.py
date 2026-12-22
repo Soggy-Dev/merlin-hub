@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 M.E.R.L.I.N. Local MCP Server (Zero-Dependency Python Stdlib)
-Connects Claude Desktop, Claude Code, and Codex CLI directly to The Round Table.
+Connects Claude Desktop, Claude Code, and Codex CLI directly to M.E.R.L.I.N..
 
 Exposes a single tool: `submit_to_merlin`
 so finished CFD ZIPs, reports, wing-section updates, and metrics push automatically to http://localhost:8000.
@@ -10,6 +10,7 @@ import json
 import mimetypes
 import os
 import sys
+import urllib.error
 import urllib.request
 import uuid
 
@@ -81,12 +82,16 @@ def _post_multipart(fields: dict, file_paths: list) -> dict:
         return json.loads(resp.read().decode("utf-8"))
 
 
+# The optional parts of an entry, written by the backend's details.py; backend/tests/test_details.py compares the two.
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "details.schema.json"), encoding="utf-8") as _f:
+    DETAILS = json.load(_f)
+
 TOOLS = [
     {
         "name": "submit_to_merlin",
         "description": (
             "Automatically pushes a finished engineering or business deliverable (including ZIP archives, "
-            "CFD CSVs, reports, and PNG/JPG charts) to The Round Table inside M.E.R.L.I.N. "
+            "CFD CSVs, reports, and PNG/JPG charts) to M.E.R.L.I.N. "
             "for mathematical verification, consensus checking, trend tracking, and interactive charting."
         ),
         "inputSchema": {
@@ -120,6 +125,7 @@ TOOLS = [
                     "type": "boolean",
                     "description": "True for test/smoke entries: stored but never sent to an LLM for audit",
                 },
+                **DETAILS,
             },
             "required": ["title", "summary"],
         },
@@ -162,7 +168,7 @@ def main():
                 {
                     "protocolVersion": "2024-11-05",
                     "capabilities": {"tools": {}},
-                    "serverInfo": {"name": "merlin-round-table-mcp", "version": "1.0.0"},
+                    "serverInfo": {"name": "merlin-mcp", "version": "1.0.0"},
                 },
             )
         elif method == "notifications/initialized":
@@ -183,6 +189,7 @@ def main():
                         "summary": args.get("summary", ""),
                         "domain": args.get("domain"),
                         "metrics_json": json.dumps(args.get("metrics", [])),
+                        "details_json": json.dumps({k: args[k] for k in DETAILS if args.get(k) is not None}),
                         "is_test": "true" if args.get("is_test") else "false",
                     },
                     file_paths=args.get("file_paths", []),
@@ -193,11 +200,17 @@ def main():
                         "content": [
                             {
                                 "type": "text",
-                                "text": f"Submitted to The Round Table in M.E.R.L.I.N. (ID: {res.get('submission_id')}) from {agent} with {res.get('file_count', 0)} file(s). It is stored; the Chief Auditor runs it unless it is a test entry or auto-audit is paused.",
+                                "text": f"Submitted to M.E.R.L.I.N. (ID: {res.get('submission_id')}) from {agent} with {res.get('file_count', 0)} file(s). It is stored; the Chief Auditor runs it unless it is a test entry or auto-audit is paused.",
                             }
                         ]
                     },
                 )
+            except urllib.error.HTTPError as exc:  # the hub says what is wrong with the entry
+                try:
+                    why = json.loads(exc.read().decode("utf-8")).get("detail", "")
+                except ValueError:
+                    why = ""
+                _reply(msg_id, {"isError": True, "content": [{"type": "text", "text": f"M.E.R.L.I.N. refused the entry ({exc.code}): {why}"}]})
             except Exception as exc:
                 _reply(
                     msg_id,

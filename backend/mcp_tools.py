@@ -29,7 +29,7 @@ def _tool(name: str, description: str, properties: Dict[str, Any], required: Lis
 READ_TOOLS: List[Dict[str, Any]] = [
     _tool(
         "list_submissions",
-        "List recent Round Table submissions (newest first) with status and a short summary. Read-only: never starts an audit.",
+        "List recent submissions (newest first) with status and a short summary. Read-only: never starts an audit.",
         {
             "division": {"type": "string", "enum": list(DIVISIONS), "description": "Optional filter"},
             "limit": {"type": "integer", "minimum": 1, "maximum": MAX_LIST, "description": f"Default 20, max {MAX_LIST}"},
@@ -83,6 +83,7 @@ def _brief(item: Dict[str, Any]) -> Dict[str, Any]:
         "is_baseline": item["is_baseline"],
         "file_count": len(item["files"]),
         "executive_summary": (item["executive_summary"] or "")[:300],
+        "rating": item.get("rating", ""),
     }
 
 
@@ -99,6 +100,8 @@ def _detail(item: Dict[str, Any]) -> Dict[str, Any]:
         files=item["files"],
         has_chart=bool(item["plotly_chart"]),  # chart JSON is omitted
         artifacts=item["artifacts"],
+        details=item.get("details", {}),
+        worked_out=item.get("worked_out", {}),
     )
     return out
 
@@ -141,7 +144,7 @@ def call_read_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
     if name == "get_submission":
         sub_id = _require_str(args, "submission_id", _ID, "a submission ID")
         item = get_submission(sub_id)
-        if not item:
+        if not item or item.get("deleted_at"):
             raise ToolError(f"No submission with ID {sub_id}.")
         return _detail(item)
 

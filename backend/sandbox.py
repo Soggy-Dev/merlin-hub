@@ -21,7 +21,7 @@ def image_to_data_url(local_path: str) -> str:
 def run_verification_python(code: str, timeout_sec: int = 10) -> Tuple[bool, str]:
     """
     Executes M.E.R.L.I.N.'s pure-Python verification script in a locked-down subprocess.
-    Recomputes numbers from Round Table reports and CSVs rather than trusting prose.
+    Recomputes numbers from reports and CSVs rather than trusting prose.
     """
     if not code or not code.strip():
         return True, "No verification script needed."

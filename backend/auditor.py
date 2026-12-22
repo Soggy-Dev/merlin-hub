@@ -9,16 +9,22 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 from openai import AsyncOpenAI
 
 import agents
+import details
+import light
 import quota
+import rating
 import topics
 from db import (
     find_duplicate,
     get_context,
     get_recent_history_for_trends,
+    list_corrections,
     list_deferred,
+    list_unrated,
     list_unsorted,
     looks_like_test,
     save_submission,
+    set_rating,
     set_topic,
 )
 from sandbox import image_to_data_url, run_verification_python
@@ -201,6 +207,8 @@ def compute_content_hash(title: str, summary: str, reported_metrics: List[Dict[s
         json.dumps(unpacked.get("csv_summaries", []), sort_keys=True, default=str),
         json.dumps(unpacked.get("text_excerpts", []), sort_keys=True, default=str),
     ]
+    if unpacked.get("details"):
+        parts.append(json.dumps(unpacked["details"], sort_keys=True))
     if unpacked.get("artifacts"):  # same text but different files is a new iteration, not a duplicate
         parts.append(json.dumps(sorted(a["sha256"] for a in unpacked["artifacts"])))
     return hashlib.sha256("\x1f".join(parts).encode("utf-8")).hexdigest()
@@ -220,6 +228,7 @@ def rebuild_unpacked(record: Dict[str, Any]) -> Dict[str, Any]:
         "division_by": context.get("division_by") or "unknown",
         "files": record.get("files", []),
         "artifacts": record.get("artifacts", []),
+        "details": record.get("details") or {},
         "images": images,
         "csv_summaries": context.get("csv_summaries", []),
         "text_excerpts": context.get("text_excerpts", []),
@@ -237,6 +246,18 @@ def _chat_messages(model: quota.ModelChoice, system: str, payload_json: str, ima
     else:
         return [{"role": "system", "content": system}, {"role": "user", "content": user_content}]
     return [{"role": "user", "content": user_content}]
+
+
+def read_discrepancies(raw: Any) -> Tuple[List[str], List[Dict[str, Any]]]:
+    """What the auditor found wrong, and for each what it rests on and whether it could be meant that way. Plain sentences are fine too."""
+    found, doubts = [], []
+    for item in raw if isinstance(raw, list) else []:
+        given = item if isinstance(item, dict) else {"what": item}
+        what = str(given.get("what") or "").strip()
+        if what:
+            found.append(what)
+            doubts.append({"assumption": str(given.get("assumption") or "").strip(), "intentional": given.get("could_be_intentional") is True})
+    return found, doubts
 
 
 async def _call_audit_chain(
@@ -357,6 +378,7 @@ async def process_submission(
                 "archived": archived,
                 "content_hash": content_hash,
                 "context": context,
+                "details": unpacked.get("details"),
             }
         )
         await _emit(event_cb, sub_id, "MERLIN_GATE", domain, stage, f"{status}: {title} ({note})", record)
@@ -381,6 +403,8 @@ async def process_submission(
             )
             if LOCAL_SORT and not given:  # it is stored by now, so nothing is lost if the local model is slow or away
                 await sort_entry(record, event_cb)
+            if LOCAL_SORT:
+                await rate_entry(record, event_cb)
             return record
 
     # Step 1: Free Local Gemma 4 Triage & Visual Read
@@ -399,7 +423,7 @@ async def process_submission(
 
     triage_prompt = (
         "You are M.E.R.L.I.N. Local Triage running on an RTX 5060.\n"
-        "Sort this incoming Round Table deliverable into exactly one topic, by CONTENT, not by who sent it.\n"
+        "Sort this incoming deliverable into exactly one topic, by CONTENT, not by who sent it.\n"
         f"{topics.described()}\n"
         "If images (CFD contours, pressure plots, wing profiles, website screenshots) are attached, write a crisp 2-3 sentence 'visual_notes' summary.\n"
         'Return ONLY valid JSON: {"domain": "ONE_TOPIC", "visual_notes": "..."}.\n\n'
@@ -453,9 +477,9 @@ async def process_submission(
     )
 
     audit_system = (
-        "You are M.E.R.L.I.N. (Multi-agent Executive Reasoning, Logistics and Intelligence Network), the Chief Executive Auditor overseeing The Round Table.\n"
+        "You are M.E.R.L.I.N. (Multi-agent Executive Reasoning, Logistics and Intelligence Network), the Chief Executive Auditor overseeing the work of several AI agents.\n"
         "You review finished deliverables pushed by frontier models (Claude, ChatGPT, Codex) or GitHub.\n"
-        "You NEVER trigger or re-prompt external agents — you ONLY verify, synthesize Round Table consensus/conflicts, chart, and advise the founder.\n\n"
+        "You NEVER trigger or re-prompt external agents — you ONLY verify, synthesize the agents' consensus/conflicts, chart, and advise the founder.\n\n"
         "Your tasks:\n"
         "1. Extract key numeric metrics from the summary, reported_metrics, and unpacked CSV stats.\n"
         "2. Write a short pure-Python verification script (standard library / numpy only) that double-checks any derived math (e.g. L/D = Cl/Cd, profit margins, deltas vs prior runs) and prints PASS or FAIL per check.\n"
@@ -470,7 +494,7 @@ async def process_submission(
         '  "audit_status": "VERIFIED" or "MISMATCH_DETECTED" or "DISCREPANCY_FOUND",\n'
         '  "executive_summary": "Concise executive counsel for the founder: 2-4 short sentences, no more",\n'
         '  "metrics": [{"label": "Peak L/D", "value": 18.4, "unit": "ratio"}],\n'
-        '  "discrepancies": ["Any math error or Round Table geometry/assumption conflict (empty list if none)"],\n'
+        '  "discrepancies": [{"what": "One math error or geometry/assumption conflict", "assumption": "What you assumed when you called it a conflict", "could_be_intentional": true or false}] (empty list if none),\n'
         '  "trends": ["Trend vs prior runs/weeks (empty list if first run)"],\n'
         '  "next_steps": ["Concrete suggested next step for the founder"],\n'
         '  "python_verification_code": "import math\\nprint(\'Check 1: PASS\')",\n'
@@ -491,6 +515,9 @@ async def process_submission(
         "attachments": [{"filename": img.get("filename"), "url": img.get("url")} for img in public_images],
         "recent_domain_history": history,
     }
+    if unpacked.get("details"):  # what the sender said about it, and what code worked out from that
+        audit_payload["sender_details"] = {**unpacked["details"], "series": [{**s, "x": s["x"][:60], "y": s["y"][:60]} for s in unpacked["details"].get("series", [])]}
+        audit_payload["worked_out_by_code"] = details.worked_out(unpacked["details"])
 
     deferred_reason: Optional[str] = None
     try:
@@ -528,15 +555,16 @@ async def process_submission(
         parsed["next_steps"] = ["Check GEMINI_API_KEY in .env or ensure Ollama gemma4:e2b is running, then press Run audit."]
 
     if deferred_reason:
-        status, py_out, discrepancies = "AUDIT_DEFERRED", "", []
+        status, py_out, discrepancies, doubts = "AUDIT_DEFERRED", "", [], []
     else:
         py_code = parsed.get("python_verification_code", "")
         ok, py_out = run_verification_python(py_code)
         status = parsed.get("audit_status", "UNVERIFIED")
-        discrepancies = parsed.get("discrepancies", [])
+        discrepancies, doubts = read_discrepancies(parsed.get("discrepancies"))
         if not ok:
             status = "DISCREPANCY_FOUND"
             discrepancies.append(f"Python sandbox check flagged an error: {py_out}")
+            doubts.append({"assumption": "", "intentional": False})
         elif status == "VERIFIED" and agents.notice(source_agent):
             status = "UNVERIFIED"  # sums that add up do not make a post on X true
 
@@ -553,6 +581,7 @@ async def process_submission(
             "executive_summary": parsed.get("executive_summary", ""),
             "metrics": parsed.get("metrics", reported_metrics),
             "discrepancies": discrepancies,
+            "doubts": doubts,
             "trends": parsed.get("trends", []),
             "next_steps": parsed.get("next_steps", []),
             "python_verification_output": py_out,
@@ -563,8 +592,11 @@ async def process_submission(
             "is_test": is_test,
             "content_hash": content_hash,
             "context": context,
+            "details": unpacked.get("details"),
         }
     )
+    if LOCAL_SORT and not record.get("rated_by"):
+        asyncio.create_task(rate_entry(record, event_cb))
 
     await _emit(
         event_cb,
@@ -590,6 +622,8 @@ async def ask_topic(title: str, summary: str, files: List[str]) -> str:
         reply = await ollama_client.chat.completions.create(
             model=LOCAL_VISION_MODEL, messages=[{"role": "user", "content": prompt}], temperature=0, max_tokens=200, reasoning_effort="none", timeout=90
         )
+        if light.on():
+            await light.send_away(OLLAMA_BASE_URL, LOCAL_VISION_MODEL)
     topic = topics.exact(str(_extract_json(reply.choices[0].message.content or "").get("topic", "")))
     if not topic:
         raise ValueError("no topic in the reply")
@@ -613,12 +647,43 @@ async def sort_entry(record: Dict[str, Any], event_cb: EventCallback = None) -> 
     return True
 
 
+async def rate_entry(record: Dict[str, Any], event_cb: EventCallback = None) -> bool:
+    """Lets Gemma rate an entry and write its title and preview. False when the local model is not there; then it stays unrated and visible."""
+    sure = rating.by_rule(record)
+    reply: Dict[str, Any] = {}
+    if sure != "noise":  # nobody reads the preview of a test
+        try:
+            system = rating.SYSTEM + rating.examples(list_corrections())
+            async with _sorting:
+                answer = await ollama_client.chat.completions.create(
+                    model=LOCAL_VISION_MODEL,
+                    messages=[{"role": "system", "content": system}, {"role": "user", "content": rating.question(record)}],
+                    temperature=0, max_tokens=220, reasoning_effort="none", timeout=90,
+                )
+                if light.on():
+                    await light.send_away(OLLAMA_BASE_URL, LOCAL_VISION_MODEL)
+            reply = _extract_json(answer.choices[0].message.content or "")
+        except ValueError:
+            pass  # an answer that cannot be read: the rule or "result" stands, with a title from the entry itself
+        except Exception as exc:
+            print(f"[auditor] {record['id']}: not rated by the local model: {type(exc).__name__}", flush=True)
+            return False
+    value, title, line, asks = rating.read(reply, record)
+    stored = set_rating(record["id"], sure or value or "result", "rule" if sure else "gemma", title, line, asks)
+    if stored:
+        await _emit(event_cb, record["id"], "GEMMA4_LOCAL", stored["domain"], "RATED", f"Rated '{record['title']}': {stored['rating']}.", {"title": record["title"], "rating": stored["rating"]})
+    return True
+
+
 async def sort_later_loop():
-    """Sorts what Gemma has not seen: entries that came in while it was away, and those from when there were only two topics."""
+    """Sorts and rates what Gemma has not seen: entries that came in while it was away, and those from before it did this work."""
     while LOCAL_SORT:
         try:
             for record in list_unsorted():
                 if not await sort_entry(record):
+                    break
+            for record in list_unrated():
+                if not await rate_entry(record):
                     break
         except Exception as exc:
             print(f"[auditor] sorting stopped: {type(exc).__name__}: {exc}", flush=True)

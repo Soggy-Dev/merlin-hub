@@ -163,6 +163,14 @@ class ChainTests(unittest.TestCase):
             self.call([FakeAPIError(401, "bad key")], [GOOD_REPLY])
 
 
+class DiscrepancyTests(unittest.TestCase):
+    def test_sentences_and_objects(self):
+        found, doubts = auditor.read_discrepancies(["Sum is off", {"what": "Span differs", "assumption": "Same wing as R4", "could_be_intentional": True}, {"what": ""}, 7])
+        self.assertEqual(found, ["Sum is off", "Span differs", "7"])
+        self.assertEqual(doubts[1], {"assumption": "Same wing as R4", "intentional": True})
+        self.assertEqual(auditor.read_discrepancies(None), ([], []))
+
+
 class ProcessSubmissionTests(unittest.TestCase):
     """Drives process_submission end to end with a recording save_submission."""
 
@@ -180,6 +188,7 @@ class ProcessSubmissionTests(unittest.TestCase):
             mock.patch.object(auditor, "save_submission", side_effect=lambda d: (self.saved.append(d), d)[1]),
             mock.patch.object(auditor, "find_duplicate", return_value=None),
             mock.patch.object(auditor, "get_recent_history_for_trends", return_value=[]),
+            mock.patch.object(auditor, "rate_entry", mock.AsyncMock()),  # see test_rating.py
             mock.patch.object(auditor.ollama_client.chat.completions, "create", forbidden),
         ]
         for p in self.patches:

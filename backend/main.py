@@ -17,6 +17,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError
 
 import agents
+import details
+import light
 import handoffs
 import mcp_tools
 import quota
@@ -24,8 +26,10 @@ import topics
 from artifacts import HANDOFF_ROOT, scan_upload_folder
 from auditor import deferred_retry_loop, process_submission, rebuild_unpacked, sort_later_loop
 from db import (
+    TRASH_DAYS,
     archive_bulk,
     backfill_artifacts,
+    change_many,
     create_handoff,
     delete_submission,
     get_handoff,
@@ -33,9 +37,12 @@ from db import (
     init_db,
     list_handoffs,
     list_submissions,
+    past_trash_time,
     set_flags,
+    set_rating,
     set_topic,
     set_handoff_active,
+    trash_tests,
 )
 from guard import ALLOWED_ORIGINS, OriginGuard
 from unpacker import UPLOAD_ROOT, catalog, unpack_submission_files
@@ -65,15 +72,16 @@ async def trigger_ingest(
     raw_files: List[Tuple[str, bytes]],
     metrics: List[dict],
     is_test: bool = False,
+    extra: Optional[Dict[str, Any]] = None,
 ) -> str:
     sub_id = uuid.uuid4().hex[:8]
-    unpacked = await asyncio.to_thread(unpack_submission_files, sub_id, source_agent, raw_files)
+    unpacked = {**await asyncio.to_thread(unpack_submission_files, sub_id, source_agent, raw_files), "details": extra or {}}
     await _start_processing(sub_id, source_agent, title, summary, domain, unpacked, metrics, is_test)
     return sub_id
 
 
 async def register_handoff_submission(data: Dict[str, Any], files: List[Tuple[str, str]], artifacts: List[dict]) -> str:
-    """The Round Table entry for a published bundle. Its files stay in handoffs/; nothing is copied."""
+    """The entry for a published bundle. Its files stay in handoffs/; nothing is copied."""
     unpacked = {**await asyncio.to_thread(catalog, files, data["source_agent"]), "artifacts": artifacts}
     unpacked["files"] = [a["name"] for a in artifacts]  # includes files held in a release, not only local ones
     summary = data["summary"] or f"Hand-off {data['revision']}/{data['run_id']}."
@@ -99,7 +107,7 @@ async def _start_processing(
             "agent": source_agent,
             "domain": domain or "ALL",
             "stage": "INGESTED",
-            "message": f"The Round Table received '{title}' from {source_agent} ({len(unpacked['files'])} file(s), {len(unpacked['images'])} image(s)).",
+            "message": f"M.E.R.L.I.N. received '{title}' from {source_agent} ({len(unpacked['files'])} file(s), {len(unpacked['images'])} image(s)).",
             "payload": {"title": title, "files": unpacked["files"]},
         }
     )
@@ -128,6 +136,23 @@ def _refuse_sample_secret():
         )
 
 
+def _remove_for_good(sub_id: str) -> None:
+    delete_submission(sub_id)
+    shutil.rmtree(os.path.join(UPLOAD_ROOT, sub_id), ignore_errors=True)
+
+
+async def _empty_trash_loop():
+    """Removes what has been in the trash for 30 days."""
+    while True:
+        try:
+            for sub_id in await asyncio.to_thread(past_trash_time):
+                await asyncio.to_thread(_remove_for_good, sub_id)
+                print(f"[trash] {sub_id} removed after {TRASH_DAYS} days", flush=True)
+        except Exception as exc:
+            print(f"[trash] stopped: {type(exc).__name__}: {exc}", flush=True)
+        await asyncio.sleep(6 * 3600)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     _refuse_sample_secret()
@@ -138,7 +163,9 @@ async def lifespan(app: FastAPI):
     handoff_task = asyncio.create_task(handoffs.watch_handoffs_loop(register_handoff_submission))
     retry_task = asyncio.create_task(deferred_retry_loop(broadcast_event))  # no-op unless MERLIN_AUTO_AUDIT is on
     sort_task = asyncio.create_task(sort_later_loop())
+    trash_task = asyncio.create_task(_empty_trash_loop())
     yield
+    trash_task.cancel()
     inbox_task.cancel()
     github_task.cancel()
     handoff_task.cancel()
@@ -202,6 +229,12 @@ class JsonIngestRequest(BaseModel):
     metrics: List[Dict] = Field(default_factory=list, description="List of {label, value, unit} numeric claims")
     is_test: bool = Field(default=False, description="Tag as a test/smoke entry: stored, but never sent to an LLM for audit")
     files: List[InlineFile] = Field(default_factory=list, description="Raw scripts, logs and small text files, sent whole")
+    confidence: Any = None  # these six are optional and checked in details.py
+    assumptions: Any = None
+    next_steps: Any = None
+    series: Any = None
+    equations: Any = None
+    cfd: Any = None
 
 
 def _require_secret(x_merlin_secret: Optional[str]):
@@ -237,6 +270,17 @@ class HandoffActiveRequest(BaseModel):
     is_active: bool
 
 
+def _details(given: Any) -> Dict[str, Any]:
+    """The optional parts of an entry, or 422 with what is wrong. Nothing is stored in part."""
+    try:
+        given = json.loads(given or "{}") if isinstance(given, str) else given
+        if not isinstance(given, dict):
+            raise ValueError("the optional fields must be an object")
+        return details.clean(given)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+
 def _topic(name: str) -> str:
     found = topics.resolve(name)
     if not found:
@@ -249,6 +293,13 @@ class FlagsRequest(BaseModel):
     archived: Optional[bool] = None
     is_test: Optional[bool] = None
     is_baseline: Optional[bool] = None
+    rating: Optional[Literal["needs_you", "result", "noise"]] = None
+    on_board: Optional[bool] = None
+
+
+class ManyRequest(BaseModel):
+    ids: List[str] = Field(..., min_length=1, max_length=500)
+    action: Literal["archive", "unarchive", "trash", "restore"]
 
 
 class BulkArchiveRequest(BaseModel):
@@ -257,14 +308,27 @@ class BulkArchiveRequest(BaseModel):
 
 @app.get("/api/health")
 async def health():
-    return {"status": "online", "network": "M.E.R.L.I.N.", "environment": "The Round Table"}
+    return {"status": "online", "network": "M.E.R.L.I.N.", "environment": "local"}
+
+
+@app.post("/api/light")
+async def api_light(on: bool = True):
+    """Asked again and again by the hall while memory is short or its light page is open. See light.py."""
+    if not on:
+        light.end()
+    else:
+        new = not light.on()
+        light.keep()
+        if new:
+            asyncio.create_task(light.send_away(*light.base_and_model()))
+    return {"light": light.on()}
 
 
 @app.get("/api/submissions")
 async def api_list_submissions(
-    domain: Optional[str] = None, archived: bool = False, include_test: bool = True, only_test: bool = False, limit: int = Query(40, ge=1, le=500)
+    domain: Optional[str] = None, archived: bool = False, include_test: bool = True, only_test: bool = False, trashed: bool = False, limit: int = Query(40, ge=1, le=500)
 ):
-    return list_submissions(domain=domain, limit=limit, archived=archived, include_test=include_test, only_test=only_test)
+    return list_submissions(domain=domain, limit=limit, archived=archived, include_test=include_test, only_test=only_test, trashed=trashed)
 
 
 @app.get("/api/submissions/{sub_id}")
@@ -279,7 +343,9 @@ async def api_get_submission(sub_id: str):
 async def api_update_submission(sub_id: str, req: FlagsRequest):
     if req.domain is not None and not set_topic(sub_id, _topic(req.domain), "you"):
         raise HTTPException(status_code=404, detail="Submission not found")
-    item = set_flags(sub_id, archived=req.archived, is_test=req.is_test, is_baseline=req.is_baseline)
+    if req.rating is not None:
+        set_rating(sub_id, req.rating, "you")
+    item = set_flags(sub_id, archived=req.archived, is_test=req.is_test, is_baseline=req.is_baseline, on_board=req.on_board)
     if not item:
         raise HTTPException(status_code=404, detail="Submission not found")
     return item
@@ -312,11 +378,25 @@ async def api_run_audit(sub_id: str):
     item = get_submission(sub_id)
     if not item:
         raise HTTPException(status_code=404, detail="Submission not found")
+    if item["deleted_at"]:
+        raise HTTPException(status_code=409, detail="It is in the trash. Restore it first")
     if sub_id in AUDITS_IN_FLIGHT:
         raise HTTPException(status_code=409, detail="An audit is already running for this submission")
     AUDITS_IN_FLIGHT.add(sub_id)
     asyncio.create_task(_run_manual_audit(item))
     return {"status": "audit_started", "submission_id": sub_id}
+
+
+@app.post("/api/submissions/many")
+async def api_change_many(req: ManyRequest):
+    """Archives, restores or puts in the trash several entries at once. For the dashboard only: no agent tool can reach it."""
+    return {"action": req.action, "count": change_many(req.ids, req.action)}
+
+
+@app.post("/api/submissions/trash-tests")
+async def api_trash_tests():
+    """Puts every test entry in the trash, where it can be restored for 30 days."""
+    return {"action": "trash", "count": trash_tests()}
 
 
 @app.post("/api/submissions/bulk-archive")
@@ -396,30 +476,30 @@ async def api_audit_status():
 
 @app.delete("/api/submissions/{sub_id}")
 async def api_delete_submission(sub_id: str):
-    """Permanently removes an archived submission and its uploaded files."""
+    """Permanently removes a submission that is in the trash, and its uploaded files."""
     item = get_submission(sub_id)
     if not item:
         raise HTTPException(status_code=404, detail="Submission not found")
-    if not item["archived"]:
-        raise HTTPException(status_code=409, detail="Archive the submission before deleting it")
-    delete_submission(sub_id)
-    shutil.rmtree(os.path.join(UPLOAD_ROOT, item["id"]), ignore_errors=True)
+    if not item["deleted_at"]:
+        raise HTTPException(status_code=409, detail="Put the submission in the trash before deleting it for good")
+    _remove_for_good(item["id"])
     return {"status": "deleted", "submission_id": sub_id}
 
 
 @app.post("/api/ingest")
 async def ingest_multipart(
     source_agent: str = Form("USER"),
-    title: str = Form("Round Table Deliverable"),
+    title: str = Form("Deliverable"),
     summary: str = Form(""),
     domain: Optional[str] = Form(None),
     metrics_json: str = Form("[]"),
+    details_json: str = Form("{}"),
     is_test: bool = Form(False),
     files: Optional[List[UploadFile]] = File(default=None),
     x_merlin_secret: Optional[str] = Header(default=None),
 ):
     """
-    Universal multipart ingest endpoint for Claude MCP, Codex CLI, local scripts, and The Round Table HUD.
+    Universal multipart ingest endpoint for Claude MCP, Codex CLI, local scripts, and the dashboard.
     Accepts ZIP archives (e.g. cfd_run_14.zip), CSVs, Markdown reports, and PNG/JPG images.
     """
     _require_secret(x_merlin_secret)
@@ -433,6 +513,7 @@ async def ingest_multipart(
         metrics = json.loads(metrics_json or "[]")
     except Exception:
         metrics = []
+    extra = _details(details_json)
 
     sub_id = await trigger_ingest(
         source_agent=source_agent.upper(),
@@ -442,6 +523,7 @@ async def ingest_multipart(
         raw_files=raw_files,
         metrics=metrics,
         is_test=is_test,
+        extra=extra,
     )
     return {"submission_id": sub_id, "status": "ingested", "file_count": len(raw_files)}
 
@@ -459,6 +541,7 @@ async def ingest_json(
         raw_files = _decode_inline(req.files)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
+    extra = _details({k: getattr(req, k) for k in details.FIELDS})
     sub_id = await trigger_ingest(
         source_agent=req.source_agent.upper(),
         title=req.title,
@@ -467,6 +550,7 @@ async def ingest_json(
         raw_files=raw_files,
         metrics=req.metrics,
         is_test=req.is_test,
+        extra=extra,
     )
     return {"submission_id": sub_id, "status": "ingested", "file_count": len(raw_files)}
 
@@ -528,7 +612,7 @@ def _submit_tool_for(agent: str) -> dict:
 MCP_SUBMIT_TOOL = {
     "name": "submit_to_merlin",
     "description": (
-        "Push a finished engineering or business deliverable to The Round Table inside M.E.R.L.I.N. "
+        "Push a finished engineering or business deliverable to M.E.R.L.I.N. "
         "for mathematical verification, consensus checking, trend tracking, and charting. "
         "Attach the raw scripts behind the work in 'files'; an entry without files stores text only. "
         "STEP and other large files cannot be sent here: they are published from the handoffs/<revision>/<run_id>/ folder."
@@ -574,6 +658,7 @@ MCP_SUBMIT_TOOL = {
                 "type": "boolean",
                 "description": "Set true for test/smoke entries: they are stored but never sent to an LLM for audit",
             },
+            **details.schema(),
         },
         "required": ["title", "summary"],
     },
@@ -626,6 +711,11 @@ async def _mcp_submit(msg_id, args: dict, source_agent: str) -> JSONResponse:
         return _mcp_tool_text(msg_id, str(exc), True)
 
     try:
+        extra = details.clean(args)
+    except ValueError as exc:
+        return _mcp_tool_text(msg_id, f"{exc}. This field is optional: correct it or leave it out.", True)
+
+    try:
         sub_id = await trigger_ingest(
             source_agent=source_agent,
             title=title,
@@ -634,6 +724,7 @@ async def _mcp_submit(msg_id, args: dict, source_agent: str) -> JSONResponse:
             raw_files=raw_files,
             metrics=metrics,
             is_test=is_test,
+            extra=extra,
         )
     except Exception as exc:
         return _mcp_tool_text(msg_id, f"Ingest failed: {exc}", True)
@@ -643,7 +734,7 @@ async def _mcp_submit(msg_id, args: dict, source_agent: str) -> JSONResponse:
         note = "Audit is queued."
     else:
         note = "Auto-audit is paused; it is stored and waiting."
-    return _mcp_tool_text(msg_id, f"Submitted to The Round Table in M.E.R.L.I.N. (ID: {sub_id}) from {source_agent} with {len(raw_files)} file(s). {note}")
+    return _mcp_tool_text(msg_id, f"Submitted to M.E.R.L.I.N. (ID: {sub_id}) from {source_agent} with {len(raw_files)} file(s). {note}")
 
 
 @app.post("/mcp")
@@ -679,7 +770,7 @@ async def mcp_endpoint(request: Request, x_merlin_secret: Optional[str] = Header
             {
                 "protocolVersion": requested if requested in MCP_PROTOCOL_VERSIONS else MCP_PROTOCOL_VERSIONS[0],
                 "capabilities": {"tools": {}},
-                "serverInfo": {"name": "merlin-round-table", "version": "1.0.0"},
+                "serverInfo": {"name": "merlin", "version": "1.0.0"},
             },
         )
     if method == "ping":

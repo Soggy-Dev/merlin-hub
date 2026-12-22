@@ -1,4 +1,4 @@
-"""Who may sit at the Round Table: read from agents.json, the one list shared by the backend, both pages and the local tools.
+"""Who the agents are: read from agents.json, the one list shared by the backend, both pages and the local tools.
 
 It holds no secrets. An agent's token is MERLIN_MCP_<ID>_TOKEN in .env.agents, which only the gateway reads: the gateway turns
 the token into the agent's ID, and the ID decides here what that agent may do. See "Adding an agent" in README.md.

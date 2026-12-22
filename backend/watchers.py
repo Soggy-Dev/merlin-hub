@@ -17,7 +17,7 @@ IngestCallback = Callable[[str, str, str, Optional[str], List[Tuple[str, bytes]]
 async def watch_inbox_loop(ingest_cb: IngestCallback):
     """
     Watches /app/inbox for any ZIP, CSV, report, or image saved by desktop tools/scripts.
-    Automatically ingests new files into The Round Table and moves them into inbox/.processed/.
+    Automatically ingests new files into M.E.R.L.I.N. and moves them into inbox/.processed/.
     """
     os.makedirs(INBOX_ROOT, exist_ok=True)
     processed_dir = os.path.join(INBOX_ROOT, ".processed")

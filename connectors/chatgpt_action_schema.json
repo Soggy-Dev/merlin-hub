@@ -1,7 +1,7 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "M.E.R.L.I.N. — The Round Table Push API",
+    "title": "M.E.R.L.I.N. Push API",
     "version": "1.0.0",
     "description": "Paste this schema into a ChatGPT Custom GPT Action (replace servers[0].url with your Cloudflare Tunnel URL) so ChatGPT automatically sends finished order reports, website edits, and wing-section work to M.E.R.L.I.N."
   },
@@ -14,14 +14,17 @@
     "/api/ingest/json": {
       "post": {
         "operationId": "submitToMerlin",
-        "summary": "Push finished deliverable and metrics to The Round Table in M.E.R.L.I.N.",
+        "summary": "Push finished deliverable and metrics to M.E.R.L.I.N.",
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "type": "object",
-                "required": ["title", "summary"],
+                "required": [
+                  "title",
+                  "summary"
+                ],
                 "properties": {
                   "source_agent": {
                     "type": "string",
@@ -37,7 +40,15 @@
                   },
                   "domain": {
                     "type": "string",
-                    "enum": ["ENGINEERING", "SOFTWARE", "BUSINESS", "RESEARCH", "CREATIVE", "LIFE", "GENERAL"],
+                    "enum": [
+                      "ENGINEERING",
+                      "SOFTWARE",
+                      "BUSINESS",
+                      "RESEARCH",
+                      "CREATIVE",
+                      "LIFE",
+                      "GENERAL"
+                    ],
                     "description": "Optional topic. Leave it out unless you are sure: the hub sorts every entry itself"
                   },
                   "files": {
@@ -46,11 +57,25 @@
                     "description": "Raw scripts, logs and small text files, complete and never shortened. STEP files cannot be sent here.",
                     "items": {
                       "type": "object",
-                      "required": ["name", "content"],
+                      "required": [
+                        "name",
+                        "content"
+                      ],
                       "properties": {
-                        "name": { "type": "string" },
-                        "content": { "type": "string" },
-                        "encoding": { "type": "string", "enum": ["utf-8", "base64"], "default": "utf-8" }
+                        "name": {
+                          "type": "string"
+                        },
+                        "content": {
+                          "type": "string"
+                        },
+                        "encoding": {
+                          "type": "string",
+                          "enum": [
+                            "utf-8",
+                            "base64"
+                          ],
+                          "default": "utf-8"
+                        }
                       }
                     }
                   },
@@ -59,12 +84,234 @@
                     "items": {
                       "type": "object",
                       "properties": {
-                        "label": { "type": "string" },
-                        "value": { "type": "number" },
-                        "unit": { "type": "string" }
+                        "label": {
+                          "type": "string"
+                        },
+                        "value": {
+                          "type": "number"
+                        },
+                        "unit": {
+                          "type": "string"
+                        }
                       },
-                      "required": ["label", "value"]
+                      "required": [
+                        "label",
+                        "value"
+                      ]
                     }
+                  },
+                  "confidence": {
+                    "enum": [
+                      "high",
+                      "medium",
+                      "low"
+                    ],
+                    "type": "string",
+                    "description": "How sure you are of the result"
+                  },
+                  "assumptions": {
+                    "description": "What the result rests on, one short sentence each",
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 20,
+                    "type": "array"
+                  },
+                  "next_steps": {
+                    "description": "What the reader should do next, one short sentence each",
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 10,
+                    "type": "array"
+                  },
+                  "series": {
+                    "description": "Data to plot. Only series with the same units share a chart",
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "name": {
+                          "description": "What the line shows, e.g. 'Cl, 2.1M cells'",
+                          "maxLength": 80,
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "x": {
+                          "items": {
+                            "type": "number"
+                          },
+                          "maxItems": 2000,
+                          "minItems": 1,
+                          "type": "array"
+                        },
+                        "y": {
+                          "items": {
+                            "type": "number"
+                          },
+                          "maxItems": 2000,
+                          "minItems": 1,
+                          "type": "array"
+                        },
+                        "x_label": {
+                          "maxLength": 60,
+                          "type": "string"
+                        },
+                        "y_label": {
+                          "maxLength": 60,
+                          "type": "string"
+                        },
+                        "x_unit": {
+                          "maxLength": 24,
+                          "type": "string"
+                        },
+                        "y_unit": {
+                          "maxLength": 24,
+                          "type": "string"
+                        },
+                        "kind": {
+                          "description": "'projected' is drawn apart, as a future design or an estimate",
+                          "enum": [
+                            "measured",
+                            "computed",
+                            "projected"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "x",
+                        "y"
+                      ],
+                      "type": "object"
+                    },
+                    "maxItems": 12,
+                    "type": "array"
+                  },
+                  "equations": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "formula": {
+                          "description": "Plain text, e.g. 'L = 0.5 * rho * V^2 * S * Cl'",
+                          "maxLength": 300,
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "inputs": {
+                          "additionalProperties": {
+                            "type": "number"
+                          },
+                          "description": "Each symbol's value, in the units given",
+                          "maxProperties": 30,
+                          "type": "object"
+                        },
+                        "units": {
+                          "additionalProperties": {
+                            "type": "string"
+                          },
+                          "description": "Each symbol's unit",
+                          "maxProperties": 30,
+                          "type": "object"
+                        },
+                        "result": {
+                          "type": "number",
+                          "description": "The value you got"
+                        },
+                        "unit": {
+                          "description": "The result's unit",
+                          "maxLength": 24,
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "formula"
+                      ],
+                      "type": "object"
+                    },
+                    "maxItems": 12,
+                    "type": "array"
+                  },
+                  "cfd": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "solver": {
+                        "maxLength": 120,
+                        "type": "string"
+                      },
+                      "setup": {
+                        "description": "Turbulence model, boundary conditions, reference values",
+                        "maxLength": 1500,
+                        "type": "string"
+                      },
+                      "quantity": {
+                        "description": "What is compared between meshes, by hand and with a test, e.g. 'Cl'",
+                        "maxLength": 60,
+                        "type": "string"
+                      },
+                      "unit": {
+                        "maxLength": 24,
+                        "type": "string"
+                      },
+                      "meshes": {
+                        "items": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "name": {
+                              "maxLength": 40,
+                              "type": "string"
+                            },
+                            "cells": {
+                              "exclusiveMinimum": 0,
+                              "type": "integer"
+                            },
+                            "value": {
+                              "description": "The quantity you compare between meshes, e.g. Cl",
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "cells",
+                            "value"
+                          ],
+                          "type": "object"
+                        },
+                        "maxItems": 12,
+                        "type": "array"
+                      },
+                      "residuals": {
+                        "additionalProperties": {
+                          "type": "number"
+                        },
+                        "description": "Final residual of each equation",
+                        "maxProperties": 20,
+                        "type": "object"
+                      },
+                      "y_plus": {
+                        "minimum": 0.0,
+                        "type": "number",
+                        "description": "Highest y+ on the walls"
+                      },
+                      "mass_in": {
+                        "type": "number"
+                      },
+                      "mass_out": {
+                        "type": "number"
+                      },
+                      "hand_calculation": {
+                        "type": "number",
+                        "description": "The same quantity worked out by hand"
+                      },
+                      "test_value": {
+                        "type": "number",
+                        "description": "The same quantity from a real test. Leave it out if there was none"
+                      },
+                      "test_source": {
+                        "maxLength": 300,
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
                   }
                 }
               }

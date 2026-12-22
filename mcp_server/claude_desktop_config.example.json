@@ -1,6 +1,6 @@
 {
   "mcpServers": {
-    "merlin-round-table": {
+    "merlin": {
       "command": "python",
       "args": ["C:\\path\\to\\merlin-hub\\mcp_server\\merlin_mcp.py"],
       "env": {

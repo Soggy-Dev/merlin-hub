@@ -1,13 +1,15 @@
 import json
 import os
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy import Boolean, Column, DateTime, String, Text, create_engine, text
 from sqlalchemy.orm import declarative_base, sessionmaker
 
 import agents
+import details
+import rating
 import topics
 
 DATABASE_URL = os.getenv("DATABASE_URL", "")
@@ -51,9 +53,29 @@ class SubmissionRow(Base):
     content_hash = Column(String(64), index=True)  # duplicate-drop detection
     artifacts_json = Column(Text, default="[]")  # [{name, size_bytes, sha256, uri, kind}] for every stored file
     context_json = Column(Text, default="{}")  # CSV stats + text excerpts, kept so an audit can be re-run later
+    details_json = Column(Text, default="{}")  # the optional parts the sender gave, see details.py
+    rating = Column(String(16), nullable=False, default="", server_default="")  # needs_you, result or noise; empty: not rated yet
+    rated_by = Column(String(8), nullable=False, default="", server_default="")  # rule, gemma or you
+    short_title = Column(String(80), nullable=False, default="", server_default="")
+    preview = Column(Text, default="")
+    asks = Column(Text, default="")  # what the entry waits for the owner to do
+    on_board = Column(Boolean, nullable=False, default=False, server_default="false")  # moved from the orb to the Great Board
+    doubts_json = Column(Text, default="[]")  # per discrepancy: what it rests on, and whether it could be intentional
+    deleted_at = Column(DateTime(timezone=True))  # in the trash since then; removed for good after TRASH_DAYS
 
     def to_dict(self) -> Dict[str, Any]:
+        given = json.loads(self.details_json or "{}")
         return {
+            "details": given,
+            "worked_out": details.worked_out(given),
+            "rating": self.rating or "",
+            "rated_by": self.rated_by or "",
+            "short_title": self.short_title or rating.short_title("", self.title),
+            "preview": self.preview or "",
+            "asks": self.asks or "",
+            "on_board": bool(self.on_board),
+            "doubts": json.loads(self.doubts_json or "[]"),
+            "deleted_at": self.deleted_at.isoformat() if self.deleted_at else None,
             "id": self.id,
             "created_at": self.created_at.isoformat() if self.created_at else None,
             "source_agent": self.source_agent,
@@ -142,6 +164,18 @@ def init_db():
         conn.execute(text("ALTER TABLE submissions ADD COLUMN IF NOT EXISTS triage_warning TEXT DEFAULT ''"))
         conn.execute(text("ALTER TABLE submissions ADD COLUMN IF NOT EXISTS source_notice TEXT DEFAULT ''"))
         conn.execute(text("CREATE INDEX IF NOT EXISTS ix_submissions_content_hash ON submissions (content_hash)"))
+        for column, kind in (
+            ("details_json", "TEXT DEFAULT '{}'"),
+            ("rating", "VARCHAR(16) NOT NULL DEFAULT ''"),
+            ("rated_by", "VARCHAR(8) NOT NULL DEFAULT ''"),
+            ("short_title", "VARCHAR(80) NOT NULL DEFAULT ''"),
+            ("preview", "TEXT DEFAULT ''"),
+            ("asks", "TEXT DEFAULT ''"),
+            ("deleted_at", "TIMESTAMPTZ"),
+            ("on_board", "BOOLEAN NOT NULL DEFAULT FALSE"),
+            ("doubts_json", "TEXT DEFAULT '[]'"),
+        ):
+            conn.execute(text(f"ALTER TABLE submissions ADD COLUMN IF NOT EXISTS {column} {kind}"))
         conn.execute(text("ALTER TABLE submissions ADD COLUMN IF NOT EXISTS artifacts_json TEXT DEFAULT '[]'"))
         for column, kind in (
             ("revision", "VARCHAR(64)"),
@@ -193,7 +227,7 @@ def list_unsorted(limit: int = 200) -> List[Dict[str, Any]]:
     db = SessionLocal()
     try:
         by = text("(COALESCE(NULLIF(context_json, ''), '{}')::jsonb ->> 'division_by') IN ('older name', 'keywords')")
-        q = db.query(SubmissionRow).filter(SubmissionRow.is_test.is_(False), SubmissionRow.is_baseline.is_(False), by)
+        q = db.query(SubmissionRow).filter(SubmissionRow.deleted_at.is_(None), SubmissionRow.is_test.is_(False), SubmissionRow.is_baseline.is_(False), by)
         return [r.to_dict() for r in q.order_by(SubmissionRow.created_at.desc()).limit(limit).all()]
     finally:
         db.close()
@@ -210,6 +244,51 @@ def set_topic(sub_id: str, topic: str, chosen_by: str) -> Optional[Dict[str, Any
             row.is_baseline = not db.query(SubmissionRow).filter(SubmissionRow.domain == topic, SubmissionRow.is_baseline.is_(True)).first()
         row.domain = topic
         row.context_json = json.dumps({**json.loads(row.context_json or "{}"), "division_by": chosen_by})
+        db.commit()
+        db.refresh(row)
+        return row.to_dict()
+    finally:
+        db.close()
+
+
+def list_unrated(limit: int = 200) -> List[Dict[str, Any]]:
+    """Active entries without a rating or a preview, newest first."""
+    db = SessionLocal()
+    try:
+        q = db.query(SubmissionRow).filter(SubmissionRow.deleted_at.is_(None), SubmissionRow.archived.is_(False))
+        q = q.filter((SubmissionRow.rated_by == "") | (SubmissionRow.short_title == ""))
+        return [r.to_dict() for r in q.order_by(SubmissionRow.created_at.desc()).limit(limit).all()]
+    finally:
+        db.close()
+
+
+def list_corrections(limit: int = 10) -> List[Dict[str, Any]]:
+    """The owner's own ratings, newest entries first. They go to the local model as examples."""
+    db = SessionLocal()
+    try:
+        q = db.query(SubmissionRow).filter(SubmissionRow.deleted_at.is_(None), SubmissionRow.rated_by == "you")
+        return [{"title": r.title, "rating": r.rating} for r in q.order_by(SubmissionRow.created_at.desc()).limit(limit).all()]
+    finally:
+        db.close()
+
+
+def set_rating(sub_id: str, value: str, by: str, short_title: str = "", preview: str = "", asks: str = "") -> Optional[Dict[str, Any]]:
+    """Stores a rating, a title and a preview. The owner's choice is final: a rule or the model never replaces it."""
+    if value not in rating.RATINGS and value != "":
+        raise ValueError(f"Unknown rating: {value}")
+    db = SessionLocal()
+    try:
+        row = db.query(SubmissionRow).filter(SubmissionRow.id == sub_id).with_for_update().first()
+        if not row:
+            return None
+        if by == "you" or row.rated_by != "you":
+            row.rating, row.rated_by = value, by
+        if short_title:
+            row.short_title = short_title[:80]
+        if preview:
+            row.preview = preview
+        if by == "gemma":
+            row.asks = asks
         db.commit()
         db.refresh(row)
         return row.to_dict()
@@ -264,14 +343,23 @@ def save_submission(data: Dict[str, Any]) -> Dict[str, Any]:
         row.executive_summary = data.get("executive_summary", "")
         row.metrics_json = json.dumps(data.get("metrics", []))
         row.discrepancies_json = json.dumps(data.get("discrepancies", []))
+        row.doubts_json = json.dumps(data.get("doubts", []))
         row.trends_json = json.dumps(data.get("trends", []))
         row.next_steps_json = json.dumps(data.get("next_steps", []))
         row.python_verification_output = data.get("python_verification_output", "")
         row.plotly_chart_json = json.dumps(data.get("plotly_chart"))
         row.images_json = json.dumps(data.get("images", []))
         row.files_json = json.dumps(data.get("files", []))
+        if data.get("details"):  # these, too, are the sender's and outlive a re-audit
+            row.details_json = json.dumps(data["details"])
         if data.get("artifacts"):  # a re-audit without them must never erase what was stored
             row.artifacts_json = json.dumps(data["artifacts"])
+
+        sure = rating.by_rule({"is_test": row.is_test, "audit_status": row.audit_status, "executive_summary": row.executive_summary})
+        if sure and row.rated_by != "you":
+            row.rating, row.rated_by = sure, "rule"
+        elif not sure and row.rated_by == "rule":
+            row.rating, row.rated_by = "", ""  # the reason is gone, e.g. a new audit found nothing wrong
 
         db.commit()
         db.refresh(row)
@@ -286,10 +374,12 @@ def list_submissions(
     archived: bool = False,
     include_test: bool = True,
     only_test: bool = False,
+    trashed: bool = False,
 ) -> List[Dict[str, Any]]:
     db = SessionLocal()
     try:
-        q = db.query(SubmissionRow).filter(SubmissionRow.archived == archived)
+        q = db.query(SubmissionRow)
+        q = q.filter(SubmissionRow.deleted_at.isnot(None)) if trashed else q.filter(SubmissionRow.deleted_at.is_(None), SubmissionRow.archived == archived)
         if only_test:
             q = q.filter(SubmissionRow.is_test.is_(True))
         elif not include_test:
@@ -312,7 +402,7 @@ def get_submission(sub_id: str) -> Optional[Dict[str, Any]]:
 
 
 def set_flags(
-    sub_id: str, archived: Optional[bool] = None, is_test: Optional[bool] = None, is_baseline: Optional[bool] = None
+    sub_id: str, archived: Optional[bool] = None, is_test: Optional[bool] = None, is_baseline: Optional[bool] = None, on_board: Optional[bool] = None
 ) -> Optional[Dict[str, Any]]:
     db = SessionLocal()
     try:
@@ -321,8 +411,12 @@ def set_flags(
             return None
         if archived is not None:
             row.archived = archived
+        if on_board is not None:
+            row.on_board = on_board
         if is_test is not None:
             row.is_test = is_test
+            if row.rated_by != "you":  # a test is noise; an entry that is not a test after all is rated again
+                row.rating, row.rated_by = ("noise", "rule") if is_test else ("", "")
         if is_baseline is not None:
             if is_baseline:  # only one active baseline per domain
                 db.query(SubmissionRow).filter(
@@ -332,6 +426,57 @@ def set_flags(
         db.commit()
         db.refresh(row)
         return row.to_dict()
+    finally:
+        db.close()
+
+
+TRASH_DAYS = 30
+
+
+def _in_trash(row: "SubmissionRow", trashed: bool) -> None:
+    row.deleted_at = datetime.now(timezone.utc) if trashed else None
+    if trashed:
+        row.is_baseline = False  # nothing may be compared with it any more
+
+
+def change_many(ids: List[str], action: str) -> int:
+    """Archives, restores or bins several entries at once, all or none. action: archive, unarchive, trash or restore."""
+    if action not in ("archive", "unarchive", "trash", "restore"):
+        raise ValueError(f"Unknown action: {action}")
+    db = SessionLocal()
+    try:
+        rows = db.query(SubmissionRow).filter(SubmissionRow.id.in_(ids)).with_for_update().all()
+        rows = [r for r in rows if (r.deleted_at is not None) == (action == "restore")]
+        for r in rows:
+            if action in ("trash", "restore"):
+                _in_trash(r, action == "trash")
+            else:
+                r.archived = action == "archive"
+        db.commit()
+        return len(rows)
+    finally:
+        db.close()
+
+
+def trash_tests() -> int:
+    """Puts every test entry in the trash, archived ones too."""
+    db = SessionLocal()
+    try:
+        rows = db.query(SubmissionRow).filter(SubmissionRow.is_test.is_(True), SubmissionRow.deleted_at.is_(None)).all()
+        for r in rows:
+            _in_trash(r, True)
+        db.commit()
+        return len(rows)
+    finally:
+        db.close()
+
+
+def past_trash_time() -> List[str]:
+    """Entries that have been in the trash for TRASH_DAYS."""
+    db = SessionLocal()
+    try:
+        until = datetime.now(timezone.utc) - timedelta(days=TRASH_DAYS)
+        return [r.id for r in db.query(SubmissionRow).filter(SubmissionRow.deleted_at.isnot(None), SubmissionRow.deleted_at < until).all()]
     finally:
         db.close()
 
@@ -369,6 +514,7 @@ def get_recent_history_for_trends(domain: str, exclude_id: str, limit: int = 1) 
         live = db.query(SubmissionRow).filter(
             SubmissionRow.domain == domain,
             SubmissionRow.id != exclude_id,
+            SubmissionRow.deleted_at.is_(None),
             SubmissionRow.archived.is_(False),
             SubmissionRow.is_test.is_(False),
             ~SubmissionRow.audit_status.in_(list(UNAUDITED_STATUSES)),
@@ -392,6 +538,7 @@ def find_duplicate(content_hash: str, exclude_id: str) -> Optional[Dict[str, Any
             .filter(
                 SubmissionRow.content_hash == content_hash,
                 SubmissionRow.id != exclude_id,
+                SubmissionRow.deleted_at.is_(None),
                 SubmissionRow.archived.is_(False),
             )
             .order_by(SubmissionRow.created_at.asc())
@@ -410,6 +557,7 @@ def list_deferred(limit: int) -> List[Dict[str, Any]]:
             db.query(SubmissionRow)
             .filter(
                 SubmissionRow.audit_status == "AUDIT_DEFERRED",
+                SubmissionRow.deleted_at.is_(None),
                 SubmissionRow.archived.is_(False),
                 SubmissionRow.is_test.is_(False),
             )
@@ -438,7 +586,7 @@ def archive_bulk(kind: str) -> int:
     """Quarantines rows in one step. kind: 'quota_errors' (provider 429/5xx text stored as findings) or 'tests'."""
     db = SessionLocal()
     try:
-        q = db.query(SubmissionRow).filter(SubmissionRow.archived.is_(False))
+        q = db.query(SubmissionRow).filter(SubmissionRow.archived.is_(False), SubmissionRow.deleted_at.is_(None))
         if kind == "tests":
             rows = q.filter(SubmissionRow.is_test.is_(True)).all()
         elif kind == "quota_errors":
