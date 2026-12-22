@@ -1,6 +1,33 @@
 # Environment & secrets
 .env
+.env.*
 *.env.local
+!.env.example
+*.pem
+*.key
+
+# Private notes and working files of this installation
+HANDOFF.md
+CLAUDE.md
+.claude/
+design-refs/
+graphify-out/
+backups/
+
+# Database dumps, logs, screenshots and recordings: they can show real entries
+*.sql
+*.dump
+*.sqlite*
+*.db
+*.bundle
+*.log
+*.har
+*.mp4
+*.webm
+*.mov
+screenshots/
+test-results/
+playwright-report/
 
 # Local runtime data
 inbox/*
@@ -35,6 +62,8 @@ venv/
 frontend/node_modules/
 frontend/.next/
 frontend/out/
+frontend/next-env.d.ts
+*.tsbuildinfo
 
 # OS
 .DS_Store

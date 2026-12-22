@@ -48,10 +48,12 @@ services:
     build: ./frontend
     container_name: merlin-frontend
     ports:
-      - "3000:3000"
+      # This computer only, like the backend.
+      - "127.0.0.1:3000:3000"
+      - "[::1]:3000:3000"
     environment:
-      - NEXT_PUBLIC_API_URL=http://localhost:8000
-      - NEXT_PUBLIC_WS_URL=ws://localhost:8000/ws
+      - NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL:-http://localhost:8000}
+      - NEXT_PUBLIC_WS_URL=${NEXT_PUBLIC_WS_URL:-ws://localhost:8000/ws}
     depends_on:
       - backend
 
@@ -61,6 +63,7 @@ services:
     container_name: merlin-mcp-gateway
     profiles: ["tunnel"]
     environment:
+      - MERLIN_INGEST_SECRET=${MERLIN_INGEST_SECRET:?Set MERLIN_INGEST_SECRET in .env}
       - MERLIN_MCP_TOKEN=${MERLIN_MCP_TOKEN:-}
       - MERLIN_MCP_CLAUDE_TOKEN=${MERLIN_MCP_CLAUDE_TOKEN:-}
       - MERLIN_MCP_GEMINI_TOKEN=${MERLIN_MCP_GEMINI_TOKEN:-}

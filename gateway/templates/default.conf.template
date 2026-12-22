@@ -5,6 +5,7 @@
 #   MERLIN_MCP_CLAUDE_TOKEN  full access  (Claude: includes submit_to_merlin)             POST /mcp/<token>
 #   MERLIN_MCP_GEMINI_TOKEN  read-only    (Gemini: list/get/handoff/ack, no submit)        POST /mcp/<token>
 #                                                          or  POST /mcp  with  Authorization: Bearer <token>
+# X-Merlin-Secret is also set here: the backend refuses /mcp without it, so only callers with a token above get in.
 limit_req_zone $binary_remote_addr zone=mcp_rl:1m rate=10r/s;
 
 server {
@@ -23,6 +24,7 @@ server {
         proxy_http_version 1.1;
         proxy_set_header Connection "";
         proxy_set_header Authorization "";
+        proxy_set_header X-Merlin-Secret "${MERLIN_INGEST_SECRET}";
         proxy_set_header X-Merlin-Mcp-Profile "full";
         proxy_set_header X-Merlin-Mcp-Agent "CHATGPT";
         proxy_read_timeout 60s;
@@ -36,6 +38,7 @@ server {
         proxy_http_version 1.1;
         proxy_set_header Connection "";
         proxy_set_header Authorization "";
+        proxy_set_header X-Merlin-Secret "${MERLIN_INGEST_SECRET}";
         proxy_set_header X-Merlin-Mcp-Profile "full";
         proxy_set_header X-Merlin-Mcp-Agent "CLAUDE";
         proxy_read_timeout 60s;
@@ -49,6 +52,7 @@ server {
         proxy_http_version 1.1;
         proxy_set_header Connection "";
         proxy_set_header Authorization "";
+        proxy_set_header X-Merlin-Secret "${MERLIN_INGEST_SECRET}";
         proxy_set_header X-Merlin-Mcp-Profile "readonly";
         proxy_set_header X-Merlin-Mcp-Agent "GEMINI";
         proxy_read_timeout 60s;
@@ -63,6 +67,7 @@ server {
         proxy_http_version 1.1;
         proxy_set_header Connection "";
         proxy_set_header Authorization "";
+        proxy_set_header X-Merlin-Secret "${MERLIN_INGEST_SECRET}";
         proxy_set_header X-Merlin-Mcp-Profile "readonly";
         proxy_set_header X-Merlin-Mcp-Agent "GEMINI";
         proxy_read_timeout 60s;

@@ -14,7 +14,20 @@ import urllib.request
 import uuid
 
 MERLIN_URL = os.getenv("MERLIN_URL", "http://localhost:8000/api/ingest")
-MERLIN_SECRET = os.getenv("MERLIN_INGEST_SECRET", "")
+
+
+def _secret() -> str:
+    """From the environment, or from .env next to this repository, so no client config has to hold it."""
+    if os.getenv("MERLIN_INGEST_SECRET"):
+        return os.environ["MERLIN_INGEST_SECRET"].strip()
+    try:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".env"), encoding="utf-8-sig") as f:
+            for line in f:
+                if line.startswith("MERLIN_INGEST_SECRET="):
+                    return line.split("=", 1)[1].strip().strip("\"'")
+    except OSError:
+        pass
+    raise RuntimeError("Nothing was submitted. MERLIN_INGEST_SECRET is not set in the environment or in MERLIN's .env.")
 
 
 def _post_multipart(fields: dict, file_paths: list) -> dict:
@@ -45,9 +58,7 @@ def _post_multipart(fields: dict, file_paths: list) -> dict:
 
     body.extend(f"--{boundary}--\r\n".encode())
 
-    headers = {"Content-Type": f"multipart/form-data; boundary={boundary}"}
-    if MERLIN_SECRET:
-        headers["X-Merlin-Secret"] = MERLIN_SECRET
+    headers = {"Content-Type": f"multipart/form-data; boundary={boundary}", "X-Merlin-Secret": _secret()}
 
     req = urllib.request.Request(MERLIN_URL, data=bytes(body), headers=headers, method="POST")
     with urllib.request.urlopen(req, timeout=300) as resp:
@@ -180,7 +191,7 @@ def main():
                     msg_id,
                     {
                         "isError": True,
-                        "content": [{"type": "text", "text": str(exc) if isinstance(exc, FileNotFoundError) else f"Failed to reach M.E.R.L.I.N. at {MERLIN_URL}: {exc}"}],
+                        "content": [{"type": "text", "text": str(exc) if isinstance(exc, (FileNotFoundError, RuntimeError)) else f"Failed to reach M.E.R.L.I.N. at {MERLIN_URL}: {exc}"}],
                     },
                 )
         elif msg_id is not None:

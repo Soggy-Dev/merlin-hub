@@ -20,6 +20,7 @@ import MerlinChart from "@/components/MerlinChart";
 import RoundTableStage from "@/components/RoundTableStage";
 import { statusStyle } from "@/components/status";
 
+const SECRET_KEY = "merlin-ingest-secret"; // kept in this browser only, for uploads
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 const WS_URL = process.env.NEXT_PUBLIC_WS_URL || "ws://localhost:8000/ws";
 
@@ -31,6 +32,7 @@ interface Submission {
   title: string;
   summary: string;
   local_visual_notes?: string;
+  triage_warning?: string;
   audit_status: string;
   executive_summary: string;
   metrics: { label: string; value: number; unit?: string }[];
@@ -77,6 +79,9 @@ export default function MerlinDashboard() {
   const [agent, setAgent] = useState("CLAUDE");
   const [files, setFiles] = useState<File[]>([]);
   const [submitting, setSubmitting] = useState(false);
+  const [askSecret, setAskSecret] = useState(false);
+  const [secret, setSecret] = useState("");
+  const [uploadError, setUploadError] = useState("");
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [dragging, setDragging] = useState(false);
 
@@ -215,18 +220,40 @@ export default function MerlinDashboard() {
   async function handleManualSubmit(e: React.FormEvent) {
     e.preventDefault();
     if ((!title.trim() && files.length === 0) || submitting) return;
+    const key = secret.trim() || localStorage.getItem(SECRET_KEY) || "";
+    if (!key) {
+      setAskSecret(true);
+      setUploadError("Paste your ingest secret once. This browser remembers it.");
+      return;
+    }
     setSubmitting(true);
+    setUploadError("");
     try {
       const fd = new FormData();
       fd.append("source_agent", agent);
       fd.append("title", title.trim() || files[0]?.name || "Manual Upload");
       fd.append("summary", summary.trim());
       files.forEach((f) => fd.append("files", f));
-      await fetch(`${API_URL}/api/ingest`, { method: "POST", body: fd });
+      const res = await fetch(`${API_URL}/api/ingest`, { method: "POST", body: fd, headers: { "X-Merlin-Secret": key } });
+      if (res.status === 401) {
+        localStorage.removeItem(SECRET_KEY);
+        setAskSecret(true);
+        setUploadError("MERLIN didn't accept that secret. Copy MERLIN_INGEST_SECRET from .env and try again.");
+        return;
+      }
+      if (!res.ok) {
+        setUploadError(`Nothing was submitted (error ${res.status}).`);
+        return;
+      }
+      localStorage.setItem(SECRET_KEY, key);
+      setSecret("");
+      setAskSecret(false);
       setTitle("");
       setSummary("");
       setFiles([]);
       setShowManualUpload(false);
+    } catch {
+      setUploadError("Nothing was submitted: can't reach the MERLIN hub.");
     } finally {
       setSubmitting(false);
     }
@@ -398,6 +425,18 @@ export default function MerlinDashboard() {
             placeholder="Paste summary or report notes..."
             className="w-full bg-[#0b0907] border border-slate-700 rounded-xl px-3 py-2 text-sm"
           />
+          {uploadError && <p role="alert" className="text-xs text-amber-300">{uploadError}</p>}
+          {askSecret && (
+            <input
+              type="password"
+              autoComplete="off"
+              aria-label="Ingest secret (MERLIN_INGEST_SECRET in .env)"
+              value={secret}
+              onChange={(e) => setSecret(e.target.value)}
+              placeholder="Ingest secret (MERLIN_INGEST_SECRET in .env)"
+              className="w-full bg-[#0b0907] border border-slate-700 rounded-xl px-3 py-2 text-sm"
+            />
+          )}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <input
@@ -572,6 +611,7 @@ export default function MerlinDashboard() {
               {/* Executive Counsel */}
               <div className="bg-[#0b0907] border border-slate-800 rounded-xl p-4">
                 <h3 className="text-xs uppercase tracking-wider text-amber-300 mb-2">M.E.R.L.I.N. Executive Counsel</h3>
+                {active.triage_warning && <p className="mb-2 text-sm text-amber-300">{active.triage_warning}</p>}
                 <p className="text-sm leading-relaxed text-slate-200 whitespace-pre-wrap">{active.executive_summary}</p>
               </div>
 

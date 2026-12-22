@@ -11,8 +11,16 @@ Write-Host "`n=== M.E.R.L.I.N. INITIALIZATION ($0 OPEN-SOURCE STACK) ===" -Foreg
 
 # 1. Create .env if missing
 if (-not (Test-Path ".env")) {
-    Copy-Item ".env.example" ".env"
-    Write-Host "[!] Created .env from .env.example." -ForegroundColor Yellow
+    # Own random database password and ingest secret, so the samples are never used.
+    $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    $envText = [System.IO.File]::ReadAllText((Join-Path (Get-Location) ".env.example"))
+    foreach ($name in "POSTGRES_PASSWORD", "MERLIN_INGEST_SECRET") {
+        $bytes = New-Object byte[] 32
+        $rng.GetBytes($bytes)
+        $envText = $envText -replace "(?m)^$name=[^\r\n]*", ("$name=" + (($bytes | ForEach-Object { $_.ToString("x2") }) -join ""))
+    }
+    [System.IO.File]::WriteAllText((Join-Path (Get-Location) ".env"), $envText)
+    Write-Host "[!] Created .env from .env.example, with its own database password and ingest secret." -ForegroundColor Yellow
     Write-Host "    Optional: Paste your FREE Gemini API key from https://aistudio.google.com (or leave blank for 100% local Ollama)." -ForegroundColor Yellow
     Start-Process notepad.exe ".env" -Wait
 }
@@ -36,10 +44,11 @@ if (-not (Get-Command ollama -ErrorAction SilentlyContinue)) {
 }
 
 $currentHost = [System.Environment]::GetEnvironmentVariable("OLLAMA_HOST", "User")
-if ($currentHost -ne "0.0.0.0:11434") {
-    Write-Host "[*] Setting OLLAMA_HOST=0.0.0.0:11434 so Docker can reach your RTX 5060..." -ForegroundColor Cyan
-    [System.Environment]::SetEnvironmentVariable("OLLAMA_HOST", "0.0.0.0:11434", "User")
-    $env:OLLAMA_HOST = "0.0.0.0:11434"
+# This computer only. Docker Desktop still reaches it through host.docker.internal.
+if ($currentHost -ne "127.0.0.1:11434") {
+    Write-Host "[*] Setting OLLAMA_HOST=127.0.0.1:11434 (not reachable from the network)..." -ForegroundColor Cyan
+    [System.Environment]::SetEnvironmentVariable("OLLAMA_HOST", "127.0.0.1:11434", "User")
+    $env:OLLAMA_HOST = "127.0.0.1:11434"
 }
 
 if (Get-Command ollama -ErrorAction SilentlyContinue) {

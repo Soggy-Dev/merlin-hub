@@ -184,6 +184,13 @@ def _keyword_domain(title: str, summary: str, files: List[str]) -> str:
     return "APPAREL" if apparel_hits > aero_hits else "AEROSPACE"
 
 
+def triage_warning(problem: str, division_by: str, image_count: int) -> str:
+    """What the reader should know when the local model could not do its part of the job."""
+    division = "The division was chosen by keywords, so check it" if division_by == "keywords" else "The division was left as it was"
+    images = f", and {image_count} image{'s were' if image_count != 1 else ' was'} not described" if image_count else ""
+    return f"The local model ({LOCAL_VISION_MODEL}) {problem}. {division}{images}."
+
+
 def compute_content_hash(title: str, summary: str, reported_metrics: List[Dict[str, Any]], unpacked: Dict[str, Any]) -> str:
     """Stable fingerprint of what was submitted, used to drop duplicate re-submissions before any LLM call."""
     parts = [
@@ -210,6 +217,7 @@ def rebuild_unpacked(record: Dict[str, Any]) -> Dict[str, Any]:
             images.append(dict(img))
     context = get_context(record["id"])
     return {
+        "division_by": context.get("division_by") or "unknown",
         "files": record.get("files", []),
         "artifacts": record.get("artifacts", []),
         "images": images,
@@ -319,7 +327,9 @@ async def process_submission(
     text_excerpts = unpacked.get("text_excerpts", [])
     public_images = [{k: v for k, v in img.items() if k != "local_path"} for img in images]
     content_hash = compute_content_hash(title, summary, reported_metrics, unpacked)
-    context = {"csv_summaries": csv_summaries, "text_excerpts": text_excerpts}
+    # Kept with the entry: a later audit gets the stored division as its hint and could not tell who chose it.
+    division_by = unpacked.get("division_by") or ("sender" if domain_hint in ("AEROSPACE", "APPAREL") else "keywords")
+    context = {"csv_summaries": csv_summaries, "text_excerpts": text_excerpts, "division_by": division_by}
 
     async def finish_without_llm(status: str, stage: str, note: str, next_step: str, archived: bool = False) -> Dict[str, Any]:
         domain = domain_hint if domain_hint in ("AEROSPACE", "APPAREL") else _keyword_domain(title, summary, unpacked.get("files", []))
@@ -380,6 +390,7 @@ async def process_submission(
 
     domain = domain_hint if domain_hint in ("AEROSPACE", "APPAREL") else "AEROSPACE"
     visual_notes = ""
+    warning = ""
 
     triage_prompt = (
         "You are M.E.R.L.I.N. Local Triage running on an RTX 5060.\n"
@@ -398,12 +409,18 @@ async def process_submission(
             max_tokens=260,
         )
         parsed_triage = _extract_json(triage_resp.choices[0].message.content or "")
-        if not domain_hint and parsed_triage.get("domain") in ("AEROSPACE", "APPAREL"):
-            domain = parsed_triage["domain"]
         visual_notes = str(parsed_triage.get("visual_notes", "")).strip()
-    except Exception:
+        if not domain_hint:
+            if parsed_triage.get("domain") not in ("AEROSPACE", "APPAREL"):
+                raise ValueError("no division in the reply")
+            domain = parsed_triage["domain"]
+            context["division_by"] = "local model"
+    except Exception as exc:
+        problem = "gave an answer that could not be used" if isinstance(exc, ValueError) else "did not respond"
+        print(f"[auditor] {sub_id}: local triage failed: {type(exc).__name__}: {exc}", flush=True)
         if not domain_hint:
             domain = _keyword_domain(title, summary, unpacked.get("files", []))
+        warning = triage_warning(problem, context["division_by"], 0 if visual_notes else len(images))
 
     await _emit(
         event_cb,
@@ -411,8 +428,8 @@ async def process_submission(
         "GEMMA4_LOCAL",
         domain,
         "TRIAGED",
-        f"Tagged as {domain}." + (f" Visual scan: {visual_notes}" if visual_notes else ""),
-        {"domain": domain, "visual_notes": visual_notes},
+        f"Tagged as {domain}." + (f" Visual scan: {visual_notes}" if visual_notes else "") + (f" {warning}" if warning else ""),
+        {"domain": domain, "visual_notes": visual_notes, "triage_warning": warning},
     )
 
     # Step 2: Scoped context: active baseline + immediately preceding run (not the full history)
@@ -522,6 +539,7 @@ async def process_submission(
             "title": title,
             "summary": summary,
             "local_visual_notes": visual_notes,
+            "triage_warning": warning,
             "audit_status": status,
             "executive_summary": parsed.get("executive_summary", ""),
             "metrics": parsed.get("metrics", reported_metrics),

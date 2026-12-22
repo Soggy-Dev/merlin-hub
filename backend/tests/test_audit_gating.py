@@ -253,6 +253,14 @@ class ProcessSubmissionTests(unittest.TestCase):
             rec = self.submit(is_test=True, force=True)
         self.assertEqual(rec["audit_status"], "VERIFIED")
         self.assertEqual(len(calls.calls), 1)
+        self.assertIn("did not respond", rec["triage_warning"])  # the failed local model is on the record, not hidden
+
+    def test_working_local_model_leaves_no_warning(self):
+        client, _ = fake_client([GOOD_REPLY])
+        local, _ = fake_client(['{"domain": "APPAREL", "visual_notes": ""}'])
+        with mock.patch.object(auditor, "gemini_client", client), mock.patch.object(auditor, "ollama_client", local):
+            rec = self.submit(force=True)
+        self.assertEqual((rec["triage_warning"], rec["audit_status"]), ("", "VERIFIED"))
 
 
 if __name__ == "__main__":

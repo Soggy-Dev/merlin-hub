@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import hashlib
 import hmac
 import json
 import os
@@ -33,6 +34,7 @@ from db import (
     set_flags,
     set_handoff_active,
 )
+from guard import ALLOWED_ORIGINS, OriginGuard
 from unpacker import UPLOAD_ROOT, catalog, unpack_submission_files
 from watchers import poll_github_repos_loop, watch_inbox_loop
 
@@ -147,11 +149,11 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=sorted(ALLOWED_ORIGINS),
+    allow_methods=["GET", "POST", "PATCH", "DELETE"],
+    allow_headers=["Content-Type", "X-Merlin-Secret"],
 )
+app.add_middleware(OriginGuard)  # added last, so it runs first
 
 os.makedirs(UPLOAD_ROOT, exist_ok=True)
 app.mount("/uploads", StaticFiles(directory=UPLOAD_ROOT), name="uploads")
@@ -197,16 +199,11 @@ class JsonIngestRequest(BaseModel):
     files: List[InlineFile] = Field(default_factory=list, description="Raw scripts, logs and small text files, sent whole")
 
 
-def _verify_optional_secret(x_merlin_secret: Optional[str]):
-    if INGEST_SECRET and x_merlin_secret and x_merlin_secret != INGEST_SECRET:
-        raise HTTPException(status_code=401, detail="Invalid X-Merlin-Secret header")
-
-
-def _require_strict_secret(x_merlin_secret: Optional[str]):
-    """For writes that are not part of normal ingest: the secret is mandatory, not optional."""
+def _require_secret(x_merlin_secret: Optional[str]):
+    """Adding an entry, publishing a hand-off or using /mcp needs the shared secret from .env."""
     if not INGEST_SECRET:
         raise HTTPException(status_code=503, detail="Set MERLIN_INGEST_SECRET to enable this endpoint")
-    if not x_merlin_secret or not hmac.compare_digest(x_merlin_secret, INGEST_SECRET):
+    if not x_merlin_secret or not hmac.compare_digest(x_merlin_secret.encode(), INGEST_SECRET.encode()):
         raise HTTPException(status_code=401, detail="Invalid or missing X-Merlin-Secret header")
 
 
@@ -245,16 +242,6 @@ class BulkArchiveRequest(BaseModel):
     kind: str = Field(..., description="quota_errors or tests")
 
 
-LOCAL_HOSTS = {"localhost", "127.0.0.1"}
-
-
-def _require_local_origin(request: Request):
-    """CORS is open, so stop pages on other sites from changing or deleting records."""
-    origin = request.headers.get("origin")
-    if origin and urlparse(origin).hostname not in LOCAL_HOSTS:
-        raise HTTPException(status_code=403, detail="Origin not allowed")
-
-
 @app.get("/api/health")
 async def health():
     return {"status": "online", "network": "M.E.R.L.I.N.", "environment": "The Round Table"}
@@ -276,8 +263,7 @@ async def api_get_submission(sub_id: str):
 
 
 @app.patch("/api/submissions/{sub_id}")
-async def api_update_submission(sub_id: str, req: FlagsRequest, request: Request):
-    _require_local_origin(request)
+async def api_update_submission(sub_id: str, req: FlagsRequest):
     item = set_flags(sub_id, archived=req.archived, is_test=req.is_test, is_baseline=req.is_baseline)
     if not item:
         raise HTTPException(status_code=404, detail="Submission not found")
@@ -306,9 +292,8 @@ async def _run_manual_audit(item: dict):
 
 
 @app.post("/api/submissions/{sub_id}/audit", status_code=202)
-async def api_run_audit(sub_id: str, request: Request):
+async def api_run_audit(sub_id: str):
     """Explicit, per-submission audit. This is the only path that bypasses the test/duplicate/pause gates."""
-    _require_local_origin(request)
     item = get_submission(sub_id)
     if not item:
         raise HTTPException(status_code=404, detail="Submission not found")
@@ -320,9 +305,8 @@ async def api_run_audit(sub_id: str, request: Request):
 
 
 @app.post("/api/submissions/bulk-archive")
-async def api_bulk_archive(req: BulkArchiveRequest, request: Request):
+async def api_bulk_archive(req: BulkArchiveRequest):
     """Quarantine many rows at once: kind 'quota_errors' (stored 429/5xx text) or 'tests'. Archived rows can be restored."""
-    _require_local_origin(request)
     try:
         count = archive_bulk(req.kind)
     except ValueError as exc:
@@ -333,7 +317,7 @@ async def api_bulk_archive(req: BulkArchiveRequest, request: Request):
 @app.post("/api/handoffs", status_code=201)
 async def api_create_handoff(req: HandoffCreateRequest, x_merlin_secret: Optional[str] = Header(default=None)):
     """Registers a hand-off (metadata and hashes only). Requires X-Merlin-Secret; not reachable through the public MCP URL."""
-    _require_strict_secret(x_merlin_secret)
+    _require_secret(x_merlin_secret)
     return create_handoff(
         {
             **req.model_dump(),
@@ -347,7 +331,7 @@ async def api_create_handoff(req: HandoffCreateRequest, x_merlin_secret: Optiona
 @app.post("/api/handoffs/publish", status_code=201)
 async def api_publish_handoff(req: HandoffPublishRequest, x_merlin_secret: Optional[str] = Header(default=None)):
     """Checks and hashes handoffs/<revision>/<run_id>/, writes its manifest.json and makes it the active hand-off."""
-    _require_strict_secret(x_merlin_secret)
+    _require_secret(x_merlin_secret)
     try:
         return await handoffs.publish(req.revision, req.run_id, register_handoff_submission)
     except handoffs.HandoffError as exc:
@@ -372,7 +356,7 @@ async def api_verify_handoff(handoff_id: str):
 @app.patch("/api/handoffs/{handoff_id}")
 async def api_set_handoff_active(handoff_id: str, req: HandoffActiveRequest, x_merlin_secret: Optional[str] = Header(default=None)):
     """Goes back to an earlier hand-off, or withdraws the active one. The record and files are kept."""
-    _require_strict_secret(x_merlin_secret)
+    _require_secret(x_merlin_secret)
     row = set_handoff_active(handoff_id, req.is_active)
     if not row:
         raise HTTPException(status_code=404, detail="Hand-off not found")
@@ -395,9 +379,8 @@ async def api_audit_status():
 
 
 @app.delete("/api/submissions/{sub_id}")
-async def api_delete_submission(sub_id: str, request: Request):
+async def api_delete_submission(sub_id: str):
     """Permanently removes an archived submission and its uploaded files."""
-    _require_local_origin(request)
     item = get_submission(sub_id)
     if not item:
         raise HTTPException(status_code=404, detail="Submission not found")
@@ -423,7 +406,7 @@ async def ingest_multipart(
     Universal multipart ingest endpoint for Claude MCP, Codex CLI, local scripts, and The Round Table HUD.
     Accepts ZIP archives (e.g. cfd_run_14.zip), CSVs, Markdown reports, and PNG/JPG images.
     """
-    _verify_optional_secret(x_merlin_secret)
+    _require_secret(x_merlin_secret)
     raw_files: List[Tuple[str, bytes]] = []
     if files:
         for f in files:
@@ -455,7 +438,7 @@ async def ingest_json(
     """
     Clean JSON push endpoint designed specifically for ChatGPT Custom GPT Actions (Web & Desktop).
     """
-    _verify_optional_secret(x_merlin_secret)
+    _require_secret(x_merlin_secret)
     try:
         raw_files = _decode_inline(req.files)
     except ValueError as exc:
@@ -474,8 +457,16 @@ async def ingest_json(
 
 @app.post("/api/webhooks/github")
 async def github_webhook(request: Request):
-    """Receives GitHub push webhooks and automatically feeds commit summaries into M.E.R.L.I.N."""
-    body = await request.json()
+    """Receives GitHub push webhooks. Set the webhook's secret on GitHub to MERLIN_INGEST_SECRET; the signature is checked."""
+    raw = await request.body()
+    signature = request.headers.get("x-hub-signature-256", "")
+    expected = "sha256=" + hmac.new(INGEST_SECRET.encode(), raw, hashlib.sha256).hexdigest()
+    if not INGEST_SECRET or not hmac.compare_digest(signature.encode(), expected.encode()):
+        _require_secret(request.headers.get("x-merlin-secret"))
+    try:
+        body = json.loads(raw)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Body is not JSON")
     repo = body.get("repository", {}).get("full_name", "github-repo")
     commits = body.get("commits", [])
     if not commits:
@@ -635,7 +626,7 @@ async def _mcp_submit(msg_id, args: dict, source_agent: str) -> JSONResponse:
 
 @app.post("/mcp")
 async def mcp_endpoint(request: Request, x_merlin_secret: Optional[str] = Header(default=None)):
-    _verify_optional_secret(x_merlin_secret)
+    _require_secret(x_merlin_secret)
 
     # Block browser pages on other sites (DNS rebinding); non-browser clients send no Origin.
     origin = request.headers.get("origin")

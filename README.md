@@ -41,18 +41,13 @@ Add the snippet from `mcp_server/claude_desktop_config.example.json` to your Cla
 - **Claude Desktop (Windows):** `%APPDATA%\Claude\claude_desktop_config.json`
 - **Claude Code:** Run `claude mcp add merlin-round-table python C:\path\to\merlin-hub\mcp_server\merlin_mcp.py`
 
+It reads `MERLIN_INGEST_SECRET` from this repository's `.env`. Restart the client after changing it.
+
 Then add one line to your Claude project instructions:
 > *"Whenever you finish a CFD run, report, or deliverable, call `submit_to_merlin` with the title, summary, key metrics, and file/ZIP paths."*
 
-### 2. ChatGPT Web & Desktop (Custom GPT Action + Free Cloudflare Tunnel)
-1. Start the built-in free Cloudflare tunnel:
-   ```powershell
-   docker compose --profile tunnel up -d
-   docker compose logs tunnel
-   ```
-2. Copy the `https://....trycloudflare.com` URL from the logs.
-3. In ChatGPT, create a **Custom GPT** → **Actions** → paste `connectors/chatgpt_action_schema.json` with your tunnel URL.
-4. Now whenever ChatGPT finishes order analysis, website edits, or wing-section work, it calls `submitToMerlin` automatically.
+### 2. ChatGPT, Claude and Gemini on the web
+They connect through the tunnel with one secret URL each: see **Gemini custom connected app (remote MCP)** below.
 
 ### 3. Codex CLI / Local Scripts
 ```powershell
@@ -65,12 +60,21 @@ Add your repos to `.env`:
 GITHUB_REPOS=yourusername/aerospace-cfd,yourusername/apparel-store
 GITHUB_TOKEN=ghp_optional_for_private_repos
 ```
-M.E.R.L.I.N. automatically ingests new commits and diffs every 60 seconds (or instantly via `POST /api/webhooks/github`).
+M.E.R.L.I.N. automatically ingests new commits and diffs every 60 seconds (or instantly via `POST /api/webhooks/github`; set the webhook's secret on GitHub to `MERLIN_INGEST_SECRET`).
 
 ---
 
 ## Contributing
 MIT Licensed. See [CONTRIBUTING.md](CONTRIBUTING.md) to help expand parsers, Round Table connectors, and HUD visualizations!
+
+## Who can reach it
+
+- Ports 3000, 5432 and 8000 listen on this computer only. The tunnel reaches nothing but `/mcp`, and only with an agent's token.
+- Browsers: only the pages in `MERLIN_ALLOWED_ORIGINS` (default: ports 3000 and 3100 on localhost) may call the API. Every other website is refused, including one that points its own name at 127.0.0.1.
+- Adding an entry needs `X-Merlin-Secret: <MERLIN_INGEST_SECRET>`. The scripts here read it from `.env`; the dashboard asks for it on the first upload and keeps it in that browser. Files dropped in `inbox/` or `handoffs/` need no secret, only access to those folders.
+- Reading, archiving, tagging and auditing from this computer need no secret.
+- If the local model fails, the entry says so and shows that its division was picked by keywords.
+- The 3D hall runs with `npm run hall` in `frontend/` (http://localhost:3100/hall) or at http://localhost:3000/hall.
 
 ## Audit gating and quota handling
 

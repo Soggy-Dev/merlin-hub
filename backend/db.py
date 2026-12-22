@@ -30,6 +30,7 @@ class SubmissionRow(Base):
     title = Column(String(256), nullable=False)
     summary = Column(Text, default="")
     local_visual_notes = Column(Text, default="")
+    triage_warning = Column(Text, default="")  # set when the local model failed and keywords were used instead
     audit_status = Column(String(32), default="PENDING")  # VERIFIED, MISMATCH_DETECTED, DISCREPANCY_FOUND, PENDING
     executive_summary = Column(Text, default="")
     metrics_json = Column(Text, default="[]")
@@ -56,6 +57,7 @@ class SubmissionRow(Base):
             "title": self.title,
             "summary": self.summary,
             "local_visual_notes": self.local_visual_notes,
+            "triage_warning": self.triage_warning or "",
             "audit_status": self.audit_status,
             "executive_summary": self.executive_summary,
             "metrics": json.loads(self.metrics_json or "[]"),
@@ -132,6 +134,7 @@ def init_db():
             conn.execute(text(f"ALTER TABLE submissions ADD COLUMN IF NOT EXISTS {column} BOOLEAN NOT NULL DEFAULT FALSE"))
         conn.execute(text("ALTER TABLE submissions ADD COLUMN IF NOT EXISTS content_hash VARCHAR(64)"))
         conn.execute(text("ALTER TABLE submissions ADD COLUMN IF NOT EXISTS context_json TEXT DEFAULT '{}'"))
+        conn.execute(text("ALTER TABLE submissions ADD COLUMN IF NOT EXISTS triage_warning TEXT DEFAULT ''"))
         conn.execute(text("CREATE INDEX IF NOT EXISTS ix_submissions_content_hash ON submissions (content_hash)"))
         conn.execute(text("ALTER TABLE submissions ADD COLUMN IF NOT EXISTS artifacts_json TEXT DEFAULT '[]'"))
         for column, kind in (
@@ -201,6 +204,7 @@ def save_submission(data: Dict[str, Any]) -> Dict[str, Any]:
         row.title = data.get("title", "Untitled Submission")
         row.summary = data.get("summary", "")
         row.local_visual_notes = data.get("local_visual_notes", "")
+        row.triage_warning = data.get("triage_warning", "")
         row.audit_status = data.get("audit_status", "PENDING")
         row.executive_summary = data.get("executive_summary", "")
         row.metrics_json = json.dumps(data.get("metrics", []))
