@@ -26,7 +26,8 @@ const sentence = (s: string) => s.trim().replace(/^./, (c) => c.toUpperCase()).r
 function Leaves({ children, single, foot }: { children: React.ReactNode; single: boolean; foot: React.ReactNode }) {
   const box = useRef<HTMLDivElement>(null), flow = useRef<HTMLDivElement>(null), [n, setN] = useState(1), [at, setAt] = useState(0), wheel = useRef(0);
   useLayoutEffect(() => {
-    const read = () => { const f = flow.current, b = box.current; if (!f || !b) return; const gap = parseFloat(getComputedStyle(f).columnGap) || 0; setN(Math.max(1, Math.round((f.scrollWidth + gap) / (b.clientWidth + gap)))); };
+    // Half a page is a page too: rounded down, what stood on it could not be reached.
+    const read = () => { const f = flow.current, b = box.current; if (!f || !b) return; const gap = parseFloat(getComputedStyle(f).columnGap) || 0; setN(Math.max(1, Math.ceil((f.scrollWidth + gap) / (b.clientWidth + gap) - 0.1))); };
     read(); void document.fonts.ready.then(read);
     const o = new ResizeObserver(read); o.observe(box.current!); for (const c of flow.current!.children) o.observe(c);
     return () => o.disconnect();
