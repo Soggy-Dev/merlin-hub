@@ -91,9 +91,9 @@ MIT Licensed. See [CONTRIBUTING.md](CONTRIBUTING.md) to help expand parsers, con
 
 `powershell -ExecutionPolicy Bypass -File tools\launcher\install.ps1` puts two icons on the desktop.
 
-- **M.E.R.L.I.N** starts what is not running yet (Docker Desktop, the database and backend, the hall's production build, God's Eye View) and opens the hall in an Edge window with a profile of its own. On mains power that window uses the fast graphics chip, on battery the frugal one; this is decided when it opens.
+- **M.E.R.L.I.N** starts what is not running yet (Docker Desktop, the database and backend, the hall's production build, God's Eye View, the briefing, the dashboard, and the gateway and tunnel once `CLOUDFLARE_TUNNEL_TOKEN` is set) and opens the hall in an Edge window with a profile of its own. On mains power that window uses the fast graphics chip, on battery the frugal one; this is decided when it opens.
 - **Stop M.E.R.L.I.N** closes the window and stops all of it, the tunnel included. Entries are kept and Docker Desktop stays open.
-- The icon does not start the tunnel. Remote agents need `docker compose --profile tunnel up -d`.
+- With `MERLIN_MCP_HOST` set (the tunnel's public host name), the hall knocks at that address every two minutes, without a token, and says **Connector offline** when nobody can get through. Double-click the icon again to start what is missing.
 - God's Eye View is looked for in `../gods-eye-view`, or in `MERLIN_GODS_EYE_DIR` from `.env`. Without it the hall opens all the same.
 - After an update the hall is built once, which takes about a minute. Logs are in `%LOCALAPPDATA%\MERLIN`.
 

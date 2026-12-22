@@ -24,8 +24,8 @@ function Set-Boot($step, $problem) {
 function Show-Problem($text) { Write-Log "PROBLEM: $text"; [void][System.Windows.Forms.MessageBox]::Show("$text`n`nDetails: $Log", 'M.E.R.L.I.N.', 'OK', 'Error') }
 function Get-Setting($name) {
     $v = [Environment]::GetEnvironmentVariable($name); if ($v) { return $v }
-    $file = Join-Path $Root '.env'
-    if (Test-Path $file) { foreach ($line in [IO.File]::ReadAllLines($file)) { if ($line -match "^\s*$name\s*=\s*(.*?)\s*$") { return $Matches[1].Trim('"', "'") } } }
+    foreach ($file in '.env', '.env.agents') { $file = Join-Path $Root $file
+        if (Test-Path $file) { foreach ($line in [IO.File]::ReadAllLines($file)) { if ($line -match "^\s*$name\s*=\s*(.*?)\s*$") { return $Matches[1].Trim('"', "'") } } } }
     return ''
 }
 # Addresses are given as 127.0.0.1: "localhost" is tried over IPv6 first, which costs two seconds each time.
@@ -101,6 +101,7 @@ try {
     if ($running -and -not (Test-Url "http://127.0.0.1:$HallPort/hall/boot" 5)) { Show-Problem "Port $HallPort is used by another program ($($running.Name)), so the hall cannot start. Close it, then try again."; exit 1 }
     if (-not $running) {
         $env:MERLIN_DIST_DIR = '.next-hall'; $env:MERLIN_BOOT_FILE = $BootFile; $env:NEXT_TELEMETRY_DISABLED = '1'; $light = Get-Setting 'MERLIN_LIGHT_AT'; if ($light) { $env:MERLIN_LIGHT_AT = $light }
+        $env:MERLIN_MCP_HOST = Get-Setting 'MERLIN_MCP_HOST' # the public address, so that the hall can warn when it is out of reach
         $built = Join-Path $Front '.next-hall\BUILD_ID'
         $sources = @('app', 'components', 'package.json', 'next.config.mjs', 'tsconfig.json') | ForEach-Object { Join-Path $Front $_ } | Where-Object { Test-Path $_ } | ForEach-Object { if (Test-Path $_ -PathType Container) { Get-ChildItem $_ -Recurse -File } else { Get-Item $_ } }
         $newest = ($sources | Measure-Object LastWriteTimeUtc -Maximum).Maximum
@@ -146,6 +147,19 @@ try {
         }
         $until = (Get-Date).AddSeconds(120)
         while (-not (Test-Url "http://127.0.0.1:$HubPort/api/health" 3)) { if ((Get-Date) -gt $until) { Set-Boot 'Starting the hub' 'The hub started but does not answer. Look at "docker compose logs backend".'; exit 1 }; Start-Sleep -Milliseconds 500 }
+    }
+    # The rest of what Stop shuts down, in the order in which one needs the other: the dashboard, the gateway, the tunnel. The hall
+    # opens without them, so a failure stops nothing here; the hall itself warns when the public address can't be reached.
+    $docker = Get-Command docker -ErrorAction SilentlyContinue
+    if ($docker) {
+        $rest = @('frontend'); if (Get-Setting 'CLOUDFLARE_TUNNEL_TOKEN') { $rest += 'mcp-gateway', 'tunnel' }
+        [void](Invoke-Quiet $docker.Source 'compose --profile tunnel ps --services --status running' $Root 'compose-ps' 30)
+        $up = @(Get-Content (Join-Path $Data 'compose-ps.log') -ErrorAction SilentlyContinue | ForEach-Object { $_.Trim() })
+        foreach ($part in $rest) {
+            if ($up -contains $part) { Write-Log "Already running: $part"; continue }
+            Set-Boot $(if ($part -eq 'frontend') { 'Starting the dashboard' } else { 'Starting the connector' }) $null
+            if ((Invoke-Quiet $docker.Source "compose --profile tunnel up -d --no-deps $part" $Root "compose-$part" 300) -eq 0) { Write-Log "Started: $part" } else { Write-Log "Could not start $part. See $Data\compose-$part.err.log" }
+        }
     }
     # The briefing: reads its sources and answers questions. Without Python the hall simply has no brief.
     if (-not (Test-Port $BriefPort)) {

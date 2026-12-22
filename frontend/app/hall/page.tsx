@@ -23,6 +23,7 @@ import { useRecords } from "@/components/hall/records";
 import { allReady, progress, TAGS } from "@/components/hall/stage";
 import { now } from "@/components/hall/live";
 import { useSteady } from "@/components/steady";
+import { useConnectorDown } from "@/components/hall/connector";
 import { useRoom } from "./room";
 import styles from "./hall.module.css";
 
@@ -117,6 +118,7 @@ export default function HallPage() {
   const onAgent = useCallback((id: Agent, over: boolean) => setAgent((now) => (over ? id : now === id ? null : now)), []);
   const { off, toggle } = useSound(), { music, toggleMusic } = useMusic(ready && !still);
   const { live, status, news } = useLive(ready, agents);
+  const cut = useConnectorDown(ready);
   const lighten = useRoom(ready, open?.entry ?? null);
   const [filed, setFiled] = useState(0);
   useEffect(() => { if (!news) return; const t = setTimeout(() => setFiled(news), 8000); return () => clearTimeout(t); }, [news]); // the boards change once the letter has gone into the orb
@@ -230,6 +232,7 @@ export default function HallPage() {
           </button>
         </div>
       )}
+      {cut && !open && gate === "shut" && <p className={styles.cut} role="alert"><strong>Connector offline</strong>ChatGPT, Claude and other apps can’t reach the hub. To fix it, double-click the M.E.R.L.I.N icon on your desktop.</p>}
       <p className={styles.status} role="status" data-shown={!!status && !focus && !open && !note}>{status}</p>
       <button type="button" className={styles.sound} aria-label={off ? "Turn sound on" : "Mute sound"} data-tip={off ? "Turn sound on" : "Mute sound"} data-off={off} data-away={gate !== "shut" || !!open} onClick={toggle}>
         <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
