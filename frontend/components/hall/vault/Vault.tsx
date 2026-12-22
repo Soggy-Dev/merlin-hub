@@ -11,7 +11,7 @@ import css from "./vault.module.css";
 const TABS = [["money", "Money"], ["stocks", "Stocks"], ["reports", "Reports"], ["accounts", "Accounts"], ["settings", "Settings"]] as const;
 type Tab = (typeof TABS)[number][0];
 
-/** What lies behind the heavy door. It is loaded when the door is opened, and leaving throws away everything it had read. */
+/** What lies behind the steel door on the right. It is loaded when the door is opened, and leaving throws away everything it had read. */
 export default function Vault({ onLeave }: { onLeave: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null), [tab, setTab] = useState<Tab>("money"), [money, setMoney] = useState<Money | null>(null), [settings, setSettings] = useState<Settings | null>(null), [wrong, setWrong] = useState({ money: "", settings: "" }), [said, setSaid] = useState(""), [covered, setCovered] = useState(false);
   const read = useCallback(async () => { // each on its own: what one can't give costs only the boards that need it

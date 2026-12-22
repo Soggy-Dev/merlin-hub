@@ -13,6 +13,7 @@ import Drone, { DRONE_POSE, type DroneInfo } from "./Drone";
 import type { Entry } from "./entry";
 import HallModel, { Torches } from "./HallModel";
 import Lights from "./Lights";
+import VaultDoor from "./VaultDoor";
 import Opening, { type Act, type Door } from "./Opening";
 import { OWN, saveProbe } from "./probe";
 import Raven from "./Raven";
@@ -246,7 +247,8 @@ function HallScene(props: {
       <Pace />
       <Suspense fallback={null}>
         <Stage name="hall">
-          <HallModel still={still} live={live} hot={props.agent === "VAULT"} onHover={props.onAgent} onPick={props.onBoard} />
+          <HallModel still={still} live={live} />
+          <VaultDoor still={still} hot={props.agent === "VAULT"} onHover={props.onAgent} onPick={props.onBoard} />
           <Shelf live={live} still={still} />
           <Hearth still={still} />
           <Plaques />

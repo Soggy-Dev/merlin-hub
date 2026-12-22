@@ -30,7 +30,7 @@ import { useRoom } from "./room";
 import styles from "./hall.module.css";
 
 const HallScene = dynamic(() => import("@/components/hall/HallScene"), { ssr: false });
-const Vault = dynamic(() => import("@/components/hall/vault/Vault"), { ssr: false }); // fetched when the heavy door is opened, not before
+const Vault = dynamic(() => import("@/components/hall/vault/Vault"), { ssr: false }); // fetched when its door is opened, not before
 const Butler = dynamic(() => import("@/components/hall/Butler"), { ssr: false });
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 const NONE: Entry[] = [];

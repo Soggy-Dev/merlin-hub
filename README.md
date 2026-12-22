@@ -149,7 +149,7 @@ Only on the dashboard, never through a connector. Deleted entries leave the hall
 
 ## The vault: your money
 
-The heavy door on the left of the hall opens the vault. It shows balances, card debt, bills, subscriptions, every transaction, and reports by day, week and month. It only reads: the program has no way to ask Plaid for a transfer, and no trading.
+The steel door with the brass wheel, in the arch on the right wall, opens the vault. It shows balances, card debt, bills, subscriptions, every transaction, and reports by day, week and month. It only reads: the program has no way to ask Plaid for a transfer, and no trading.
 
 - **Keys** go into the vault's Settings, never into a file or a chat: the Plaid client ID with its Sandbox and Production secrets, and free Finnhub and Tiingo keys. Practice (Sandbox) and real accounts are kept in separate files.
 - **Connecting** happens in a window of its own, with nothing else in it. A Plaid Trial has ten real connections and removing one doesn't give it back, so a broken one is repaired, and accounts that are already connected are recognised before one is used up.
