@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useContext, useEffect, useState } from "react";
-import { Covered, dayName, get, percent, post, price, useMoney, when, type Performance, type Rules, type Stocks, type Trend } from "./api";
+import { Covered, dayName, get, GONE, percent, post, price, useMoney, when, type Performance, type Rules, type Stocks, type Trend } from "./api";
+import { Broken } from "./Board";
 import { Missing, Tile } from "./Money";
 import { Lines } from "./Plot";
 import css from "./vault.module.css";
@@ -9,8 +10,10 @@ import css from "./vault.module.css";
 const BLUE = "#4a8fe0", ORANGE = "#cf8a26", PINK = "#b0508a", GREEN = "#3aa873";
 const SPANS = [["1w", "1 week"], ["1m", "1 month"], ["3m", "3 months"], ["1y", "1 year"], ["all", "All"]] as const;
 const KIND: Record<string, string> = { crypto: "Crypto", options: "Option", cash: "Cash", stock: "Stock", fund: "Fund", bond: "Bond" };
-const count = (s: string) => Number(s).toLocaleString("en-US", { maximumFractionDigits: 6 });
-const day = (d: string, long: boolean) => (long ? new Date(`${d}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : dayName(d));
+const count = (s: string | null) => s == null || s === "" || !Number.isFinite(Number(s)) ? GONE : Number(s).toLocaleString("en-US", { maximumFractionDigits: 6 });
+const day = (d: string | null, long: boolean) => (long && d && !Number.isNaN(Date.parse(d)) ? new Date(`${d}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : dayName(d));
+/** A purchase or a sale has shares and a price; a deposit or a dividend has none to miss. */
+const dealt = (t: { type: string }) => t.type === "buy" || t.type === "sell";
 const Spans = ({ span, onSpan }: { span: string; onSpan: (s: string) => void }) => <div className={css.filters}><div role="group" aria-label="How far back">{SPANS.map(([id, name]) => <button key={id} type="button" aria-pressed={span === id} onClick={() => onSpan(id)}>{name}</button>)}</div></div>;
 
 /** A chart's figures, asked for again when its choice or the prices behind it change. */
@@ -50,14 +53,14 @@ function Chart({ symbol, fresh, onClose }: { symbol: string; fresh: number; onCl
 }
 
 function History({ data }: { data: Stocks }) {
-  const say = useMoney(), covered = useContext(Covered), [what, setWhat] = useState<"trades" | "dividends" | "sold">("trades"), [most, setMost] = useState(40), r = data.realized, shares = (s: string) => (covered ? "•••" : count(s));
+  const say = useMoney(), covered = useContext(Covered), [what, setWhat] = useState<"trades" | "dividends" | "sold">("trades"), [most, setMost] = useState(40), r = data.realized, shares = (s: string | null) => (covered ? "•••" : count(s));
   const rows = what === "trades" ? data.trades : what === "dividends" ? data.dividends.rows : r.sold;
   return (
     <section className={css.wide}><div className={css.over}><h3>History</h3><div className={css.filters}><div role="group" aria-label="Which history">{([["trades", "Trades"], ["dividends", "Dividends"], ["sold", "Gains on sales"]] as const).map(([id, name]) => <button key={id} type="button" aria-pressed={what === id} onClick={() => { setWhat(id); setMost(40); }}>{name}</button>)}</div></div></div>
       <p className={css.quiet}>{data.trades_from ? `The broker’s history starts on ${day(data.trades_from, true)}.` : "The broker has sent no history yet."} {what === "dividends" ? `${say(data.dividends.year)} in the last year, ${say(data.dividends.total)} in all.` : what === "sold" ? `${say(r.gain, { sign: true })} on sales whose cost is known, oldest shares first. This is not a tax form.${r.unknown ? ` ${r.unknown} sale${r.unknown > 1 ? "s" : ""} can’t be worked out, because the shares were bought before the history starts.` : ""}` : ""}</p>
-      {!rows.length ? <p className={css.quiet}>Nothing here yet.</p> : what === "trades" ? <table><thead><tr><th>Day</th><th>What</th><th>Shares</th><th>Price</th><th>Amount</th></tr></thead><tbody>{data.trades.slice(0, most).map((t) => <tr key={t.id}><td>{day(t.day, true)}</td><th scope="row">{(t.subtype || t.type).replace(/^./, (c) => c.toUpperCase())} {t.symbol}<small>{t.name}</small></th><td>{Number(t.shares) ? shares(t.shares) : ""}</td><td>{t.price && Number(t.price) ? price(Number(t.price)) : ""}</td><td>{say(t.amount, { sign: true })}{!!t.fees && <small>fees {say(t.fees)}</small>}</td></tr>)}</tbody></table>
+      {!rows.length ? <p className={css.quiet}>Nothing here yet.</p> : what === "trades" ? <table><thead><tr><th>Day</th><th>What</th><th>Shares</th><th>Price</th><th>Amount</th></tr></thead><tbody>{data.trades.slice(0, most).map((t) => <tr key={t.id}><td>{day(t.day, true)}</td><th scope="row">{(t.subtype || t.type || "Trade").replace(/^./, (c) => c.toUpperCase())} {t.symbol}<small>{t.name}</small></th><td>{Number(t.shares) ? shares(t.shares) : dealt(t) ? GONE : ""}</td><td>{Number(t.price) ? price(Number(t.price)) : dealt(t) ? GONE : ""}</td><td>{say(t.amount, { sign: true })}{!!t.fees && <small>fees {say(t.fees)}</small>}</td></tr>)}</tbody></table>
         : what === "dividends" ? <table><tbody>{data.dividends.rows.slice(0, most).map((d, i) => <tr key={i}><td>{day(d.day, true)}</td><th scope="row">{d.symbol || d.name}</th><td>{say(d.amount)}</td></tr>)}</tbody></table>
-        : <table><thead><tr><th>Day</th><th>Sold</th><th>Received</th><th>Cost</th><th>Gain or loss</th></tr></thead><tbody>{r.sold.slice(0, most).map((s, i) => <tr key={i}><td>{day(s.day, true)}</td><th scope="row">{shares(s.shares)} {s.symbol || s.name}</th><td>{say(s.got)}</td><td>{s.cost == null ? "not known" : say(s.cost)}</td><td>{s.gain == null ? "not known" : say(s.gain, { sign: true })}</td></tr>)}</tbody></table>}
+        : <table><thead><tr><th>Day</th><th>Sold</th><th>Received</th><th>Cost</th><th>Gain or loss</th></tr></thead><tbody>{r.sold.slice(0, most).map((s, i) => <tr key={i}><td>{day(s.day, true)}</td><th scope="row">{shares(s.shares)} {s.symbol || s.name}</th><td>{say(s.got)}</td><td>{say(s.cost)}</td><td>{say(s.gain, { sign: true })}</td></tr>)}</tbody></table>}
       {rows.length > most && <button type="button" onClick={() => setMost((n) => n + 200)}>Show more ({rows.length - most} left)</button>}
     </section>
   );
@@ -73,7 +76,7 @@ export function Holdings({ onSaid }: { onSaid: (s: string) => void }) {
   const read = useCallback(async () => { try { setData(await get<Stocks>("stocks")); setWhy(""); } catch (e) { setWhy((e as Error).message); } }, []);
   const reading = !!data?.reading, tell = async (path: string, body: unknown) => { try { onSaid((await post(path, body)).said ?? ""); } catch (e) { onSaid((e as Error).message); } void read(); };
   useEffect(() => { void read(); const t = setInterval(read, reading ? 4000 : 60_000); return () => clearInterval(t); }, [read, reading]);
-  if (!data) return why ? <p role="alert" className={css.missing}>{why}</p> : <p className={css.quiet}>Counting…</p>;
+  if (!data) return why ? <Broken why={why} onRetry={read} /> : <p className={css.quiet}>Counting…</p>;
   const newest = Math.max(0, ...data.rows.map((r) => r.price_at ?? 0), ...data.watch.map((w) => w.at ?? 0)), pick = (s: string) => <button type="button" className={css.pick} aria-pressed={open === s} onClick={() => setOpen(open === s ? null : s)} title={`Chart of ${s}`}>{s}</button>;
   return (
     <>
@@ -81,18 +84,18 @@ export function Holdings({ onSaid }: { onSaid: (s: string) => void }) {
       <Missing lines={[...(data.env === "sandbox" ? ["This is Plaid’s practice data. No real account is shown."] : []), ...data.notes, ...data.missing]} />
       {data.rows.length > 0 && <dl className={css.tiles}>
         <Tile name="Holdings" note={newest ? `${data.open ? "Newest price" : "Market closed; newest price"} ${when(newest)}` : "at the broker’s own prices"}>{say(data.total)}</Tile>
-        <Tile name="Today" note={data.today == null ? "needs live prices" : `${percent(data.today_percent)}, ${data.today_known} of ${data.rows.length} with a live price`}>{data.today == null ? "not known" : say(data.today, { sign: true })}</Tile>
-        <Tile name="Unrealized gain" note={data.cost ? `${percent((data.gain / data.cost) * 100)} on what they cost` : "no cost given"}>{say(data.gain, { sign: true })}</Tile>
+        <Tile name="Today" note={data.today == null ? "needs live prices" : `${percent(data.today_percent)}, ${data.today_known} of ${data.rows.length} with a live price`}>{say(data.today, { sign: true })}</Tile>
+        <Tile name="Unrealized gain" note={`${data.cost && data.gain != null ? `${percent((data.gain / data.cost) * 100)} on what they cost` : "no cost given"}${data.gain_unknown && data.gain != null ? `; without ${data.gain_unknown} of unknown cost` : ""}`}>{say(data.gain, { sign: true })}</Tile>
         <Tile name="Realized gain" note={data.realized.unknown ? `without ${data.realized.unknown} sale${data.realized.unknown > 1 ? "s" : ""} of unknown cost` : "from sales in the history"}>{say(data.realized.gain, { sign: true })}</Tile></dl>}
       <div className={css.two}>
         <section><h3>Alerts</h3>{data.alerts.length ? <ul className={css.list}>{data.alerts.map((a) => <li key={a.symbol + a.kind}>{a.text}</li>)}</ul> : <p className={css.quiet}>Nothing crossed your lines today.</p>}<Alerts key={JSON.stringify(data.rules)} rules={data.rules} onSave={(r) => tell("alerts", r)} /></section>
-        <section><h3>Does it add up?</h3>{data.checks.length ? <table><tbody>{data.checks.map((c) => <tr key={c.account}><th scope="row">{c.account}<small>{c.gap == null ? "The broker gave no total" : c.fits ? "Matches the broker’s total" : `Off by ${say(Math.abs(c.gap))}`}, read {when(c.at)}</small></th><td>{say(c.broker)}<small>I count {say(c.holdings)}</small></td></tr>)}</tbody></table> : <p className={css.quiet}>No broker is connected yet. Use “Connect a broker” under Accounts.</p>}</section>
+        <section><h3>Does it add up?</h3>{data.checks.length ? <table><tbody>{data.checks.map((c) => <tr key={c.account}><th scope="row">{c.account}<small>{c.gap == null ? "Can’t be checked: a total or a value is missing" : c.fits ? "Matches the broker’s total" : `Off by ${say(Math.abs(c.gap))}`}, read {when(c.at)}</small></th><td>{say(c.broker)}<small>I count {say(c.holdings)}</small></td></tr>)}</tbody></table> : <p className={css.quiet}>No broker is connected yet. Use “Connect a broker” under Accounts.</p>}</section>
       </div>
       {data.rows.length > 0 && <section className={css.wide}><h3>What you hold</h3>
         <table><thead><tr><th>Holding</th><th>Shares</th><th>Average cost</th><th>Price</th><th>Value</th><th>Today</th><th>Gain or loss</th><th>Share</th></tr></thead><tbody>{data.rows.map((r, i) => (
-          <tr key={i}><th scope="row">{["stock", "fund"].includes(r.kind) && r.symbol ? pick(r.symbol) : r.symbol && r.kind === "crypto" ? r.symbol : null} {r.name}<small>{KIND[r.kind] ?? r.kind}, {r.account}</small></th><td>{covered ? "•••" : count(r.shares)}</td><td>{r.kind === "cash" ? "" : r.average == null ? "not given" : covered ? "•••••" : price(r.average)}</td>
-            <td>{r.kind === "cash" ? "" : <>{price(r.price)}<small>{r.price_at ? when(r.price_at) : r.price_day ? `broker’s, ${day(r.price_day, false)}` : "broker’s, no day given"}</small></>}</td><td>{say(r.value, { currency: r.currency || "USD" })}</td><td>{r.today == null ? (r.kind === "cash" ? "" : "not known") : <>{say(r.today, { sign: true })}<small>{percent(r.today_percent)}</small></>}</td>
-            <td>{r.kind === "cash" ? "" : r.gain == null ? "not known" : <>{say(r.gain, { sign: true })}<small>{percent(r.gain_percent)}</small></>}</td><td>{r.share == null ? "" : percent(r.share, false)}</td></tr>))}</tbody></table></section>}
+          <tr key={i}><th scope="row">{["stock", "fund"].includes(r.kind) && r.symbol ? pick(r.symbol) : r.symbol && r.kind === "crypto" ? r.symbol : null} {r.name}<small>{KIND[r.kind] ?? r.kind}, {r.account}</small></th><td>{covered ? "•••" : count(r.shares)}</td><td>{r.kind === "cash" ? "" : r.average == null ? GONE : covered ? "•••••" : price(r.average)}</td>
+            <td>{r.kind === "cash" ? "" : <>{price(r.price)}<small>{r.price_at ? when(r.price_at) : r.price_day ? `broker’s, ${day(r.price_day, false)}` : "broker’s, date not available"}</small></>}</td><td>{say(r.value, { currency: r.currency || "USD" })}</td><td>{r.today == null ? (r.kind === "cash" ? "" : GONE) : <>{say(r.today, { sign: true })}<small>{percent(r.today_percent)}</small></>}</td>
+            <td>{r.kind === "cash" ? "" : r.gain == null ? GONE : <>{say(r.gain, { sign: true })}<small>{percent(r.gain_percent)}</small></>}</td><td>{r.share == null ? GONE : percent(r.share, false)}</td></tr>))}</tbody></table></section>}
       {open && <Chart key={open} symbol={open} fresh={newest} onClose={() => setOpen(null)} />}
       {data.rows.length > 0 && <Portfolio fresh={newest} />}
       <div className={css.two}>

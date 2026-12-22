@@ -25,6 +25,7 @@ import { allReady, progress, TAGS } from "@/components/hall/stage";
 import { now } from "@/components/hall/live";
 import { useSteady } from "@/components/steady";
 import { useConnectorDown } from "@/components/hall/connector";
+import { Board } from "@/components/hall/vault/Board";
 import { useRoom } from "./room";
 import styles from "./hall.module.css";
 
@@ -260,8 +261,8 @@ export default function HallPage() {
         <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M9 17.5V6l10-2v11.5" /><circle cx="6.6" cy="17.5" r="2.4" /><circle cx="16.6" cy="15.5" r="2.4" />{!music && <path d="M4 4l16 16" />}</svg>
       </button>}
       {open && <BoardView open={open} there={there === open.board} records={records ?? NONE} all={all} agents={agents} topics={topics} still={still} onOpen={show} onClose={shut} onRate={rate} onChanged={changed} onAway={away} />}
-      {vault && <Vault onLeave={lock} />}
-      {bell && <Butler onLeave={unbell} />}
+      {vault && <Board name="The vault" onLeave={lock}><Vault onLeave={lock} /></Board>}
+      {bell && <Board name="The butler" onLeave={unbell}><Butler onLeave={unbell} /></Board>}
       {!open && <Undo note={note} onGone={() => setNote(null)} />}
     </main>
   );

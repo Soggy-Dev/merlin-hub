@@ -197,5 +197,5 @@ def amounts(private, now: Optional[float] = None) -> str:
     out += [f"{b['name']} is due {named(date.fromisoformat(b['day']), today)}: {usd(b['amount'])}." for b in due[:3]]
     h = stocks.holdings(shelf, private.prices)
     if h["rows"]:
-        out.append(f"Your holdings are worth {usd(h['total'])}" + (f", {'up' if h['today'] >= 0 else 'down'} {usd(abs(h['today']))} on the last trading day." if h["today"] is not None else "."))
+        out.append("The value of your holdings is not available." if h["total"] is None else f"Your holdings are worth {usd(h['total'])}" + (f", {'up' if h['today'] >= 0 else 'down'} {usd(abs(h['today']))} on the last trading day." if h["today"] is not None else "."))
     return " ".join(x for x in out if x)

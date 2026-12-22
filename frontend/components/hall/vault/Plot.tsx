@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import css from "./vault.module.css";
 
-const useWidth = () => { const ref = useRef<HTMLDivElement>(null), [w, setW] = useState(0); useEffect(() => { const o = new ResizeObserver(([e]) => setW(Math.round(e.contentRect.width))); o.observe(ref.current!); return () => o.disconnect(); }, []); return [ref, w] as const; };
+/** Measures the chart from when it is there until it goes. With too few days there is only a sentence and no chart, and the chart can come later, when more days are known. */
+const useWidth = () => { const [w, setW] = useState(0), eye = useRef<ResizeObserver | null>(null), box = useCallback((e: HTMLDivElement | null) => { eye.current?.disconnect(); eye.current = null; if (e) { eye.current = new ResizeObserver(([r]) => setW(Math.round(r.contentRect.width))); eye.current.observe(e); } }, []); return [box, w] as const; };
 /** Round steps that cover from lo to hi. */
 export function ticks(lo: number, hi: number, n = 4) { const raw = (hi - lo || Math.abs(hi) || 1) / n, p = 10 ** Math.floor(Math.log10(raw)), m = raw / p, s = (m <= 1 ? 1 : m <= 2 ? 2 : m <= 2.5 ? 2.5 : m <= 5 ? 5 : 10) * p, out: number[] = []; for (let v = Math.floor(lo / s) * s; v < hi + s * 0.999; v += s) out.push(Math.abs(v) < s * 1e-6 ? 0 : v); return out; }
 
@@ -28,7 +29,7 @@ export function Lines({ x, lines, show, axis, name, breaks = [], height = 210, l
         {lines.map((l) => <path key={l.name} d={path(l.y)} fill="none" stroke={l.color} strokeWidth={l.thin ? 1.5 : 2} strokeDasharray={l.dash ? "5 4" : undefined} strokeLinejoin="round" strokeLinecap="round" />)}
         {here != null && <><path d={`M${X(here)} ${top}V${foot}`} className={css.hair} />{lines.map((l) => l.y[here] != null && <circle key={l.name} cx={X(here)} cy={Y(l.y[here]!)} r="4.5" fill={l.color} stroke="#1d2320" strokeWidth="2" />)}</>}
       </svg>}
-      {here != null && <div className={css.tip} style={X(here) > w / 2 ? { right: w - X(here) + 12 } : { left: X(here) + 12 }}><span>{name(x[here])}</span>{lines.map((l) => <p key={l.name}><i style={{ borderTopColor: l.color }} /><b>{l.y[here] == null ? "no data" : show(l.y[here]!)}</b>{lines.length > 1 && l.name}</p>)}</div>}
+      {here != null && <div className={css.tip} style={X(here) > w / 2 ? { right: w - X(here) + 12 } : { left: X(here) + 12 }}><span>{name(x[here])}</span>{lines.map((l) => <p key={l.name}><i style={{ borderTopColor: l.color }} /><b>{l.y[here] == null ? "not available" : show(l.y[here]!)}</b>{lines.length > 1 && l.name}</p>)}</div>}
     </div>
   );
 }

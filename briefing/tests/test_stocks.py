@@ -120,6 +120,22 @@ class Asking(Case):
 
 
 class Holding(Case):
+    def test_a_gap_is_never_a_zero(self):
+        """What a real broker left out: a cost, a number of shares, a value, a ticker."""
+        self.paper("AAA", shares="10", cost=None, value=90000)
+        with self.money.open() as db:
+            db.execute("INSERT INTO papers VALUES ('c','','Demo Coin','cryptocurrency',NULL,'','USD',0,'')")
+            db.execute("INSERT INTO held VALUES ('a','c',NULL,NULL,NULL,'',NULL)")
+        h = stocks.holdings(self.money, self.p)
+        coin = next(r for r in h["rows"] if r["name"] == "Demo Coin")
+        self.assertEqual([coin[k] for k in ("shares", "cost", "average", "price", "price_at", "value", "today", "gain", "gain_percent", "share")], [None] * 10)
+        self.assertEqual((h["total"], h["gain"], h["cost"], h["gain_unknown"], h["today"]), (90000, None, None, 2, None))
+        self.assertIn("Demo Coin: the broker gave no number of shares.", h["notes"])
+        with self.money.open() as db:
+            db.execute("UPDATE held SET value=NULL")
+        h = stocks.holdings(self.money, self.p)
+        self.assertEqual((h["total"], h["checks"][0]["holdings"], h["checks"][0]["gap"]), (None, None, None))
+
     def test_value_gain_and_share(self):
         self.paper("AAA", shares="10", cost=80000, value=90000)
         self.paper("BBB", shares="0.5", cost=20000, value=10000, price="200")
@@ -171,7 +187,7 @@ class Past(Case):
         self.paper("AAA", shares="4", value=100)
         self.trade(1, d[0], "AAA", "sell", -6, -6000)
         r = stocks.realized(self.money, self.p)
-        self.assertEqual((r["sold"][0]["gain"], r["gain"], r["unknown"]), (None, 0, 1))
+        self.assertEqual((r["sold"][0]["gain"], r["gain"], r["unknown"]), (None, None, 1))
 
     def test_a_split_is_neither_a_gain_nor_a_purchase(self):
         d = weekdays(6)

@@ -158,7 +158,7 @@ The heavy door on the left of the hall opens the vault. It shows balances, card 
 - **Figures** are worked out in code (`briefing/sums.py`). Transfers and card payments are not spending, and a pending charge is replaced by the posted one. Gemma may write a sentence about them on this computer; one with a figure she wasn't given is thrown away. Correct a category once and it is remembered.
 - **Stocks** (`briefing/stocks.py`): what the broker shares, at Finnhub's live prices, with Tiingo's daily history for charts, averages, highs and lows, volatility and falls, against the S&P 500 (the fund SPY). Only ticker symbols go out, and never the day you bought. Holdings are checked against the broker's own total, and what is missing is listed. Your portfolio's line follows the shares, so money you put in is not a gain. Facts and past prices only.
 
-It needs `pip install cryptography` in `local/briefenv`. Tests: `python -m unittest briefing.tests.test_private briefing.tests.test_stocks`.
+It needs `pip install cryptography` in `local/briefenv`. Tests: `python -m unittest briefing.tests.test_private briefing.tests.test_stocks`. The boards themselves are opened with made-up gaps by `npm test` in `frontend/`. A value that is missing reads "not available", never 0, and a board that breaks says so and offers Retry while the rest goes on.
 
 ## The butler's voice
 

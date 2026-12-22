@@ -33,11 +33,14 @@ async function send<T>(path: string, init: RequestInit, wait: number): Promise<T
 export const get = <T,>(path: string) => send<T>(path, {}, 20_000);
 export const post = <T = { said?: string }>(path: string, body: unknown) => send<T>(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }, 150_000);
 
+/** What stands where a value is missing. Never a zero: that would be a figure. */
+export const GONE = "not available";
+
 /** Whether figures are covered, for a screenshot. Everything that prints money asks here. */
 export const Covered = createContext(false);
 const whole = new Map<string, Intl.NumberFormat>();
 export function money(cents: number | null | undefined, covered: boolean, how: { currency?: string; round?: boolean; sign?: boolean } = {}) {
-  if (cents == null) return "not given";
+  if (cents == null || !Number.isFinite(cents)) return GONE;
   if (covered) return "•••••";
   const key = `${how.currency ?? "USD"}${how.round ? 0 : 2}`;
   let f = whole.get(key);
@@ -49,23 +52,23 @@ export const useMoney = () => { const c = useContext(Covered); return (cents: nu
 /** The same for a sentence that has amounts in it. */
 export const veil = (text: string, covered: boolean) => (covered ? text.replace(/[−-]?\$\s?[\d,]+(\.\d+)?/g, "•••••") : text);
 
-const at = (day: string) => new Date(`${day}T12:00:00`);
-export const dayName = (day: string, long = false) => at(day).toLocaleDateString("en-US", long ? { weekday: "long", month: "long", day: "numeric" } : { month: "short", day: "numeric" });
-export const monthName = (m: string, long = false) => at(`${m}-01`).toLocaleDateString("en-US", long ? { month: "long", year: "numeric" } : { month: "short" });
+const at = (day: string) => new Date(`${day}T12:00:00`), real = (day: string | null | undefined): day is string => !!day && !Number.isNaN(at(day).getTime());
+export const dayName = (day: string | null | undefined, long = false) => !real(day) ? "date not available" : at(day).toLocaleDateString("en-US", long ? { weekday: "long", month: "long", day: "numeric" } : { month: "short", day: "numeric" });
+export const monthName = (m: string, long = false) => !real(`${m}-01`) ? "date not available" : at(`${m}-01`).toLocaleDateString("en-US", long ? { month: "long", year: "numeric" } : { month: "short" });
 export const when = (s: number | null | undefined) => { if (!s) return "never"; const d = new Date(s * 1000), same = d.toDateString() === new Date().toDateString(); return same ? `today, ${d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}` : d.toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }); };
 export const step = (kind: Report["kind"], day: string, by: number) => { const d = at(day); if (kind === "month") d.setMonth(d.getMonth() + by, 1); else d.setDate(d.getDate() + by * (kind === "week" ? 7 : 1)); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 
-export interface Holding { symbol: string; name: string; kind: string; account: string; shares: string; cost: number | null; average: number | null; price: number | null; price_at: number | null; price_day: string | null; live: boolean; value: number | null; today: number | null; today_percent: number | null; gain: number | null; gain_percent: number | null; currency: string; share: number | null }
+export interface Holding { symbol: string; name: string; kind: string; account: string; shares: string | null; cost: number | null; average: number | null; price: number | null; price_at: number | null; price_day: string | null; live: boolean; value: number | null; today: number | null; today_percent: number | null; gain: number | null; gain_percent: number | null; currency: string; share: number | null }
 export interface Rules { move: number; highs: boolean; earnings: number; weight: number }
 export interface Stocks {
-  env: Money["env"]; reading: boolean; open: boolean; rows: Holding[]; total: number; cost: number; gain: number; today: number | null; today_percent: number | null; today_known: number; notes: string[]; missing: string[]; rules: Rules;
-  checks: { account: string; broker: number | null; holdings: number; gap: number | null; fits: boolean; at: number }[]; watch: { symbol: string; price: number | null; at: number | null; today_percent: number | null }[];
+  env: Money["env"]; reading: boolean; open: boolean; rows: Holding[]; total: number | null; cost: number | null; gain: number | null; gain_unknown: number; today: number | null; today_percent: number | null; today_known: number; notes: string[]; missing: string[]; rules: Rules;
+  checks: { account: string; broker: number | null; holdings: number | null; gap: number | null; fits: boolean; at: number }[]; watch: { symbol: string; price: number | null; at: number | null; today_percent: number | null }[];
   alerts: { symbol: string; kind: string; text: string }[]; news: { url: string; title: string; source: string; at: number; symbols: string }[]; earnings: { symbol: string; day: string; hour: string }[];
-  realized: { sold: { day: string; symbol: string; name: string; shares: string; got: number; cost: number | null; gain: number | null }[]; gain: number; unknown: number };
+  realized: { sold: { day: string; symbol: string; name: string; shares: string; got: number; cost: number | null; gain: number | null }[]; gain: number | null; unknown: number };
   dividends: { rows: { day: string; amount: number; name: string; symbol: string | null }[]; total: number; year: number }; trades_from: string;
-  trades: { id: string; day: string; symbol: string; name: string; type: string; subtype: string; shares: string; price: string | null; amount: number; fees: number | null }[];
+  trades: { id: string; day: string; symbol: string; name: string; type: string; subtype: string; shares: string | null; price: string | null; amount: number | null; fees: number | null }[];
 }
 export interface Trend { symbol: string; span: string; days: string[]; missing?: string; price: number[]; a50: (number | null)[]; a200: (number | null)[]; index: (number | null)[] | null; change: number; index_change: number | null; from: string; full: boolean; high: number; low: number; year: boolean; swing: number | null; deepest: number; below: number; last50: number | null; last200: number | null }
-export interface Performance { span: string; days: string[]; missing?: string; line: number[]; index: (number | null)[] | null; value: number[]; change: number; index_change: number | null; swing: number | null; deepest: number; below: number; from: string; left_out: string[]; broken: string }
-export const percent = (v: number | null | undefined, sign = true) => (v == null ? "not known" : `${v < 0 ? "−" : sign && v > 0 ? "+" : ""}${Math.abs(v).toFixed(Math.abs(v) < 100 ? 1 : 0)}%`);
-export const price = (v: number | null | undefined) => (v == null ? "no price" : `$${v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: v < 1 ? 4 : 2 })}`);
+export interface Performance { span: string; days: string[]; missing?: string; line: number[]; index: (number | null)[] | null; value: (number | null)[]; change: number; index_change: number | null; swing: number | null; deepest: number; below: number; from: string; left_out: string[]; broken: string }
+export const percent = (v: number | null | undefined, sign = true) => (v == null || !Number.isFinite(v) ? GONE : `${v < 0 ? "−" : sign && v > 0 ? "+" : ""}${Math.abs(v).toFixed(Math.abs(v) < 100 ? 1 : 0)}%`);
+export const price = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? GONE : `$${v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: v < 1 ? 4 : 2 })}`);

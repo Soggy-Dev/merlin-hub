@@ -290,9 +290,9 @@ class Banks:
         a = self.ask("/investments/holdings/get", access_token=token)
         both: Dict[Any, List[Any]] = {}
         for h in a["holdings"]:  # a broker may split one holding into several lines
-            k, shares, cost, value = (h["account_id"], h["security_id"]), Decimal(str(h["quantity"])), cents(h.get("cost_basis")), cents(h.get("institution_value"))
+            k, shares, cost, value = (h["account_id"], h["security_id"]), None if h.get("quantity") is None else Decimal(str(h["quantity"])), cents(h.get("cost_basis")), cents(h.get("institution_value"))
             o = both.get(k)
-            both[k] = [shares, cost, text(h.get("institution_price")), h.get("institution_price_as_of") or "", value] if not o else [o[0] + shares, None if None in (o[1], cost) else o[1] + cost, o[2], o[3], None if None in (o[4], value) else o[4] + value]
+            both[k] = [shares, cost, text(h.get("institution_price")), h.get("institution_price_as_of") or "", value] if not o else [None if None in (o[0], shares) else o[0] + shares, None if None in (o[1], cost) else o[1] + cost, o[2], o[3], None if None in (o[4], value) else o[4] + value]
         with self.shelf.open() as db:
             self._papers(db, a["securities"])
             db.executemany("DELETE FROM held WHERE account=?", [(x["account_id"],) for x in a["accounts"]])

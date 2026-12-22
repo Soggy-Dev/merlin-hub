@@ -276,40 +276,45 @@ KINDS = {"cryptocurrency": "crypto", "derivative": "options", "cash": "cash", "e
 def holdings(money: Shelf, p: Prices) -> Dict[str, Any]:
     """Every line the broker shares. A live price is used where there is one; otherwise the broker's own, with its day."""
     mine = {a["id"]: a for a in money.all("SELECT a.*, i.bank FROM accounts a JOIN items i ON i.id=a.item")}
-    rows, notes, by = [], [], defaultdict(int)
+    rows, notes, by, unvalued = [], [], defaultdict(int), set()
     for h in money.all("SELECT h.*, q.symbol, q.name, q.type, q.currency, q.cash, q.contract FROM held h JOIN papers q ON q.id=h.paper"):
-        kind, symbol, shares = KINDS.get(h["type"], h["type"]), h["symbol"], Decimal(h["shares"] or "0")
+        kind, symbol, shares = KINDS.get(h["type"], h["type"]), h["symbol"], Decimal(h["shares"]) if h["shares"] else None
         if h["value"] is not None and h["currency"] in ("USD", ""):
             by[h["account"]] += h["value"]
-        if not shares:
+        elif h["value"] is None:
+            unvalued.add(h["account"])
+        if shares == 0:  # sold; an unknown number is listed, not hidden
             continue
         a, live = mine.get(h["account"], {}), None
         if kind in ("stock", "fund") and SYMBOL.fullmatch(symbol or "") and h["currency"] in ("USD", ""):
             live = p.shelf.one("SELECT * FROM quotes WHERE symbol=?", symbol)
         price = live["price"] if live else float(h["price"]) if h["price"] else None
-        value = int((shares * Decimal(str(live["price"])) * 100).to_integral_value()) if live else h["value"]
+        value = int((shares * Decimal(str(live["price"])) * 100).to_integral_value()) if live and shares is not None else h["value"]
         cost = None if kind == "cash" else h["cost"]
-        today = int((shares * (Decimal(str(live["price"])) - Decimal(str(live["before"]))) * 100).to_integral_value()) if live and live["before"] else None
-        rows.append({"symbol": symbol, "name": h["name"], "kind": kind, "account": f"{a.get('bank', '')} {a.get('name', '')}".strip(), "shares": str(shares), "cost": cost, "average": float(Decimal(cost) / 100 / shares) if cost is not None and shares > 0 else None,
+        today = int((shares * (Decimal(str(live["price"])) - Decimal(str(live["before"]))) * 100).to_integral_value()) if live and live["before"] and shares is not None else None
+        rows.append({"symbol": symbol, "name": h["name"], "kind": kind, "account": f"{a.get('bank', '')} {a.get('name', '')}".strip(), "shares": None if shares is None else str(shares), "cost": cost, "average": float(Decimal(cost) / 100 / shares) if cost is not None and shares and shares > 0 else None,
                      "price": price, "price_at": live["at"] if live else None, "price_day": None if live else h["price_day"], "live": bool(live), "value": value, "today": today, "today_percent": (live["price"] / live["before"] - 1) * 100 if live and live["before"] else None,
                      "gain": value - cost if value is not None and cost is not None else None, "gain_percent": (value - cost) / cost * 100 if value is not None and cost else None, "currency": h["currency"]})
+        if shares is None:
+            notes.append(f"{h['name']}: the broker gave no number of shares.")
         if value is None:
             notes.append(f"{h['name']}: no value was given, so it is not in the total.")
         if cost is None and kind != "cash":
             notes.append(f"{h['name']}: the broker gave no cost, so its gain isn’t known.")
-    total = sum(r["value"] or 0 for r in rows if r["currency"] in ("USD", ""))
+    valued = [r["value"] for r in rows if r["currency"] in ("USD", "") and r["value"] is not None]
+    total = sum(valued) if valued or not rows else None
     for r in rows:
         r["share"] = r["value"] / total * 100 if total and r["value"] is not None and r["currency"] in ("USD", "") else None
     checks = []
     for i, a in mine.items():
         if a["type"] not in ("investment", "brokerage") or a["gone"]:
             continue
-        said, sum_ = a["current"], by.get(i, 0)
-        name, gap = f"{a['bank']} {a['name']}", None if said is None else said - sum_
+        said, sum_ = a["current"], by.get(i, None if i in unvalued else 0)
+        name, gap = f"{a['bank']} {a['name']}", None if None in (said, sum_) else said - sum_
         fits = gap is not None and abs(gap) <= max(100, abs(said) // 200)
         checks.append({"account": name, "broker": said, "holdings": sum_, "gap": gap, "fits": fits, "at": a["at"]})
         if gap is None:
-            notes.append(f"{name}: the broker gave no total to check against.")
+            notes.append(f"{name}: " + ("the broker gave no total to check against." if said is None else "the broker gave no values, so there is nothing to check its total against."))
         elif not fits:
             cash = a["available"] is not None and abs(gap - a["available"]) <= max(100, abs(said) // 200)
             notes.append(f"{name}: the holdings I was given don’t add up to the broker’s total. " + ("The difference matches the cash in the account." if cash else "Crypto, options or cash may not be shared."))
@@ -320,7 +325,7 @@ def holdings(money: Shelf, p: Prices) -> Dict[str, Any]:
     known = [r for r in rows if r["gain"] is not None]
     today = [r for r in rows if r["today"] is not None]
     was = sum(r["value"] - r["today"] for r in today)
-    return {"rows": sorted(rows, key=lambda r: -(r["value"] or 0)), "total": total, "cost": sum(r["cost"] for r in known), "gain": sum(r["gain"] for r in known), "today": sum(r["today"] for r in today) if today else None, "today_percent": sum(r["today"] for r in today) / was * 100 if was else None,
+    return {"rows": sorted(rows, key=lambda r: -(r["value"] or 0)), "total": total, "cost": sum(r["cost"] for r in known) if known else None, "gain": sum(r["gain"] for r in known) if known else None, "gain_unknown": sum(r["gain"] is None and r["kind"] != "cash" for r in rows), "today": sum(r["today"] for r in today) if today else None, "today_percent": sum(r["today"] for r in today) / was * 100 if was else None,
             "today_known": len(today), "checks": checks, "notes": list(dict.fromkeys(notes))}
 
 
@@ -374,7 +379,7 @@ def realized(money: Shelf, p: Prices) -> Dict[str, Any]:
                     got = -t["amount"]
                     sold.append({"day": t["day"], "symbol": t["symbol"], "name": t["paper_name"], "shares": str(-n), "got": got, "cost": int(cost.to_integral_value()) if known else None, "gain": got - int(cost.to_integral_value()) if known else None})
     known = [s for s in sold if s["gain"] is not None]
-    return {"sold": sorted(sold, key=lambda s: s["day"], reverse=True), "gain": sum(s["gain"] for s in known), "unknown": len(sold) - len(known)}
+    return {"sold": sorted(sold, key=lambda s: s["day"], reverse=True), "gain": sum(s["gain"] for s in known) if known or not sold else None, "unknown": len(sold) - len(known)}
 
 
 def dividends(money: Shelf) -> Dict[str, Any]:
@@ -436,7 +441,7 @@ def performance(money: Shelf, p: Prices, span: str) -> Dict[str, Any]:
             new = sum(n * today[s] for s, n in held.items() if last.get(s) and today.get(s))
             level *= new / old if old else 1
         line.append((d, level))
-        value.append(cents(sum(n * (today.get(s) or 0) for s, n in at[d].items())))
+        value.append(cents(sum(n * today[s] for s, n in at[d].items())) if all(today.get(s) for s in at[d]) else None)  # one price missing: the sum would be too low
         last = {s: v for s, v in today.items() if v}
     idx, spy = since(line, RANGES[span]), dict(p.series(INDEX))
     if len(idx) < 2:

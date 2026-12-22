@@ -2,6 +2,7 @@
 
 import { useCallback, useContext, useEffect, useState } from "react";
 import { Covered, dayName, get, monthName, post, step, useMoney, veil, when, type Account, type Money, type Move, type Report } from "./api";
+import { Broken } from "./Board";
 import { Lines, Pairs } from "./Plot";
 import css from "./vault.module.css";
 
@@ -10,7 +11,7 @@ const EVERY: Record<string, string> = { week: "weekly", "two weeks": "every two 
 export const Tile = ({ name, children, note }: { name: string; children: React.ReactNode; note?: React.ReactNode }) => <div className={css.tile}><dt>{name}</dt><dd>{children}</dd>{note && <small>{note}</small>}</div>;
 export const Missing = ({ lines: all }: { lines: string[] }) => { const note = all.find((l) => l.startsWith("This is Plaid")), lines = all.filter((l) => l !== note); return <>{note && <p className={css.practice}>{note}</p>}{lines.length > 0 && <section className={css.missing} aria-label="What is missing"><h3>What’s missing</h3><ul>{lines.map((l) => <li key={l}>{l}</li>)}</ul></section>}</>; };
 const short = (cents: number) => { const d = Math.abs(cents) / 100, s = cents < 0 ? "−" : ""; return d >= 1e6 ? `${s}$${+(d / 1e6).toFixed(2)}M` : d >= 1000 ? `${s}$${+(d / 1000).toFixed(2)}k` : `${s}$${Math.round(d)}`; };
-const kindOf = (a: Account) => (a.subtype || a.type).replace(/^./, (c) => c.toUpperCase());
+const kindOf = (a: Account) => (a.subtype || a.type || "Account").replace(/^./, (c) => c.toUpperCase());
 
 export function Overview({ data }: { data: Money }) {
   const say = useMoney(), covered = useContext(Covered), axis = (v: number) => (covered ? "•••" : short(v)), days = data.by_day, breaks = days.flatMap((d, i) => (i && d.known !== days[i - 1].known ? [i] : []));
@@ -21,7 +22,7 @@ export function Overview({ data }: { data: Money }) {
       <Missing lines={data.missing} />
       <dl className={css.tiles}>
         <Tile name="Net worth" note={data.worth.left_out.length ? `Without ${data.worth.left_out.join(", ")}` : "Everything that is connected"}>{say(data.worth.net)}</Tile>
-        <Tile name="You have">{say(data.worth.have)}</Tile><Tile name="You owe">{say(data.worth.owe)}</Tile>
+        <Tile name="You have">{say(data.worth.have)}</Tile><Tile name="You owe">{say(owe.length && owe.every((a) => a.current == null) ? null : data.worth.owe)}</Tile>
         <Tile name="Subscriptions" note="a month, from what repeats">{say(data.subscriptions_monthly)}</Tile>
       </dl>
       <div className={css.two}>
@@ -70,7 +71,7 @@ export function Reports({ data, onSaid }: { data: Money; onSaid: (s: string) => 
     <>
       <div className={css.filters}><span role="group" aria-label="Length">{(["day", "week", "month"] as const).map((k) => <button key={k} type="button" aria-pressed={kind === k} onClick={() => { setKind(k); setDay(k === "day" ? step("day", data.today, -1) : data.today); }}>{{ day: "Day", week: "Week", month: "Month" }[k]}</button>)}</span>
         <button type="button" onClick={() => setDay(step(kind, day, -1))}>Earlier</button><strong aria-live="polite">{title}</strong><button type="button" disabled={step(kind, day, 1) > data.today} onClick={() => setDay(step(kind, day, 1))}>Later</button></div>
-      {why && <p role="alert">{why}</p>}
+      {why && (r ? <p role="alert" className={css.missing}>{why}</p> : <Broken why={why} onRetry={read} />)}
       {r && <div className={css.page} data-old={old}>
         {!r.covers && <p className={css.missing}>Your history doesn’t reach this far, so these figures are not complete.</p>}
         {r.words && <p className={css.words}>{veil(r.words, covered)}<small>Written by Gemma on this computer. Every figure is worked out in code.</small></p>}

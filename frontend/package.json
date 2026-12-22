@@ -6,7 +6,8 @@
     "dev": "next dev -H 0.0.0.0 -p 3000",
     "hall": "next dev -H 127.0.0.1 -p 3100",
     "build": "next build",
-    "start": "next start -H 0.0.0.0 -p 3000"
+    "start": "next start -H 0.0.0.0 -p 3000",
+    "test": "node --test tests/"
   },
   "dependencies": {
     "@react-three/drei": "^10.0.0",
@@ -24,6 +25,7 @@
     "@types/react": "^19",
     "@types/three": "^0.170.0",
     "autoprefixer": "^10.4.20",
+    "jsdom": "31.3.0",
     "postcss": "^8.4.49",
     "tailwindcss": "^3.4.16",
     "typescript": "^5"
