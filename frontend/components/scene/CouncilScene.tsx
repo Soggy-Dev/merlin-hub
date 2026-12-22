@@ -7,7 +7,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { statusStyle } from "../status";
 import { BLANK, type AgentInfo } from "../agents";
-import { seatFor, seatsOf, type HudItem, type HudSeat } from "../RoundTableHud";
+import { seatFor, seatsOf, type HudItem, type HudSeat } from "../CouncilHud";
 import { CHARACTERS, Figure, Guest } from "./characters";
 import { noiseTexture, radialGlowTexture } from "./textures";
 
@@ -605,7 +605,7 @@ function Seat({ seat, angle, items, total, activeId, onSelect }: {
   );
 }
 
-export default function RoundTableScene({ agents, items, activeId, onSelect }: { agents: AgentInfo[]; items: HudItem[]; activeId: string | null; onSelect: (id: string) => void }) {
+export default function CouncilScene({ agents, items, activeId, onSelect }: { agents: AgentInfo[]; items: HudItem[]; activeId: string | null; onSelect: (id: string) => void }) {
   const [visible, setVisible] = useState(true);
 
   // Pause rendering while the tab is hidden (this effect only toggles a flag).

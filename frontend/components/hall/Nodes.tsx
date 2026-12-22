@@ -21,7 +21,7 @@ function Node({ node, index, hot, still, turn, button, eye }: { node: OrbNode; i
 
   useFrame(({ camera, clock, size }, dt) => {
     born.current ??= clock.elapsedTime;
-    const t = clock.elapsedTime, age = t - born.current - 0.25 - index * (node.kind === "entry" ? 0.025 : 0.12);
+    const t = clock.elapsedTime, age = t - born.current - 0.25 - index * 0.12;
     const x = THREE.MathUtils.clamp(age / 0.7, 0, 1);
     u.uIn.value = still ? 1 : 1 - (1 - x) ** 3;
     u.uHot.value += ((hot ? 1 : 0) - u.uHot.value) * (still ? 1 : 1 - Math.exp(-dt * 10));

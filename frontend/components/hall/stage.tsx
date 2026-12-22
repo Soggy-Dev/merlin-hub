@@ -5,6 +5,7 @@ import { useEffect, useRef } from "react";
 import * as THREE from "three";
 import { DRACOLoader } from "three/examples/jsm/loaders/DRACOLoader.js";
 import type { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { KTX2Loader } from "three/examples/jsm/loaders/KTX2Loader.js";
 import FLAMES from "./flames.json";
 
 /**
@@ -26,6 +27,9 @@ export const fireMean = () => STAGE.lit.value.reduce((a, b) => a + Math.min(b, 1
 const awake = new Map<string, { value: number }>();
 /** How far a member of the council has appeared, 0 to 1. */
 export const awakeOf = (id: string) => { let u = awake.get(id); if (!u) awake.set(id, (u = { value: STAGE.open ? 1 : 0 })); return u; };
+
+/** Where each member sits, for whatever has to reach them. */
+export const SEATS = new Map<string, THREE.Object3D>();
 
 /** Pieces of the page that the scene puts in place every frame: name cards and labels. */
 export const TAGS = new Map<string, HTMLElement>();
@@ -63,7 +67,21 @@ class Bitmaps extends THREE.Loader<THREE.Texture> {
     }, undefined, onError);
   }
 }
-export const PictureLoader = Bitmaps;
+
+/** Stone and wood, in a form the graphics chip keeps compressed: a quarter of the memory, and quicker to read while drawing. */
+const ktx = new KTX2Loader().setTranscoderPath("/basis/").setWorkerLimit(4);
+let asked = false;
+export const withGl = (gl: THREE.WebGLRenderer) => { if (!asked) { asked = true; ktx.detectSupport(gl); } };
+export class StoneLoader extends THREE.Loader<THREE.CompressedTexture> {
+  load(url: string, onLoad: (t: THREE.CompressedTexture) => void, onProgress?: (e: ProgressEvent) => void, onError?: (e: unknown) => void) { ktx.load(url, onLoad, onProgress, onError); }
+}
+
+// A lamp that is out, or too far away to reach a surface, adds nothing to it: skip its sums instead of working them out to zero.
+{
+  const all = "\t\tRE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );", C = THREE.ShaderChunk;
+  const at = C.lights_fragment_begin.indexOf(all), spots = C.lights_fragment_begin.indexOf("NUM_SPOT_LIGHTS");
+  if (at > 0 && at < spots) C.lights_fragment_begin = C.lights_fragment_begin.slice(0, at) + "\t\tif ( directLight.visible ) " + all.trim() + C.lights_fragment_begin.slice(at + all.length);
+}
 export class LightMapLoader extends Bitmaps { protected flip = "none" as const; }
 
 const STAGES = ["hall", "council", "events"] as const;
@@ -134,6 +152,7 @@ export function Stage({ name, children }: { name: StageName; children: React.Rea
       const built = gl.compileAsync(root, camera, scene);
       let n = 0;
       for (const t of pictures) { gl.initTexture(t); prepared.set(name, (0.3 * ++n) / pictures.size); await frame(); if (gone) return; }
+      for (const t of pictures) if ((t as THREE.CompressedTexture).isCompressedTexture) t.mipmaps!.length = 0; // the graphics chip has them now; no second copy in memory
       await built;
       if (gone) return;
       prepared.set(name, 0.6);

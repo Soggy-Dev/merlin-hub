@@ -4,24 +4,29 @@ import dynamic from "next/dynamic";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { MathUtils } from "three";
 import { useAgents } from "@/components/agents";
+import { useTopics } from "@/components/topics";
 import type { Agent } from "@/components/hall/HallCharacters";
 import GodsEye from "@/components/hall/GodsEye";
-import Results, { Rehearsal } from "@/components/hall/Results";
-import { useNodes, type Layer, type OrbNode } from "@/components/hall/useNodes";
+import BoardView, { type Open } from "@/components/hall/BoardView";
+import OrbView from "@/components/hall/OrbView";
+import { EYE, EYE_ONLY, NO_NODES, type Layer } from "@/components/hall/useNodes";
 import type { Gate } from "@/components/hall/Portal";
 import { useLive } from "@/components/hall/live";
+import { useMusic } from "@/components/hall/music";
 import { useSound } from "@/components/hall/sound";
-import { BOARDS } from "@/components/hall/Boards";
+import { BOARDS, boardFor, isBoard } from "@/components/hall/board";
 import { useDrone } from "@/components/hall/Drone";
-import { verdictOf } from "@/components/hall/entry";
+import { verdictOf, type Entry } from "@/components/hall/entry";
 import type { Act, Door } from "@/components/hall/Opening";
 import { useRecords } from "@/components/hall/records";
 import { allReady, progress, TAGS } from "@/components/hall/stage";
 import { now } from "@/components/hall/live";
+import { useRoom } from "./room";
 import styles from "./hall.module.css";
 
 const HallScene = dynamic(() => import("@/components/hall/HallScene"), { ssr: false });
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+const NONE: Entry[] = [];
 const tag = (id: string) => (el: HTMLElement | null) => { if (el) TAGS.set(id, el); else TAGS.delete(id); };
 
 /** Follows the hub and the desktop launcher until the opening is over. */
@@ -53,21 +58,17 @@ export default function HallPage() {
   const [gate, setGate] = useState<Gate>("shut");
   const [hotNode, setHotNode] = useState<string | null>(null);
   const focus = layer !== "hall";
-  const { nodes, failed, reload } = useNodes(layer);
-  const [reading, setReading] = useState<string | null>(null);
-  const shut = useCallback(() => setReading(null), []);
+  const topics = useTopics(), [ask, setAsk] = useState("");
+  const [open, setOpen] = useState<Open | null>(null), [there, setThere] = useState<string | null>(null); // a board being read, and the one the viewer has reached
+  const show = useCallback((to: Open | null) => { setOpen(to); setHotNode(null); setAgent(null); if (to) setCard(null); setThere((was) => (to && was === to.board ? was : null)); }, []);
+  const shut = useCallback(() => show(null), [show]);
   const buttons = useRef(new Map<string, HTMLElement>());
   const nodeButton = useCallback((id: string) => buttons.current.get(id), []);
-  const go = useCallback((to: Layer) => { setHotNode(null); setLayer(to); }, []);
+  const go = useCallback((to: Layer) => { setHotNode(null); setAsk(""); setLayer(to); }, []);
   const back = useCallback(() => {
     setGate((g) => (g === "open" || g === "opening" ? "closing" : g));
     if (gate === "shut") go(layer === "hall" || layer === "topics" ? "hall" : "topics");
   }, [gate, layer, go]);
-  const pick = (n: OrbNode) => {
-    if (n.kind === "topic") go(n.id as Layer);
-    else if (n.kind === "eye") { setHotNode(null); setGate("opening"); }
-    else { setHotNode(null); setReading(n.id); }
-  };
   const agents = useAgents();
   const [agent, setAgent] = useState<Agent | null>(null);
   const [act, setAct] = useState<Act>("dark"), ready = act === "open", door = useRef<Door>({ hub: false, skip: false, again: false }), beyond = useRef(false);
@@ -99,10 +100,10 @@ export default function HallPage() {
   }, [ready]);
 
   useEffect(() => {
-    const key = (e: KeyboardEvent) => e.key === "Escape" && !reading && (card || closeUp ? (setCard(null), setCloseUp(null)) : back()); // an open board closes itself first
+    const key = (e: KeyboardEvent) => e.key === "Escape" && !e.defaultPrevented && (open ? shut() : ask ? setAsk("") : card || closeUp ? (setCard(null), setCloseUp(null)) : back()); // a board that is open closes first
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [back, reading, card, closeUp]);
+  }, [back, open, shut, ask, card, closeUp]);
 
   useEffect(() => {
     const hot = hover || !!agent;
@@ -112,30 +113,30 @@ export default function HallPage() {
   }, [hover, agent]);
 
   const onAgent = useCallback((id: Agent, over: boolean) => setAgent((now) => (over ? id : now === id ? null : now)), []);
-  const { off, toggle } = useSound();
+  const { off, toggle } = useSound(), { music, toggleMusic } = useMusic(ready && !still);
   const { live, status, news } = useLive(ready, agents);
-  useEffect(() => { if (news && focus) void reload(); }, [news]); // eslint-disable-line react-hooks/exhaustive-deps
+  const lighten = useRoom(ready, open?.entry ?? null);
   const [filed, setFiled] = useState(0);
   useEffect(() => { if (!news) return; const t = setTimeout(() => setFiled(news), 8000); return () => clearTimeout(t); }, [news]); // the boards change once the letter has gone into the orb
-  const { records, reload: reread } = useRecords(!!agents, filed);
-  const changed = useCallback(() => { void reload(); void reread(); }, [reload, reread]);
-  const busyWaiting = useCallback((w: boolean) => { live.current.fetching = w; }, [live]);
+  const { records, all, failed, rate, reload } = useRecords(!!agents, filed);
+  const changed = useCallback(() => { void reload(); }, [reload]);
+  const onEntry = useCallback((id: string) => { const e = all?.find((x) => x.id === id); if (e) show({ board: boardFor(e), entry: id }); }, [all, show]);
   const burn = useCallback((way: "away" | "back") => { setTimeout(() => live.current.burns.push(way), 380); }, [live]);
-  const onMember = useCallback((id: Agent) => { if (layer !== "hall") return; live.current.poke[id] = now(); setCloseUp(null); setCard((c) => (c === id ? null : id)); }, [layer, live]);
-  const onBoard = useCallback((id: string, entry?: string) => {
+  const onMember = useCallback((id: Agent) => { if (layer !== "hall" || open) return; live.current.poke[id] = now(); setCloseUp(null); setCard((c) => (c === id ? null : id)); }, [layer, open, live]);
+  const onBoard = useCallback((id: string) => {
     if (id === "GEMMA") return onMember(id);
-    if (layer !== "hall") return;
+    if (layer !== "hall" || open) return;
     setCard(null);
-    if (closeUp === id && entry) setReading(entry); else setCloseUp(closeUp === id ? null : id);
-  }, [layer, closeUp, onMember]);
+    if (isBoard(id)) { setCloseUp(null); show({ board: id, entry: null }); } else setCloseUp((c) => (c === id ? null : id));
+  }, [layer, open, show, onMember]);
   const onThrough = useCallback(() => setGate("open"), []), onBack = useCallback(() => setGate("shut"), []);
   const came = useRef(false);
   useEffect(() => { // back on the node we left through
     if (gate === "shut" && came.current) buttons.current.get("eye")?.focus({ preventScroll: true });
     came.current = gate !== "shut";
   }, [gate]);
-  const onPick = useCallback(() => { if (layer === "hall") { setCard(null); setCloseUp(null); go("topics"); } }, [layer, go]);
-  const onAway = useCallback(() => { if (card || closeUp) { setCard(null); setCloseUp(null); } else if (gate === "shut") back(); }, [gate, back, card, closeUp]);
+  const onPick = useCallback(() => { if (layer === "hall" && !open) { setCard(null); setCloseUp(null); go("topics"); } }, [layer, open, go]);
+  const onAway = useCallback(() => { if (open) shut(); else if (card || closeUp) { setCard(null); setCloseUp(null); } else if (gate === "shut") back(); }, [gate, back, open, shut, card, closeUp]);
   const turnBy = (e: React.KeyboardEvent) => {
     const step = MathUtils.degToRad(10), max = MathUtils.degToRad(40);
     const dir = e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : 0;
@@ -149,11 +150,11 @@ export default function HallPage() {
   const theirs = card ? (records ?? []).filter((e) => e.source_agent === card) : [];
 
   return (
-    <main ref={root} className={styles.hall} data-ready={ready} data-act={act} data-gate={gate} data-reading={!!reading}>
+    <main ref={root} className={styles.hall} data-ready={ready} data-act={act} data-gate={gate} data-reading={!!open}>
       <GodsEye gate={gate} wanted={hotNode === "eye"} beyond={beyond} onLeave={back} />
-      {prepared && <HallScene hover={hover} focus={focus} turn={turn} still={still} live={live} agents={agents} agent={agent} onAgent={onAgent} onHover={setHover} onPick={onPick} onAway={onAway} nodes={nodes} hotNode={hotNode} nodeButton={nodeButton} gate={gate} onThrough={onThrough} onBack={onBack} labels={root} records={records} drone={drone} closeUp={closeUp} door={door} beyond={beyond} onAct={setAct} onMember={onMember} onBoard={onBoard} />}
+      {prepared && <HallScene hover={hover} focus={focus} turn={turn} still={still} live={live} agents={agents} agent={agent} onAgent={onAgent} onHover={setHover} onPick={onPick} onAway={onAway} nodes={layer === "topics" && !ask.trim() && !open ? EYE_ONLY : NO_NODES} hotNode={hotNode} nodeButton={nodeButton} gate={gate} onThrough={onThrough} onBack={onBack} labels={root} records={records} drone={drone} closeUp={open?.board ?? closeUp} onThere={setThere} door={door} beyond={beyond} onAct={setAct} onMember={onMember} onBoard={onBoard} />}
       <h1 className={styles.title}>Merlin</h1>
-      <div ref={tag("name")} className={styles.tag}><span className={styles.agentName} data-shown={!!agent && ready && !card && !closeUp && !focus}>{nameOf(agent)}</span></div>
+      <div ref={tag("name")} className={styles.tag}><span className={styles.agentName} data-shown={!!agent && ready && !card && !closeUp && !open && !focus}>{nameOf(agent)}</span></div>
       {card && !focus && (
         <div ref={tag(`card-${card}`)} className={styles.tag} key={card}>
           <section className={styles.card} aria-label={nameOf(card)}>
@@ -161,7 +162,7 @@ export default function HallPage() {
             {card === "GEMMA" ? <p>Reads every new entry on this computer and files it under a topic{records ? `: ${new Set(records.map((e) => e.domain)).size} in use, ${records.length} entries` : ""}. Also keeps the boards up to date.</p>
               : !records ? <p>The hub hasn’t answered yet, so their entries aren’t known.</p>
               : !theirs.length ? <p>No entries yet.</p>
-              : <><p>{theirs.length === 1 ? "1 entry" : `${theirs.length} entries`}, {theirs.filter((e) => verdictOf(e.audit_status).audited).length} audited. The latest:</p><button type="button" onClick={() => { setReading(theirs[0].id); setCard(null); }}>{theirs[0].title}</button></>}
+              : <><p>{theirs.length === 1 ? "1 entry" : `${theirs.length} entries`}, {theirs.filter((e) => verdictOf(e.audit_status).audited).length} audited. The latest:</p><button type="button" onClick={() => onEntry(theirs[0].id)}>{theirs[0].short_title || theirs[0].title}</button></>}
           </section>
         </div>
       )}
@@ -169,9 +170,8 @@ export default function HallPage() {
       {drone && <p className={styles.plate} data-shown={closeUp === "DRONE"}>{drone.file.replace(/\.(step|stp)$/i, "").replace(/_/g, " ")}<small>{drone.size_mm.map((n) => n.toLocaleString("en-US")).join(" × ")} mm, saved {new Date(drone.saved * 1000).toLocaleDateString(undefined, { dateStyle: "long" })}</small></p>}
       {act !== "open" && act !== "title" && (
         <>
-          <Rehearsal />
           <div className={styles.nodesRehearsal} aria-hidden inert>
-            {(["topic", "eye", "entry"] as const).map((k) => <span key={k} className={styles.node} data-kind={k} data-hot><span className={styles.nodeName}>Example<small>1 entry</small></span></span>)}
+            <span className={styles.node} data-kind="eye" data-hot><span className={styles.nodeName}>Example<small>Example</small></span></span>
             <span className={styles.orbName} data-shown>Example</span><span className={styles.agentName} data-shown>Example</span><span className={styles.part} data-shown>Example</span>
             <p className={styles.status} data-shown>Example</p><section className={styles.card}><h2>Example</h2><p>Example</p><button type="button">Example</button></section>
           </div>
@@ -189,8 +189,8 @@ export default function HallPage() {
           ) : <p className={styles.step} role="status">{boot.loaded ? (act === "waiting" ? "Press any key to go straight in" : "") : boot.step}</p>}
         </div>
       )}
-      <nav aria-label="In the hall" className={styles.spots} inert={!ready || focus || gate !== "shut" || !!reading}>
-        {spots.map((id) => <button key={id} type="button" onFocus={(e) => e.currentTarget.matches(":focus-visible") && setAgent(id)} onBlur={() => setAgent((a) => (a === id ? null : a))} onClick={() => (BOARDS.some((b) => b.id === id) || id === "DRONE" ? onBoard(id) : onMember(id))}>{nameOf(id)}</button>)}
+      <nav aria-label="In the hall" className={styles.spots} inert={!ready || focus || gate !== "shut" || !!open}>
+        {spots.map((id) => <button key={id} type="button" onFocus={(e) => e.currentTarget.matches(":focus-visible") && setAgent(id)} onBlur={() => setAgent((a) => (a === id ? null : a))} onClick={() => (isBoard(id) || id === "DRONE" ? onBoard(id) : onMember(id))}>{nameOf(id)}</button>)}
       </nav>
       <button
         type="button"
@@ -206,35 +206,32 @@ export default function HallPage() {
         Merlin: all audit entries
       </button>
       <span id="orb-keys" hidden>Left and right arrow keys turn the orb.</span>
-      <nav aria-label={layer === "topics" ? "Inside the orb" : "Entries"} className={styles.nodes} data-shown={gate === "shut" && !reading} inert={gate !== "shut"}>
-        {nodes.map((n) => (
-          <button
-            key={n.id}
-            ref={(el) => { if (el) buttons.current.set(n.id, el); else buttons.current.delete(n.id); }}
-            type="button"
-            className={styles.node}
-            data-kind={n.kind}
-            data-hot={hotNode === n.id}
-            data-no-snap
-            onPointerEnter={() => setHotNode(n.id)}
-            onPointerLeave={() => setHotNode((h) => (h === n.id ? null : h))}
-            onFocus={() => setHotNode(n.id)}
-            onBlur={() => setHotNode((h) => (h === n.id ? null : h))}
-            onClick={() => pick(n)}
-          >
-            <span className={styles.nodeName}>{n.label}<small>{n.note}</small></span>
+      {focus && <OrbView layer={layer} shown={gate === "shut" && !open} records={records} all={all} topics={topics} agents={agents} failed={failed} ask={ask} onAsk={setAsk} onTopic={go} onEntry={onEntry} onRate={rate} />}
+      {layer === "topics" && !ask.trim() && (
+        <div className={styles.nodes} data-shown={gate === "shut" && !open} inert={gate !== "shut" || !!open}>
+          <button ref={(el) => { if (el) buttons.current.set(EYE.id, el); else buttons.current.delete(EYE.id); }} type="button" className={styles.node} data-kind="eye" data-hot={hotNode === EYE.id} data-no-snap
+            onPointerEnter={() => setHotNode(EYE.id)} onPointerLeave={() => setHotNode(null)} onFocus={() => setHotNode(EYE.id)} onBlur={() => setHotNode(null)} onClick={() => { setHotNode(null); setGate("opening"); }}>
+            <span className={styles.nodeName}>{EYE.label}<small>{EYE.note}</small></span>
           </button>
-        ))}
-      </nav>
-      {failed && focus && gate === "shut" && <p className={styles.status} data-shown role="alert">Can’t reach the MERLIN hub, so its entries aren’t shown</p>}
-      <p className={styles.status} role="status" data-shown={!!status && !(failed && focus)}>{status}</p>
-      <button type="button" className={styles.sound} aria-label={off ? "Turn sound on" : "Mute sound"} title={off ? "Turn sound on" : "Mute sound"} data-off={off} data-away={gate !== "shut" || !!reading} onClick={toggle}>
+        </div>
+      )}
+      <p className={styles.status} role="status" data-shown={!!status && !focus && !open}>{status}</p>
+      <button type="button" className={styles.sound} aria-label={off ? "Turn sound on" : "Mute sound"} title={off ? "Turn sound on" : "Mute sound"} data-off={off} data-away={gate !== "shut" || !!open} onClick={toggle}>
         <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
           <path d="M4 9.5v5h3.4L12 18.6V5.4L7.4 9.5z" />
           {off ? <path d="M16 9.6l4.8 4.8M20.8 9.6L16 14.4" /> : <path d="M15.4 9.2a4 4 0 0 1 0 5.6M18 6.8a7.4 7.4 0 0 1 0 10.4" />}
         </svg>
       </button>
-      {reading && <Results key={reading} id={reading} still={still} news={news} onWait={busyWaiting} onBurn={burn} onClose={shut} onChanged={changed} />}
+      <button type="button" className={`${styles.sound} ${styles.feather}`} aria-label="Light mode: close the 3D hall and keep receiving entries" title="Light mode: close the 3D hall and keep receiving entries" data-away={gate !== "shut" || !!open} onClick={() => lighten(false)}>
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M20 4c-7 0-13 4-14 12l-2 4M6 16c6 1 12-2 14-12M9 13l6-4" /></svg>
+      </button>
+      <button type="button" className={`${styles.sound} ${styles.sun}`} aria-label="Morning brief, and questions for Merlin" title="Morning brief, and questions for Merlin" data-away={gate !== "shut" || !!open || !ready} onClick={() => { if (focus) go("hall"); show({ board: "needs", entry: null, brief: true }); }}>
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M3 18h18M7 18a5 5 0 0 1 10 0M12 6.5v3M4.8 10.8l2 1.6M19.2 10.8l-2 1.6" /></svg>
+      </button>
+      {music !== null && <button type="button" className={`${styles.sound} ${styles.note}`} aria-pressed={music} aria-label="The orb moves to the music on this computer" title={music ? "The orb is moving to your music. Click to stop." : "Let the orb move to the music on this computer"} data-off={!music} data-away={gate !== "shut" || !!open} onClick={toggleMusic}>
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M9 17.5V6l10-2v11.5" /><circle cx="6.6" cy="17.5" r="2.4" /><circle cx="16.6" cy="15.5" r="2.4" />{!music && <path d="M4 4l16 16" />}</svg>
+      </button>}
+      {open && <BoardView open={open} there={there === open.board} records={records ?? NONE} all={all} agents={agents} topics={topics} still={still} onOpen={show} onClose={shut} onRate={rate} onChanged={changed} onBurn={burn} />}
     </main>
   );
 }

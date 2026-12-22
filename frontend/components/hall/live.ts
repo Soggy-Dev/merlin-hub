@@ -4,13 +4,16 @@ import { useEffect, useRef, useState } from "react";
 import type * as THREE from "three";
 import type { AgentInfo } from "../agents";
 import type { Agent } from "./HallCharacters";
+import { DOOR, RHYTHM, WING, type Catch } from "./mail";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 const WS_URL = process.env.NEXT_PUBLIC_WS_URL || "ws://localhost:8000/ws";
 
 /** What the scene is acting out. Read every frame, so it lives in a ref rather than in state. */
 export interface Live {
-  letters: string[]; // waiting at the door, by who sent them
+  letters: { who: string; raven: boolean }[]; // waiting at the door or for the raven, by who sent them
+  hands: Catch | null; // the letter Gemma has to do with right now
+  wing: { t: number; who: string } | null; // the raven is out, and for how long
   busy: boolean; // Merlin is reading or auditing
   worker: Agent | null; // whose entry it is
   burstAt: number; // seconds (performance clock) of the last pulse through the orb
@@ -18,7 +21,7 @@ export interface Live {
   gaze: THREE.Vector3 | null; // something everyone looks at: the door, or a letter in flight
   thanks: Partial<Record<Agent, number>>; // when each member's last letter was picked up, same clock
   poke: Partial<Record<Agent, number>>; // when each was last clicked, same clock
-  spark: { at: number; pos: THREE.Vector3; hue: string; wide: number } | null; // the last shower of sparks
+  spark: { at: number; pos: THREE.Vector3; hue: string; wide: number; kind: number } | null; // the last shower of sparks; see BURST_VERT for the kinds
   burns: ("away" | "back")[]; // scrolls waiting to burn, or to come back
   fetching: boolean; // something was asked for and has not come yet: the orb's rings turn until it has
   sorting: boolean; // Gemma is reading an entry to sort it
@@ -31,7 +34,7 @@ const VERDICT: Record<string, string> = { VERIFIED: "verified", DISCREPANCY_FOUN
 
 /** Follows the backend's event feed. Add ?rehearse to the address to watch the animations without a real entry. */
 export function useLive(ready: boolean, agents: AgentInfo[] | null) {
-  const live = useRef<Live>({ letters: [], busy: false, worker: null, burstAt: -99, gulpAt: -99, gaze: null, thanks: {}, poke: {}, spark: null, burns: [], fetching: false, sorting: false });
+  const live = useRef<Live>({ letters: [], busy: false, worker: null, burstAt: -99, gulpAt: -99, gaze: null, thanks: {}, hands: null, wing: null, poke: {}, spark: null, burns: [], fetching: false, sorting: false });
   const [status, setStatus] = useState("");
   const [news, setNews] = useState(0); // goes up when an entry arrives or its audit ends
 
@@ -75,14 +78,15 @@ export function useLive(ready: boolean, agents: AgentInfo[] | null) {
     };
     const on = (e: Evt) => {
       const id = e.submission_id;
-      if (e.stage === "INGESTED" || e.stage.startsWith("AUDIT_")) setNews((n) => n + 1);
+      if (e.stage === "INGESTED" || e.stage === "RATED" || e.stage.startsWith("AUDIT_")) setNews((n) => n + 1);
       if (e.stage === "INGESTED") {
         known.set(id, { title: e.payload?.title ?? "an entry", agent: e.agent });
-        came.set(id, now());
-        if (live.current.letters.length < 3) live.current.letters.push(seat(e.agent) ?? "");
-        say(`New from ${nameOf(e.agent)}: ${known.get(id)!.title}`, 9);
+        const by = agents.find((a) => a.id === e.agent), raven = !!by?.raven && !!seat(e.agent), waiting = live.current.letters.length;
+        if (waiting < 6) live.current.letters.push({ who: seat(e.agent) ?? "", raven });
+        came.set(id, now() + waiting * RHYTHM + (raven ? WING.hit : DOOR.hit) + 0.8); // when its letter will have reached the orb
+        say(raven ? `By raven for ${nameOf(e.agent)}: ${known.get(id)!.title} (from X, unverified)` : `New from ${nameOf(e.agent)}: ${known.get(id)!.title}`, 9);
       } else if (e.stage === "SORTED") { // often done before the letter has reached the orb, so it is shown after that
-        const title = e.payload?.title ?? "an entry", wait = Math.max(0, (came.get(id) ?? -99) + 9.6 - now()) * 1000;
+        const title = e.payload?.title ?? "an entry", wait = Math.max(0, (came.get(id) ?? -99) - now()) * 1000;
         filing.push(setTimeout(() => { live.current.sorting = true; say(`Gemma is filing \u201c${title}\u201d under ${e.payload?.topic}`, 8); }, wait), setTimeout(() => { if (!running.size) live.current.sorting = false; setNews((n) => n + 1); }, wait + 4500));
       } else if (e.stage === "TRIAGING" || e.stage === "TRIAGED" || e.stage === "AUDITING") {
         void start(id, e.stage === "TRIAGING");
@@ -97,9 +101,10 @@ export function useLive(ready: boolean, agents: AgentInfo[] | null) {
     if (new URLSearchParams(location.search).has("rehearse")) {
       const timers: ReturnType<typeof setTimeout>[] = [];
       const act = () => {
-        const only = new URLSearchParams(location.search).get("rehearse")?.toUpperCase();
+        const ask = new URLSearchParams(location.search), only = ask.get("rehearse")?.toUpperCase();
         const who = seat(only) ?? council[Math.floor(Math.random() * council.length)].id, title = "Rehearsal letter, nothing is saved";
-        const step = (s: number, stage: string, payload: Evt["payload"] = { title }) => timers.push(setTimeout(() => on({ submission_id: "rehearsal", agent: who, stage, payload }), s * 1000));
+        const step = (s: number, stage: string, payload: Evt["payload"] = { title }, id = "rehearsal") => timers.push(setTimeout(() => on({ submission_id: id, agent: who, stage, payload }), s * 1000));
+        for (let i = 1; i < Math.min(6, Number(ask.get("letters")) || 1); i++) step(i * 0.4, "INGESTED", { title }, `rehearsal-${i}`);
         step(0, "INGESTED"); step(1, "SORTED", { title, topic: "General" }); step(16, "AUDITING"); step(21, "AUDIT_COMPLETE", { title, audit_status: "" });
         timers.push(setTimeout(act, 28_000));
       };

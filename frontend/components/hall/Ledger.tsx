@@ -6,6 +6,7 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import type { AgentInfo } from "../agents";
 import { now, type Live } from "./live";
+import { slap } from "./sound";
 import { LAMP } from "./Lights";
 import { awakeOf, fireMean, mirrors, placeTag, withDraco } from "./stage";
 import { LEDGER } from "./view";
@@ -20,8 +21,10 @@ export default function Ledger({ who, hot, still, live, onHover, onPick }: { who
     return { root, cover: root.getObjectByName("Cover"), glow: [...mats].find((m) => m.name === "glow"), mats };
   }, [gltf]);
 
+  const poked = useRef<number | undefined>(undefined);
   useFrame((s, dt) => {
     const L = live.current, since = now() - (L.thanks[who.id] ?? -99), writing = since < 5 || now() - (L.poke[who.id] ?? -99) < 2.6 || L.worker === who.id;
+    const poke = L.poke[who.id]; if (poke !== undefined && poke !== poked.current) { poked.current = poke; if (!still) { slap(0.6); L.spark = { at: now() + 0.15, pos: new THREE.Vector3(LEDGER.x + 0.1, LEDGER.y + 0.2, LEDGER.z), hue: who.color, wide: 1, kind: 8 }; } } // a few leaves fly up
     const goal = writing ? 0.62 + (still ? 0 : 0.05 * Math.sin(s.clock.elapsedTime * 2.6)) : hot ? 0.16 : 0;
     open.current += (goal - open.current) * (still ? 1 : 1 - Math.exp(-Math.min(dt, 0.05) * (writing ? 3.2 : 5)));
     if (cover) cover.rotation.z = open.current;

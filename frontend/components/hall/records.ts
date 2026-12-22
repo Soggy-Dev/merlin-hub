@@ -1,21 +1,27 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import type { Entry } from "./entry";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { Entry, Rating } from "./entry";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
-/** Every entry that is not a test, newest first, for the boards and the name cards. Read again whenever something arrives. */
+/** All entries, newest first, read again whenever something arrives. `records` leaves out tests and noise: those are only found by searching. */
 export function useRecords(on: boolean, news: number) {
-  const [records, setRecords] = useState<Entry[] | null>(null), again = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const [all, setAll] = useState<Entry[] | null>(null), [failed, setFailed] = useState(false), again = useRef<ReturnType<typeof setTimeout>>(undefined);
   const load = useCallback(async () => {
     clearTimeout(again.current);
     try {
-      const r = await fetch(`${API_URL}/api/submissions?include_test=false&limit=500`);
+      const r = await fetch(`${API_URL}/api/submissions?limit=500`);
       if (!r.ok) throw new Error(String(r.status));
-      setRecords(await r.json());
-    } catch { again.current = setTimeout(load, 8000); } // the hub may still be starting
+      setAll(await r.json()); setFailed(false);
+    } catch { setFailed(true); again.current = setTimeout(load, 8000); } // the hub may still be starting
   }, []);
   useEffect(() => { if (on) void load(); return () => clearTimeout(again.current); }, [on, news, load]);
-  return { records, reload: load };
+  const records = useMemo(() => all?.filter((e) => !e.is_test && e.rating !== "noise") ?? null, [all]);
+  /** The owner's own rating. Shown at once; if it could not be saved, the next reading takes it back. */
+  const rate = useCallback(async (id: string, rating: Rating) => {
+    setAll((was) => was?.map((e) => (e.id === id ? { ...e, rating, rated_by: "you" } : e)) ?? null);
+    try { await fetch(`${API_URL}/api/submissions/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ rating }) }); } finally { void load(); }
+  }, [load]);
+  return { records, all, failed: failed && !all, rate, reload: load };
 }

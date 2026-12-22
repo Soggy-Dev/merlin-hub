@@ -4,8 +4,12 @@ import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import FLAMES from "./flames.json";
 import { now, type Live } from "./live";
+import { shown as MUSIC } from "./music";
 import { STAGE } from "./stage";
+import { BOARDS } from "./board";
 import { HALL, LEDGER, ORB } from "./view";
+
+const GREAT = BOARDS.find((b) => b.id === "great")!.pos;
 
 /** Every lamp in the hall. They are all here from the first frame, dark until they are wanted: adding one later would rebuild every material. */
 export const LAMP: Partial<Record<"orb" | "day" | "letter" | "book" | "spark", THREE.PointLight>> = {};
@@ -23,8 +27,9 @@ export const flicker = (t: number, seed: number) => 0.86 + 0.18 * smoothNoise(t 
 export default function Lights({ live, still }: { live: React.RefObject<Live>; still: boolean }) {
   useFrame((s) => {
     const t = still ? 0 : s.clock.elapsedTime;
-    fires.forEach((l, i) => { l.intensity = 9 * flicker(t, i * 3 + 2) ** 2 * STAGE.lit.value[i + 2]; });
-    if (LAMP.orb) LAMP.orb.intensity = STAGE.orb.value * (19 + 1.6 * Math.sin(t * 0.8) + (still ? 0 : 26 * Math.exp(-Math.max(0, now() - live.current.gulpAt) * 2.2)));
+    const far = s.camera.position.z < -15; // near the back wall, the lamps of the front bays light the Great Board instead
+    fires.forEach((l, i) => { const p = near[i], g = i % 2 ? 1 : -1; if (far) l.position.set(GREAT[0] + g * (i < 2 ? 3.9 : 1.6), GREAT[1] + (i < 2 ? 2 : 0.4), GREAT[2] + (i < 2 ? 2.2 : 4.6)); else l.position.set(p[0] * 0.94, p[1] + 0.2, p[2]); l.intensity = 9 * flicker(t, i * 3 + 2) ** 2 * STAGE.lit.value[i + 2]; });
+    if (LAMP.orb) LAMP.orb.intensity = STAGE.orb.value * (19 + (still ? 0 : 12 * MUSIC.beat) + 1.6 * Math.sin(t * 0.8) + (still ? 0 : 26 * Math.exp(-Math.max(0, now() - live.current.gulpAt) * 2.2)));
   });
   return (
     <>

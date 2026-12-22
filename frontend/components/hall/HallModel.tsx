@@ -6,10 +6,10 @@ import * as THREE from "three";
 import Shader from "./Shader";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import FLAMES from "./flames.json";
-import { FLAME_FRAG, FLAME_VERT, GLASS_FRAG, GLASS_VERT, SHAFT_FRAG, SHAFT_VERT } from "./shaders";
+import { FLAME_FRAG, FLAME_VERT, GLASS_FRAG, SHAFT_FRAG, SHAFT_VERT, WINDOW_VERT } from "./shaders";
 import Post from "./Post";
 import { flicker } from "./Lights";
-import { fireMean, LightMapLoader, PictureLoader, STAGE, withDraco } from "./stage";
+import { fireMean, LightMapLoader, STAGE, StoneLoader, withDraco, withGl } from "./stage";
 import { now, type Live } from "./live";
 import { HALL } from "./view";
 
@@ -19,12 +19,29 @@ const SETS = { wall: "medieval_blocks_03", floor: "monastery_stone_floor", trim:
 type SetName = keyof typeof SETS;
 
 
+const NAMES = Object.keys(SETS) as SetName[], PICTURES = NAMES.flatMap((n) => ["Diffuse", "nor_gl", "Rough"].map((k) => `${TEX}${SETS[n]}_${k}.ktx2`));
+/** One surface's colour, relief and roughness, repeating every so many metres. */
+export function useStones() {
+  withGl(useThree((s) => s.gl));
+  const maps = useLoader(StoneLoader, PICTURES), aniso = useThree((s) => s.gl.capabilities.getMaxAnisotropy());
+  return useMemo(() => (n: SetName, metres: number) => {
+    const i = NAMES.indexOf(n) * 3;
+    const [map, normalMap, roughnessMap] = [0, 1, 2].map((k) => {
+      const t = maps[i + k].clone();
+      t.wrapS = t.wrapT = THREE.RepeatWrapping;
+      t.repeat.setScalar(1 / metres);
+      t.anisotropy = Math.min(aniso, 8);
+      t.colorSpace = k === 0 ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+      t.needsUpdate = true;
+      return t;
+    });
+    return { map, normalMap, roughnessMap };
+  }, [maps, aniso]);
+}
+
 function useMaterials() {
-  const names = Object.keys(SETS) as SetName[];
-  const urls = names.flatMap((n) => ["Diffuse", "nor_gl", "Rough"].map((k) => `${TEX}${SETS[n]}_${k}.webp`));
-  const maps = useLoader(PictureLoader, urls);
+  const set = useStones();
   const [hallLight, furnitureLight] = useLoader(LightMapLoader, ["/hall/light_hall.webp", "/hall/light_furniture.webp"]);
-  const aniso = useThree((s) => s.gl.capabilities.getMaxAnisotropy());
 
   return useMemo(() => {
     for (const t of [hallLight, furnitureLight]) {
@@ -33,19 +50,6 @@ function useMaterials() {
       t.anisotropy = 4;
       t.needsUpdate = true;
     }
-    const set = (n: SetName, metres: number) => {
-      const i = names.indexOf(n) * 3;
-      const [map, normalMap, roughnessMap] = [0, 1, 2].map((k) => {
-        const t = maps[i + k].clone();
-        t.wrapS = t.wrapT = THREE.RepeatWrapping;
-        t.repeat.setScalar(1 / metres);
-        t.anisotropy = Math.min(aniso, 8);
-        t.colorSpace = k === 0 ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-        t.needsUpdate = true;
-        return t;
-      });
-      return { map, normalMap, roughnessMap };
-    };
     const make = (light: THREE.Texture, p: THREE.MeshStandardMaterialParameters) =>
       new THREE.MeshStandardMaterial({ vertexColors: true, lightMap: light, lightMapIntensity: LIGHT_SCALE * Math.PI, envMapIntensity: 0, ...p });
     const n = (v: number) => new THREE.Vector2(v, v);
@@ -71,8 +75,7 @@ function useMaterials() {
       oak_chair: new THREE.MeshStandardMaterial({ ...set("oak", 1.1), color: "#8a7355", roughness: 0.85, vertexColors: true }),
     } as Record<string, THREE.MeshStandardMaterial>;
     return { Hall: hall, Furniture: furniture, Chandelier: hanging, Door: door };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [maps, hallLight, furnitureLight, aniso]);
+  }, [set, hallLight, furnitureLight]);
 }
 
 /** Shared by every surface the hall's fire falls on. */
@@ -232,36 +235,37 @@ function Windows({ still }: { still: boolean }) {
   useFrame((s) => { if (!still) time.value = s.clock.elapsedTime; });
   const { halfWidth, firstPier, bay, bays } = HALL;
   const end = -(firstPier + bay * bays) - 0.42;
-  const shaft = useMemo(() => {
+  const { glass, shafts, noise } = useMemo(() => {
+    const each = (g: THREE.BufferGeometry, n: number, more: Record<string, [number[], number]>) => {
+      const o = new THREE.InstancedBufferGeometry();
+      o.index = g.index; for (const k of ["position", "uv"]) o.setAttribute(k, g.getAttribute(k));
+      for (const k in more) o.setAttribute(k, new THREE.InstancedBufferAttribute(new Float32Array(more[k][0]), more[k][1]));
+      o.instanceCount = n;
+      return o;
+    };
     // parallelogram in x-y: leaves the window and falls towards the middle of the floor
-    const g = new THREE.PlaneGeometry(1, 1, 12, 1), p = g.getAttribute("position");
+    const sheet = new THREE.PlaneGeometry(1, 1, 12, 1), p = sheet.getAttribute("position");
     for (let i = 0; i < p.count; i++) { const u = p.getX(i) + 0.5, v = p.getY(i) + 0.5; p.setXYZ(i, -u * 8.2, v * 3.3 - u * 5.2, 0); }
-    return g;
-  }, []);
+    const at: number[] = [], pane: number[] = [], from: number[] = [], seed: number[] = [];
+    for (let i = 0; i < bays; i++) for (const s of [-1, 1]) {
+      const z = -(firstPier + bay * (i + 0.5)), x = s * (halfWidth + 0.42);
+      at.push(x, 5.2, z, (-s * Math.PI) / 2); pane.push(1.8, 4.1, i * 3 + s);
+      for (const o of [-0.6, -0.3, 0, 0.3, 0.6]) { from.push(x, 3.6, z + o, s); seed.push(i + o * 7 + s * 3); }
+    }
+    ([[0, 1.6, 5.1], [-2.5, 1.4, 4], [2.5, 1.4, 4]] as const).forEach(([x, w, h], i) => { at.push(x, 3.3 + h / 2, end, 0); pane.push(w, h, 40 + i); });
+    const noise = new THREE.DataTexture(Uint8Array.from({ length: 64 * 64 }, () => Math.random() * 256), 64, 64, THREE.RedFormat);
+    noise.wrapS = noise.wrapT = THREE.RepeatWrapping; noise.magFilter = noise.minFilter = THREE.LinearFilter; noise.needsUpdate = true;
+    return { glass: each(new THREE.PlaneGeometry(1, 1), at.length / 4, { aAt: [at, 4], aPane: [pane, 3] }), shafts: each(sheet, seed.length, { aAt: [from, 4], aSeed: [seed, 1] }), noise };
+  }, [bay, bays, end, firstPier, halfWidth]);
+  const pale = useMemo(() => ({ uHall: STAGE.hall }), []), beams = useMemo(() => ({ uTime: time, uHall: STAGE.hall, uNoise: { value: noise } }), [time, noise]);
   return (
     <>
-      {Array.from({ length: bays }, (_, i) => [-1, 1].map((s) => {
-        const z = -(firstPier + bay * (i + 0.5));
-        return (
-          <group key={`${i}${s}`} position={[s * (halfWidth + 0.42), 0, z]}>
-            <mesh position={[0, 5.2, 0]} rotation={[0, -s * Math.PI / 2, 0]}>
-              <planeGeometry args={[1.8, 4.1]} />
-              <Shader vertexShader={GLASS_VERT} fragmentShader={GLASS_FRAG} uniforms={{ uSize: { value: new THREE.Vector2(1.8, 4.1) }, uSeed: { value: i * 3 + s }, uHall: STAGE.hall }} />
-            </mesh>
-            {[-0.6, -0.3, 0, 0.3, 0.6].map((o) => (
-              <mesh key={o} geometry={shaft} position={[0, 3.6, o]} scale={[s, 1, 1]} renderOrder={1}>
-                <Shader vertexShader={SHAFT_VERT} fragmentShader={SHAFT_FRAG} uniforms={{ uTime: time, uSeed: { value: i + o * 7 + s * 3 }, uHall: STAGE.hall }} transparent blending={THREE.AdditiveBlending} depthWrite={false} side={THREE.DoubleSide} />
-              </mesh>
-            ))}
-          </group>
-        );
-      }))}
-      {([[0, 1.6, 5.1], [-2.5, 1.4, 4], [2.5, 1.4, 4]] as const).map(([x, w, h], i) => (
-        <mesh key={x} position={[x, 3.3 + h / 2, end]}>
-          <planeGeometry args={[w, h]} />
-          <Shader vertexShader={GLASS_VERT} fragmentShader={GLASS_FRAG} uniforms={{ uSize: { value: new THREE.Vector2(w, h) }, uSeed: { value: 40 + i }, uHall: STAGE.hall }} />
-        </mesh>
-      ))}
+      <mesh geometry={glass} frustumCulled={false}>
+        <Shader vertexShader={WINDOW_VERT} fragmentShader={GLASS_FRAG} uniforms={pale} />
+      </mesh>
+      <mesh geometry={shafts} frustumCulled={false} renderOrder={1}>
+        <Shader vertexShader={SHAFT_VERT} fragmentShader={SHAFT_FRAG} uniforms={beams} transparent blending={THREE.AdditiveBlending} depthWrite={false} side={THREE.DoubleSide} />
+      </mesh>
     </>
   );
 }
@@ -280,6 +284,7 @@ export default function HallModel({ still, live }: { still: boolean; live: React
         const was = m.material as THREE.Material;
         const next = (mats[root] as Record<string, THREE.Material>)[was.name];
         if (next) m.material = next;
+        m.renderOrder = root === "Hall" ? 1 : 0; // walls and floor last: what stands in front of them is then never painted twice
         m.receiveShadow = root === "Hall" || root === "Furniture";
         m.castShadow = root === "Furniture";
         const tint = m.geometry.getAttribute("color");

@@ -44,12 +44,12 @@ export default function Opening({ agents, door, live, still, onAct }: { agents: 
       STAGE.candles.value.forEach((_, i, a) => { a[i] = THREE.MathUtils.clamp((q.council - 0.3 - i * 0.1) / 0.5, 0, 1); });
     }
     // Only now, with nothing left to wait for, does the orb wake.
-    if (all && q.council > 0.24 * order.length + 0.5) {
+    if (all && q.council > (D.again ? 0.6 : 0.24 * order.length + 0.5)) { // from the second visit on it does not wait for everyone to be seated
       if (q.orb < 0) { q.orb = 0; chime(); live.current.gulpAt = now() + 0.55 / fast; say("title"); }
       q.orb += step;
       STAGE.orb.value = THREE.MathUtils.smootherstep(q.orb, 0, 1.7);
       STAGE.boards.value = THREE.MathUtils.clamp((q.orb - 1.1) / 1.5, 0, 1);
-      const settle = THREE.MathUtils.clamp((q.orb - 2.2) / 2.4, 0, 1);
+      const settle = THREE.MathUtils.clamp((q.orb - (D.again ? 1 : 2.2)) / 2.4, 0, 1);
       STAGE.cam = settle * settle * settle * (settle * (settle * 6 - 15) + 10);
       if (settle === 1) { showAll(); say("open"); }
     }

@@ -7,8 +7,9 @@ import styles from "@/app/hall/hall.module.css";
 /** Runs on this computer only. It is never sent through the tunnel. */
 const EYE_ORIGIN = "http://localhost:4173";
 const EYE_URL = `${EYE_ORIGIN}/`;
+const KEEP = 60_000;
 
-/** God's Eye View, behind the hall. Nothing is loaded until its node is pointed at for the first time; after that it is kept, so going back in is instant. */
+/** God's Eye View, behind the hall. Nothing is loaded until its node is pointed at. It is kept for a while after the return, so going straight back in is instant, and then closed to free its memory. */
 export default function GodsEye({ gate, wanted, beyond, onLeave }: { gate: Gate; wanted: boolean; beyond: React.RefObject<boolean>; onLeave: () => void }) {
   const [shown, setShown] = useState(false);
   const [state, setState] = useState<"unasked" | "looking" | "up" | "down" | "refused">("unasked");
@@ -27,6 +28,11 @@ export default function GodsEye({ gate, wanted, beyond, onLeave }: { gate: Gate;
     if (gate === "opening") void look();
     else if (wanted) { const t = setTimeout(() => { if (!loaded.current) void look(); }, 220); return () => clearTimeout(t); }
   }, [gate, wanted, look]);
+  useEffect(() => {
+    if (gate !== "shut" || state !== "up") return; // also while its node still has the keyboard, as it does right after the return
+    const t = setTimeout(() => { clearTimeout(silence.current); silence.current = undefined; loaded.current = false; setShown(false); setState("unasked"); }, KEEP);
+    return () => clearTimeout(t);
+  }, [gate, wanted, state]);
   beyond.current = shown || state === "down" || state === "refused"; // the way through opens on something that can be seen
   useEffect(() => { // Esc belongs to God's Eye View while it has the keyboard; pressed twice quickly it is passed back to us
     const heard = (e: MessageEvent) => { if (e.origin === EYE_ORIGIN && e.data?.type === "merlin:return") onLeave(); else if (e.origin === EYE_ORIGIN && e.data?.type === "merlin:shown") { clearTimeout(silence.current); setShown(true); } else if (e.origin === EYE_ORIGIN && e.data?.type === "merlin:ready") { clearTimeout(silence.current); silence.current = setTimeout(() => setShown(true), 25000); } }; // ready: it is alive; shown: its own loading screen is over

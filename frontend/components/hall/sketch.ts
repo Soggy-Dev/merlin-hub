@@ -1,9 +1,12 @@
+import type { Series, WorkedOut } from "./entry";
 import { pretty, type Panel } from "./figure";
 
 /** Drawing by hand: lines that waver a little, put down one after another, so a chart can be watched while it is drawn. */
 export interface Ink { line: string; text: string; faint: string; series: string[]; paper?: string }
 interface Op { cost: number; draw: (g: CanvasRenderingContext2D, k: number) => { x: number; y: number } }
 type P = [number, number];
+/** Chalk on slate. */
+export const CHALK: Ink = { line: "#cfc3a8", text: "#fff2d6", faint: "#cfc3a82e", series: ["#cf8a26", "#4a8fe0", "#b0508a", "#3aa873", "#9a86f0"] };
 
 const noise = (n: number) => { const s = Math.sin(n * 127.1 + 3.7) * 43758.5453; return s - Math.floor(s) - 0.5; };
 
@@ -111,5 +114,28 @@ export function sketchFigure(pen: Pen, panels: Panel[], box: { x: number; y: num
   panels.forEach((p, i) => {
     if (column) { const h = (box.h - gap * (panels.length - 1)) / panels.length; sketchPanel(pen, p, { x: box.x, y: box.y + i * (h + gap), w: box.w, h }, ink, size, thick); return; }
     const w = ((box.w - gap * (panels.length - 1)) * share[i]) / all; sketchPanel(pen, p, { x: box.x + at, y: box.y, w, h: box.h }, ink, size, thick); at += w + gap;
+  });
+}
+
+const named = (label?: string, unit?: string) => [label, unit && `(${unit})`].filter(Boolean).join(" ");
+/** Data over a measured axis: filled dots are measured, rings are computed, a broken line is only projected. The thin line is the best straight fit. */
+export function sketchSeries(pen: Pen, all: { s: Series; fit: NonNullable<WorkedOut["fits"]>[number] }[], box: { x: number; y: number; w: number; h: number }, ink: Ink, size: number) {
+  const xs = all.flatMap((a) => a.s.x), ys = all.flatMap((a) => a.s.y), span = (v: number[], n: number) => { let lo = Math.min(...v), hi = Math.max(...v); if (hi === lo) { lo -= Math.abs(lo) * 0.1 || 1; hi += Math.abs(hi) * 0.1 || 1; } if (lo > 0 && lo < hi * 0.35) lo = 0; const t = step(hi - lo, n); return { lo: Math.floor(lo / t + 1e-9) * t, hi: Math.ceil(hi / t - 1e-9) * t, t }; };
+  const X = span(xs, 5), Y = span(ys, 4), marks = (a: { lo: number; hi: number; t: number }) => { const o: number[] = []; for (let v = a.lo; v <= a.hi + a.t * 0.01; v += a.t) o.push(Math.abs(v) < a.t * 1e-6 ? 0 : Number(v.toPrecision(12))); return o; };
+  let top = box.y; const first = all[0].s, up = named(first.y_label || (all.length === 1 ? first.name : ""), first.y_unit);
+  if (up) for (const l of pen.wrap(up, size, box.w, 2)) { pen.text(l, box.x, top + size, size, ink.text); top += size * 1.15; }
+  if (all.length > 1) { let x = box.x; all.forEach(({ s }, i) => { const w = pen.width(s.name, size * 0.95); if (x > box.x && x + w + size * 2 > box.x + box.w) { x = box.x; top += size * 1.2; } pen.stroke([[x, top + size * 0.7], [x + size, top + size * 0.7]], ink.series[i % ink.series.length], 5); pen.text(s.name, x + size * 1.35, top + size, size * 0.95, ink.text); x += w + size * 2.6; }); top += size * 1.3; }
+  const left = box.x + Math.max(...marks(Y).map((v) => pen.width(pretty(v), size * 0.88))) + size * 0.7, right = box.x + box.w - size, under = named(first.x_label, first.x_unit), foot = box.y + box.h - size * (under ? 2.7 : 1.5), head = top + size * 0.9;
+  const px = (v: number) => left + ((v - X.lo) / (X.hi - X.lo)) * (right - left), py = (v: number) => foot - ((v - Y.lo) / (Y.hi - Y.lo)) * (foot - head);
+  pen.stroke([[left, head - size * 0.4], [left, foot], [right, foot]], ink.line, 3, 0.7);
+  for (const v of marks(Y)) { if (v !== Y.lo) pen.stroke([[left + 4, py(v)], [right, py(v)]], ink.faint, 1.4, 0.14); pen.text(pretty(v), left - size * 0.45, py(v) + size * 0.3, size * 0.88, ink.text, "right"); }
+  for (const v of marks(X)) { pen.stroke([[px(v), foot], [px(v), foot + size * 0.25]], ink.line, 2); pen.text(pretty(v), px(v), foot + size * 1.15, size * 0.88, ink.text, "center"); }
+  if (under) pen.text(under, (left + right) / 2, foot + size * 2.3, size, ink.text, "center");
+  all.forEach(({ s, fit }, i) => {
+    const color = ink.series[i % ink.series.length], pts = s.x.map((x, k): P => [px(x), py(s.y[k])]).sort((a, b) => a[0] - b[0]);
+    if (fit) { const lo = Math.min(...s.x), hi = Math.max(...s.x), y = (x: number) => fit.start + fit.slope * x; pen.stroke([[px(lo), py(y(lo))], [px(hi), py(y(hi))]], `${color}99`, 2); }
+    if (s.kind === "projected") for (let k = 1; k < pts.length; k++) { const [a, b] = [pts[k - 1], pts[k]], n = Math.max(1, Math.round(Math.hypot(b[0] - a[0], b[1] - a[1]) / 22)); for (let d = 0; d < n; d++) pen.stroke([d / n, (d + 0.55) / n].map((q): P => [a[0] + (b[0] - a[0]) * q, a[1] + (b[1] - a[1]) * q]), color, 3); }
+    else if (!fit && pts.length > 1) pen.stroke(pts, color, 3.4);
+    for (const q of pts) pen.ring(q[0], q[1], size * 0.26, color, 3, s.kind === "computed" || s.kind === "projected" ? undefined : color);
   });
 }

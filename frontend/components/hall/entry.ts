@@ -1,6 +1,19 @@
 /** Turns a stored entry into what the results view shows. Everything here is picked or trimmed from the record; nothing is worked out or invented. */
 export interface Metric { label: string; value: number; unit?: string }
+export type Rating = "needs_you" | "result" | "noise";
+export const RATINGS: { id: Rating; name: string }[] = [{ id: "needs_you", name: "Needs you" }, { id: "result", name: "Result" }, { id: "noise", name: "Noise" }];
+export interface Series { name: string; x: number[]; y: number[]; x_label?: string; y_label?: string; x_unit?: string; y_unit?: string; kind?: "measured" | "computed" | "projected" }
+export interface Equation { formula: string; inputs?: Record<string, number>; units?: Record<string, string>; result?: number; unit?: string }
+export interface Cfd { solver?: string; setup?: string; quantity?: string; unit?: string; meshes?: { name?: string; cells: number; value: number }[]; residuals?: Record<string, number>; y_plus?: number; mass_in?: number; mass_out?: number; hand_calculation?: number; test_value?: number; test_source?: string }
+/** The optional parts the sender gave, and what the hub worked out from them (backend/details.py). */
+export interface Details { confidence?: "high" | "medium" | "low"; assumptions?: string[]; next_steps?: string[]; series?: Series[]; equations?: Equation[]; cfd?: Cfd }
+export interface WorkedOut {
+  fits?: ({ slope: number; start: number; r2: number } | null)[];
+  equations?: { value: number | null; agrees: boolean | null }[];
+  cfd?: { finest: number | null; mesh_change_percent: number | null; mass_imbalance_percent: number | null; from_hand_percent: number | null; from_test_percent: number | null; validated: boolean };
+}
 export interface Entry {
+  rating: Rating | ""; rated_by: string; short_title: string; preview: string; asks: string; details: Details; worked_out: WorkedOut; on_board: boolean; doubts: { assumption: string; intentional: boolean }[];
   id: string; created_at: string | null; source_agent: string; domain: string; title: string; summary: string; audit_status: string; executive_summary: string;
   metrics: Metric[]; discrepancies: string[]; trends: string[]; next_steps: string[]; python_verification_output: string; plotly_chart: unknown; files: string[];
   triage_warning?: string; source_notice?: string; archived: boolean; is_test: boolean; is_baseline: boolean;
@@ -15,44 +28,21 @@ export const verdictOf = (status: string): { say: string; tone: Tone; audited: b
   : status === "UNVERIFIED" ? { say: "Could not be verified", tone: "amber", audited: true }
   : NOT_YET;
 
-const words = (s: string) => s.trim().split(/\s+/);
-/** The auditor's opening sentence, cut to twelve words. The full text is in the counsel below it. */
-export function headlineOf(text: string, most = 12): string {
-  const first = (text.trim().match(/^[\s\S]*?[.!?](?=\s+[A-Z“"]|$)/)?.[0] ?? text.trim()).replace(/[.]$/, "");
-  let w = words(first);
-  if (w.length > most) w = words(first.replace(/\s*\([^()]*\)/g, "")); // asides go first
-  return w.length <= most ? w.join(" ") : `${w.slice(0, most).join(" ").replace(/[,;:(–—-]+$/, "")}…`;
+/** The verdict as the owner should read it: a mismatch that may well be meant that way asks for a look, it does not accuse. */
+export function toneOf(e: Pick<Entry, "audit_status" | "doubts">): { say: string; tone: Tone; audited: boolean } {
+  const v = verdictOf(e.audit_status);
+  return v.tone === "red" && e.doubts?.length > 0 && e.doubts.every((d) => d.intentional) ? { say: "Check this", tone: "amber", audited: true } : v;
 }
-
-/** A verdict of "discrepancy" is headed by the discrepancy, not by the auditor's opening line, which often starts with what went right. */
-export function findingOf(e: Entry): string {
-  const text = verdictOf(e.audit_status).tone === "red" && e.discrepancies[0] ? e.discrepancies[0] : e.executive_summary || e.title;
-  const name = text.match(/^([^:.!?]{8,90}):\s/)?.[1];
-  return name && words(name).length <= 12 && text === e.discrepancies[0] ? name : headlineOf(text);
+/** What the owner should do, in the auditor's or the sender's own words; nothing is made up here. */
+export function stepsOf(e: Entry): string[] {
+  if (verdictOf(e.audit_status).audited && e.next_steps.length) return e.next_steps;
+  return e.details?.next_steps ?? [];
 }
-
-export interface Stat { label: string; value?: number; unit?: string; word?: string }
-const GAPS: [RegExp, string][] = [
-  [/\bunmeasured\b|\bnot (?:yet |been )*measured\b|\bno [^.;,]{0,40}\bmeasured\b/i, "Not measured"],
-  [/\buntested\b|\bnot (?:yet |been )*tested\b|\bno [^.;,]{0,40}\btested\b/i, "Not tested"],
-  [/\black(?:s|ing)\b/i, "Missing"],
-];
-/** What the auditor says is still missing, in the auditor's own words. */
-function gapOf(e: Entry): Stat | null {
-  for (const [find, word] of GAPS)
-    for (const text of [e.executive_summary, ...e.discrepancies])
-      for (const clause of text.split(/(?<=[.;])\s+|;\s|—|,\s(?=yet|but|with|and\s)/)) if (find.test(clause)) {
-        const clean = clause.replace(/^(?:however|but|yet|and|with|additionally),?\s/i, ""), cut = clean.split(/,\s/), short = cut[0].length > 24 && find.test(cut[0]) ? cut[0] : clean;
-        const w = words((short[0].toUpperCase() + short.slice(1)).replace(/[.;,]+$/, ""));
-        return { word, label: w.length > 13 ? `${w.slice(0, 13).join(" ")}…` : w.join(" ") };
-      }
-  return null;
-}
-/** Up to three figures, in the order they were given. Figures the chart already draws are left to the chart when there are enough others. */
-export function statsOf(e: Entry, drawn: number[]): Stat[] {
-  const all = e.metrics.filter((m) => typeof m.value === "number" && Number.isFinite(m.value) && m.label);
-  const gap = verdictOf(e.audit_status).audited ? gapOf(e) : null, most = gap ? 2 : 3;
-  const fresh = all.filter((m) => !drawn.some((d) => Math.abs(d - m.value) < 1e-9));
-  const pick = (fresh.length >= most ? fresh : [...fresh, ...all.filter((m) => !fresh.includes(m))]).slice(0, most);
-  return gap ? [...pick, gap] : pick;
+export const askOf = (e: Entry): string => { const s = stepsOf(e); return s.length ? `Next: ${s[0]}` : e.asks ? `Waits for you: ${e.asks}` : ""; };
+/** Entries that need room: a simulation, data, equations, a chart or many figures. They go on the Great Board. */
+export const isHeavy = (e: Entry) => !!(e.details?.cfd || e.details?.series?.length || e.details?.equations?.length || e.plotly_chart || e.metrics.length > 6);
+export function ago(at: string | null): string {
+  if (!at) return "";
+  const d = new Date(at), m = (Date.now() - d.getTime()) / 60000;
+  return m < 1 ? "just now" : m < 60 ? `${Math.floor(m)} min ago` : m < 1440 ? `${Math.floor(m / 60)} h ago` : d.toLocaleDateString(undefined, { day: "numeric", month: "short" });
 }

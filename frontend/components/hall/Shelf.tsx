@@ -1,38 +1,63 @@
 "use client";
 
-import { useFrame } from "@react-three/fiber";
+import { useFrame, useLoader } from "@react-three/fiber";
 import { useMemo, useRef } from "react";
 import * as THREE from "three";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { useStones } from "./HallModel";
+import { glowing } from "./Hearth";
 import { LAMP } from "./Lights";
 import type { Live } from "./live";
 import Shader from "./Shader";
 import { BLAZE_FRAG, BLAZE_VERT, FIRE_FRAG, FIRE_VERT } from "./shaders";
 import { blaze, chime, whoosh } from "./sound";
-import { fireMean, mirrors, STAGE } from "./stage";
+import { fireMean, mirrors, STAGE, withDraco } from "./stage";
 
-const AT = new THREE.Vector3(5.5, 0, -8.9), TURN = -0.72, WIDE = 2.1, TALL = 1.24, DEEP = 0.42;
+export const AT = new THREE.Vector3(5.5, 0, -8.9), TURN = -0.72;
+const TOP = 1.283;
 const PULL = 0.35, FLY = 1.15, FIRE = 1.35, GONE = 3.5, EMBERS = 90;
 const span = (t: number, a: number, b: number) => THREE.MathUtils.clamp((t - a) / (b - a), 0, 1), soft = (x: number) => x * x * (3 - 2 * x);
 const rnd = (n: number) => { const s = Math.sin(n * 127.1 + 9.2) * 43758.5453; return s - Math.floor(s); };
 
+/** Threads in the corners where nobody dusts: spokes, and rings that sag between them. */
+function cobwebs() {
+  const at: number[] = [], p = new THREE.Vector3(), web = (x: number, y: number, z: number, sx: number, sy: number, size: number, seed: number) => {
+    const spoke = (i: number, r: number) => { const a = (i / 5) * Math.PI * 0.5, l = size * (0.75 + 0.45 * rnd(seed + i)); return p.set(x + sx * Math.cos(a) * l * r, y + sy * Math.sin(a) * l * r, z + 0.018 * Math.sin(r * 3 + i)).toArray(); };
+    for (let i = 0; i <= 5; i++) at.push(...spoke(i, 0), ...spoke(i, 1));
+    for (let r = 1; r < 7; r++) for (let i = 0; i < 5; i++) { const f = r / 7 + 0.03 * rnd(seed + r * 7 + i), a = spoke(i, f), b = spoke(i + 1, f), m = a.map((v, k) => (v + b[k]) / 2 + (k === 0 ? (x - (a[0] + b[0]) / 2) * 0.13 : k === 1 ? (y - (a[1] + b[1]) / 2) * 0.13 : 0)); if (rnd(seed * 3 + r * 5 + i) > 0.12) at.push(...a, ...m, ...m, ...b); }
+  };
+  web(-0.03, 1.17, 0.17, -1, -1, 0.17, 3); web(1.015, 0.86, 0.19, -1, -1, 0.19, 11); web(-1.015, 0.86, 0.19, 1, -1, 0.13, 23); web(0.905, TOP, 0.06, 1, 1, 0.13, 31); web(0.02, 0.47, 0.19, 1, -1, 0.11, 47);
+  const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(at, 3));
+  return new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: "#d8b890", transparent: true, opacity: 0.085, depthWrite: false }));
+}
+
+/** The open book on top reads itself: every ten seconds or so a page lifts, bends and falls to the other side. */
+function leaf() {
+  const N = 10, W = 0.172, H = 0.236, g = new THREE.PlaneGeometry(W, H, N, 1).rotateX(-Math.PI / 2), m = new THREE.MeshStandardMaterial({ color: "#a88f62", roughness: 0.85, side: THREE.DoubleSide }), mesh = new THREE.Mesh(g, m), p = g.getAttribute("position");
+  mirrors(m, 0.3); glowing(m); mesh.position.set(-0.12, TOP + 0.036, 0.03);
+  return { mesh, turn: (t: number) => {
+    const n = Math.floor(t / 9.7), u = span(t / 9.7 - n, 0.55 + 0.25 * rnd(n), 0.75 + 0.25 * rnd(n)), k = soft(u); mesh.visible = u > 0 && u < 1; if (!mesh.visible) return;
+    let x = 0, y = 0; for (let i = 0; i <= N; i++) { const s = i / N, a = Math.PI * k - 1.15 * Math.sin(Math.PI * k) * (s - 0.25) + 0.05 * Math.sin(t * 9) * s; if (i) { x += (Math.cos(a) * W) / N; y += (Math.max(Math.sin(a), -0.3) * W) / N; } for (const r of [0, 1]) p.setXYZ(i + r * (N + 1), x, Math.max(0, y), (r - 0.5) * H); }
+    p.needsUpdate = true; g.computeVertexNormals();
+  } };
+}
+
 /** The scroll shelf by the wall. An archived entry's scroll flies off it and goes up in flames; one that is restored comes back out of the fire. */
 export default function Shelf({ live, still }: { live: React.RefObject<Live>; still: boolean }) {
-  const { boards, rolls, wood, paper } = useMemo(() => {
-    const wood = new THREE.MeshStandardMaterial({ color: "#4a2f18", roughness: 0.8, envMapIntensity: 0.2 }), paper = new THREE.MeshStandardMaterial({ color: "#cbb084", roughness: 0.85 });
-    mirrors(wood, 0.25); mirrors(paper, 0.3);
-    const boxes: [number, number, number, number, number, number][] = [[0, TALL, 0, WIDE + 0.12, 0.06, DEEP + 0.06], [0, 0.05, 0, WIDE + 0.08, 0.1, DEEP], [0, TALL / 2, -DEEP / 2, WIDE, TALL, 0.03]];
-    for (const s of [-1, 1]) boxes.push([(s * WIDE) / 2, TALL / 2, 0, 0.06, TALL, DEEP]);
-    for (let i = 1; i < 4; i++) boxes.push([-WIDE / 2 + (WIDE * i) / 4, TALL / 2, 0, 0.035, TALL, DEEP - 0.04]);
-    for (let i = 1; i < 3; i++) boxes.push([0, 0.08 + ((TALL - 0.1) * i) / 3, 0, WIDE, 0.035, DEEP - 0.02]);
-    const boards = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), wood, boxes.length), m = new THREE.Matrix4(), q = new THREE.Quaternion();
-    boxes.forEach(([x, y, z, a, b, c], i) => boards.setMatrixAt(i, m.compose(new THREE.Vector3(x, y, z), q, new THREE.Vector3(a, b, c))));
-    const spots: [number, number, number][] = [];
-    for (let c = 0; c < 4; c++) for (let r = 0; r < 3; r++) for (let k = 0; k < 5; k++) if (rnd(c * 40 + r * 9 + k) < 0.82) spots.push([-WIDE / 2 + (WIDE * (c + 0.5)) / 4 + ((k % 3) - 1) * 0.125 + (k > 2 ? 0.062 : 0), 0.155 + ((TALL - 0.1) * r) / 3 + (k > 2 ? 0.105 : 0), 0.02 + rnd(c + r * 7 + k * 3) * 0.05]);
-    const rolls = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.054, 0.054, 0.36, 14), paper, spots.length); q.setFromEuler(new THREE.Euler(Math.PI / 2, 0, 0));
-    spots.forEach(([x, y, z], i) => { rolls.setMatrixAt(i, m.compose(new THREE.Vector3(x, y, z), q, new THREE.Vector3(1, 1, 1))); rolls.setColorAt(i, new THREE.Color().setScalar(0.72 + 0.4 * rnd(i * 5))); });
-    boards.receiveShadow = rolls.receiveShadow = false;
-    return { boards, rolls, wood, paper };
-  }, []);
+  const gltf = useLoader(GLTFLoader, "/models/nook.glb", withDraco), stones = useStones();
+  const { wood, things } = useMemo(() => {
+    const wood = new THREE.MeshStandardMaterial({ ...stones("oak", 1.1), color: "#b9bb94", roughness: 0.85, vertexColors: true }), things = new THREE.MeshStandardMaterial({ roughness: 0.72, vertexColors: true });
+    mirrors(wood, 0.3); mirrors(things, 0.35); glowing(wood); glowing(things);
+    gltf.scene.traverse((o) => {
+      const m = o as THREE.Mesh; if (!m.isMesh) return;
+      m.material = m.name === "Things" ? things : wood; if (m.name === "Things") return;
+      const p = m.geometry.getAttribute("position"), n = m.geometry.getAttribute("normal"), uv = new Float32Array(p.count * 2), up = m.name === "Posts"; // the grain runs along each board
+      for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i), z = p.getZ(i), ax = Math.abs(n.getX(i)), ay = Math.abs(n.getY(i)), az = Math.abs(n.getZ(i)); if (up) uv.set([y, ax > az ? z : x], i * 2); else uv.set([ax > 0.8 ? z : x, ay > az ? z : y * 1.02 + 0.37], i * 2); }
+      m.geometry.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
+    });
+    return { wood, things };
+  }, [gltf, stones]);
+  const webs = useMemo(cobwebs, []), page = useMemo(leaf, []);
   const scroll = useRef<THREE.Group>(null), fire = useRef<THREE.Mesh>(null), sparks = useRef<THREE.Points>(null), run = useRef({ t: -1, back: false, step: 0, from: new THREE.Vector3(), to: new THREE.Vector3() });
   const paperU = useMemo(() => ({ uBurn: { value: 0 }, uTime: { value: 0 }, uHue: { value: new THREE.Color(0.86, 0.72, 0.50) } }), []), waxU = useMemo(() => ({ uBurn: paperU.uBurn, uTime: paperU.uTime, uHue: { value: new THREE.Color(0.55, 0.05, 0.04) } }), [paperU]), blazeU = useMemo(() => ({ uTime: paperU.uTime, uPower: { value: 0 }, uSize: { value: 0.62 } }), [paperU]);
   const dust = useMemo(() => { const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(EMBERS * 3).fill(-50), 3)); return g; }, []);
@@ -40,7 +65,8 @@ export default function Shelf({ live, still }: { live: React.RefObject<Live>; st
 
   useFrame((s, dt) => {
     const L = live.current, r = run.current;
-    wood.emissive.setRGB(0.05, 0.022, 0.008).multiplyScalar(fireMean() * STAGE.hall.value); paper.emissive.setRGB(0.16, 0.09, 0.035).multiplyScalar(fireMean() * STAGE.hall.value);
+    const f = fireMean(); wood.envMapIntensity = wood.userData.mirror * f; things.envMapIntensity = things.userData.mirror * f; webs.material.opacity = 0.085 * STAGE.hall.value;
+    page.turn(still ? 0 : s.clock.elapsedTime);
     if (still) { L.burns.length = 0; return; }
     if (r.t < 0) {
       if (!L.burns.length) { if (scroll.current!.visible) { scroll.current!.visible = fire.current!.visible = sparks.current!.visible = false; if (LAMP.spark) LAMP.spark.intensity = 0; } return; }
@@ -68,7 +94,7 @@ export default function Shelf({ live, still }: { live: React.RefObject<Live>; st
   });
   return (
     <>
-      <group position={AT} rotation={[0, TURN, 0]}><primitive object={boards} /><primitive object={rolls} /></group>
+      <group position={AT} rotation={[0, TURN, 0]}><primitive object={gltf.scene} /><primitive object={webs} /><primitive object={page.mesh} /></group>
       <group ref={scroll} visible={false}>
         <mesh renderOrder={10}><cylinderGeometry args={[0.054, 0.054, 0.36, 28, 24]} /><Shader vertexShader={FIRE_VERT} fragmentShader={FIRE_FRAG} uniforms={paperU} side={THREE.DoubleSide} transparent depthTest={false} /></mesh>
         <mesh renderOrder={10.1}><cylinderGeometry args={[0.058, 0.058, 0.05, 28, 4]} /><Shader vertexShader={FIRE_VERT} fragmentShader={FIRE_FRAG} uniforms={waxU} transparent depthTest={false} /></mesh>

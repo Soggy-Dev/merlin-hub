@@ -53,7 +53,7 @@ function Upright({
   );
 }
 
-export default function RoundTableHud({
+export default function CouncilHud({
   agents,
   items,
   activeId,
@@ -77,7 +77,7 @@ export default function RoundTableHud({
   return (
     <div className="relative rounded-2xl border border-slate-800 bg-[#0c1424] overflow-hidden">
       <div className="flex items-center justify-between px-4 pt-3 text-[11px] uppercase tracking-wider text-slate-400">
-        <span>Round Table HUD</span>
+        <span>The council</span>
         <div className="flex items-center gap-3 normal-case tracking-normal">
           <span className="text-slate-500">Read-only view: nothing here triggers an audit</span>
           <button
@@ -90,7 +90,7 @@ export default function RoundTableHud({
         </div>
       </div>
 
-      <div className={`hud-scene ${paused ? "hud-paused" : ""}`} aria-label="Round Table, one seat per source agent">
+      <div className={`hud-scene ${paused ? "hud-paused" : ""}`} aria-label="The council, one seat per source agent">
         <div className="hud-tilt" style={{ transform: `rotateX(${TILT_DEG}deg)` }}>
           <div className="hud-disc">
             <div className="hud-table" style={{ width: RADIUS * 2, height: RADIUS * 2, margin: -RADIUS }} />

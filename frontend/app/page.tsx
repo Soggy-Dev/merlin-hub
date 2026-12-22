@@ -17,7 +17,7 @@ import {
 import MerlinChart from "@/components/MerlinChart";
 import { useAgents } from "@/components/agents";
 import { topicName, useTopics } from "@/components/topics";
-import RoundTableStage from "@/components/RoundTableStage";
+import CouncilStage from "@/components/CouncilStage";
 import { statusStyle } from "@/components/status";
 
 const SECRET_KEY = "merlin-ingest-secret"; // kept in this browser only, for uploads
@@ -47,6 +47,9 @@ interface Submission {
   archived: boolean;
   is_test: boolean;
   is_baseline: boolean;
+  rating: "" | "needs_you" | "result" | "noise";
+  short_title: string;
+  deleted_at: string | null;
 }
 
 interface AuditInfo {
@@ -56,6 +59,10 @@ interface AuditInfo {
 }
 
 type TestView = "hide" | "show" | "only";
+type Place = "active" | "archive" | "trash";
+const RATING_NAMES = { "": "Not rated yet", needs_you: "Needs you", result: "Result", noise: "Noise" };
+const TRASH_DAYS = 30; // as in backend/db.py
+const daysLeft = (deleted: string) => Math.max(0, Math.ceil(TRASH_DAYS - (Date.now() - new Date(deleted).getTime()) / 864e5));
 
 export default function MerlinDashboard() {
   const [submissions, setSubmissions] = useState<Submission[]>([]);
@@ -63,18 +70,19 @@ export default function MerlinDashboard() {
   const [domainFilter, setDomainFilter] = useState("ALL");
   const topics = useTopics();
   const [liveStatus, setLiveStatus] = useState<string>(
-    "The Round Table is listening for Claude MCP, ChatGPT Action, GitHub & Inbox pushes..."
+    "M.E.R.L.I.N. is listening for Claude MCP, ChatGPT Action, GitHub & Inbox pushes..."
   );
   const [wsConnected, setWsConnected] = useState(false);
   const [showManualUpload, setShowManualUpload] = useState(false);
-  const [showArchived, setShowArchived] = useState(false);
+  const [place, setPlace] = useState<Place>("active");
+  const [chosen, setChosen] = useState<Set<string>>(new Set());
   const [testView, setTestView] = useState<TestView>("hide");
   const [showHud, setShowHud] = useState(true);
   const [drawerOpen, setDrawerOpen] = useState(false); // the hall is the hero; details open on demand
   const [feedOpen, setFeedOpen] = useState(true);
   const [auditInfo, setAuditInfo] = useState<AuditInfo | null>(null);
   // The WebSocket handler is bound once, so it reads the current view from a ref.
-  const viewRef = useRef({ showArchived: false, testView: "hide" as TestView });
+  const viewRef = useRef({ place: "active" as Place, testView: "hide" as TestView });
 
   const [title, setTitle] = useState("");
   const [summary, setSummary] = useState("");
@@ -91,7 +99,7 @@ export default function MerlinDashboard() {
   async function refreshSubmissions(selectNewest = false) {
     try {
       const view = viewRef.current;
-      const query = `archived=${view.showArchived}&include_test=${view.testView !== "hide"}&only_test=${view.testView === "only"}`;
+      const query = `limit=500&archived=${view.place === "archive"}&trashed=${view.place === "trash"}&include_test=${view.place === "trash" || view.testView !== "hide"}&only_test=${view.place !== "trash" && view.testView === "only"}`;
       const res = await fetch(`${API_URL}/api/submissions?${query}`);
       if (!res.ok) return;
       const data: Submission[] = await res.json();
@@ -140,9 +148,10 @@ export default function MerlinDashboard() {
   }, []);
 
   useEffect(() => {
-    viewRef.current = { showArchived, testView };
+    viewRef.current = { place, testView };
+    setChosen(new Set());
     refreshSubmissions();
-  }, [showArchived, testView]);
+  }, [place, testView]);
 
   // Read-only: reports gating and quota state, never starts an audit.
   async function refreshAuditInfo() {
@@ -164,7 +173,7 @@ export default function MerlinDashboard() {
     }
   }
 
-  async function bulkArchive(kind: "quota_errors" | "tests", label: string) {
+  async function bulkArchive(kind: "quota_errors", label: string) {
     if (!window.confirm(`Archive ${label}? You can restore them from the archive view.`)) return;
     try {
       const res = await fetch(`${API_URL}/api/submissions/bulk-archive`, {
@@ -184,7 +193,33 @@ export default function MerlinDashboard() {
     await refreshSubmissions();
   }
 
-  async function changeSubmission(id: string, method: "PATCH" | "DELETE", body?: { domain?: string; archived?: boolean; is_test?: boolean; is_baseline?: boolean }) {
+  // Several entries at once. The trash keeps them for 30 days; only from there can they be deleted for good.
+  async function changeMany(ids: string[], action: "archive" | "unarchive" | "trash" | "restore") {
+    if (!ids.length) return;
+    const what = ids.length === 1 ? "this entry" : `these ${ids.length} entries`;
+    if (action === "trash" && !window.confirm(`Delete ${what}? They stay in the trash for ${TRASH_DAYS} days and can be restored until then.`)) return;
+    await send("/api/submissions/many", { ids, action });
+  }
+
+  async function clearTests() {
+    if (window.confirm(`Delete all test entries? They stay in the trash for ${TRASH_DAYS} days and can be restored until then.`)) await send("/api/submissions/trash-tests");
+  }
+
+  async function send(path: string, body?: object) {
+    const done = { archive: "archived", unarchive: "restored", trash: "moved to the trash", restore: "restored from the trash" };
+    try {
+      const res = await fetch(`${API_URL}${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const out = await res.json();
+      setLiveStatus(`${out.count} ${out.count === 1 ? "entry" : "entries"} ${done[out.action as keyof typeof done]}.`);
+      setChosen(new Set());
+    } catch (e) {
+      setLiveStatus(`Nothing was changed: ${e instanceof TypeError ? "backend unreachable" : (e as Error).message}`);
+    }
+    await refreshSubmissions();
+  }
+
+  async function changeSubmission(id: string, method: "PATCH" | "DELETE", body?: { domain?: string; archived?: boolean; is_test?: boolean; is_baseline?: boolean; rating?: string }) {
     try {
       const res = await fetch(`${API_URL}/api/submissions/${id}`, {
         method,
@@ -264,6 +299,7 @@ export default function MerlinDashboard() {
 
   const filtered = submissions.filter((s) => domainFilter === "ALL" || s.domain === domainFilter);
   const active = filtered.find((s) => s.id === selectedId) || filtered[0] || null;
+  const picked = filtered.filter((s) => chosen.has(s.id)).map((s) => s.id);
 
   const agentBadge = (a: string) => {
     const color = agents?.find((x) => x.id === a)?.color ?? "#94a3b8";
@@ -284,7 +320,7 @@ export default function MerlinDashboard() {
       )}
       {/* The 3D hall is the page; everything below floats over it as glass panels. Gaps let drags and clicks reach the scene. */}
       {showHud && (
-        <RoundTableStage
+        <CouncilStage
           items={filtered}
           activeId={active?.id ?? null}
           onSelect={(id) => {
@@ -303,7 +339,7 @@ export default function MerlinDashboard() {
           <div>
             <h1 className="font-display text-xl font-bold tracking-[0.3em] text-amber-300">M.E.R.L.I.N.</h1>
             <p className="text-xs text-slate-400">
-              Multi-agent Executive Reasoning, Logistics &amp; Intelligence Network • The Round Table
+              Multi-agent Executive Reasoning, Logistics &amp; Intelligence Network
             </p>
           </div>
         </div>
@@ -364,11 +400,8 @@ export default function MerlinDashboard() {
         >
           Quarantine 429/error rows
         </button>
-        <button
-          onClick={() => bulkArchive("tests", "all test entries")}
-          className="px-2.5 py-1 rounded border border-slate-700 hover:bg-slate-800 text-slate-300"
-        >
-          Archive all tests
+        <button onClick={clearTests} className="px-2.5 py-1 rounded border border-rose-500/50 text-rose-300 hover:bg-rose-500/10">
+          Clear all test entries
         </button>
         <label className="flex items-center gap-1.5">
           Test entries
@@ -386,9 +419,13 @@ export default function MerlinDashboard() {
           <input type="checkbox" checked={showHud} onChange={(e) => setShowHud(e.target.checked)} />
           3D hall
         </label>
-        <label className="flex items-center gap-1.5 cursor-pointer">
-          <input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} />
-          View archive
+        <label className="flex items-center gap-1.5">
+          Show
+          <select value={place} onChange={(e) => setPlace(e.target.value as Place)} className="bg-[#0b0907] border border-slate-700 rounded px-1.5 py-0.5">
+            <option value="active">Entries</option>
+            <option value="archive">Archive</option>
+            <option value="trash">Trash</option>
+          </select>
         </label>
       </div>
 
@@ -408,7 +445,7 @@ export default function MerlinDashboard() {
             >
               <option value="USER">Source: Founder</option>
               {agents?.filter((a) => a.access !== "read" && !["USER", "GITHUB", "INBOX"].includes(a.id)).map((a) => (
-                <option key={a.id} value={a.id}>Round Table: {a.name}</option>
+                <option key={a.id} value={a.id}>{a.name}</option>
               ))}
             </select>
             <input
@@ -468,7 +505,7 @@ export default function MerlinDashboard() {
               disabled={submitting}
               className="px-5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-semibold text-sm disabled:opacity-50"
             >
-              {submitting ? "Ingesting..." : "Submit to Round Table"}
+              {submitting ? "Ingesting..." : "Submit"}
             </button>
           </div>
         </form>
@@ -476,18 +513,34 @@ export default function MerlinDashboard() {
 
       {/* Main Split Grid */}
       <main className="flex min-h-0 flex-1 justify-between gap-4">
-        {/* Left: The Round Table Feed */}
+        {/* Left: the entries */}
         {feedOpen ? (
         <section className="pointer-events-auto relic-panel w-[300px] shrink-0 p-4 flex flex-col h-full">
           <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-300 mb-3 flex items-center gap-2">
-            <Users className="h-4 w-4 text-amber-300" /> The Round Table ({filtered.length})
+            <Users className="h-4 w-4 text-amber-300" /> {place === "trash" ? "Trash" : place === "archive" ? "Archive" : "Entries"} ({filtered.length})
             <button onClick={() => setFeedOpen(false)} className="ml-auto normal-case tracking-normal text-slate-400 hover:text-white">
               Hide &#10005;
             </button>
           </h2>
 
+          {filtered.length > 0 && (
+            <div className="mb-3 flex flex-wrap items-center gap-2 text-xs text-slate-300">
+              <label className="flex items-center gap-1.5 cursor-pointer">
+                <input type="checkbox" checked={picked.length === filtered.length} onChange={(e) => setChosen(new Set(e.target.checked ? filtered.map((s) => s.id) : []))} />
+                {picked.length ? `${picked.length} selected` : "Select all"}
+              </label>
+              {picked.length > 0 && place !== "trash" && (
+                <>
+                  <button onClick={() => changeMany(picked, place === "archive" ? "unarchive" : "archive")} className="px-2.5 py-1 rounded border border-slate-700 hover:bg-slate-800 text-slate-300">{place === "archive" ? "Restore" : "Archive"}</button>
+                  <button onClick={() => changeMany(picked, "trash")} className="px-2.5 py-1 rounded border border-rose-500/50 text-rose-300 hover:bg-rose-500/10">Delete</button>
+                </>
+              )}
+              {picked.length > 0 && place === "trash" && <button onClick={() => changeMany(picked, "restore")} className="px-2.5 py-1 rounded border border-slate-700 hover:bg-slate-800 text-slate-300">Restore</button>}
+            </div>
+          )}
+
           <div className="flex-1 overflow-y-auto space-y-2.5 pr-1">
-            {filtered.length === 0 ? (
+            {filtered.length === 0 && place !== "active" ? <p className="py-6 text-center text-sm text-slate-400">{place === "trash" ? "The trash is empty." : "The archive is empty."}</p> : filtered.length === 0 ? (
               <div className="h-full flex flex-col items-center justify-center text-slate-500 text-sm text-center px-4 space-y-2">
                 <Users className="h-8 w-8 opacity-30" />
                 <p>Waiting for Claude MCP, ChatGPT Action, GitHub, or Inbox submissions.</p>
@@ -497,13 +550,14 @@ export default function MerlinDashboard() {
               </div>
             ) : (
               filtered.map((item) => (
+                <div key={item.id} className="flex items-start gap-2">
+                <input type="checkbox" className="mt-4" aria-label={`Select ${item.title}`} checked={chosen.has(item.id)} onChange={(e) => setChosen((was) => { const now = new Set(was); if (e.target.checked) now.add(item.id); else now.delete(item.id); return now; })} />
                 <button
-                  key={item.id}
                   onClick={() => {
                     setSelectedId(item.id);
                     setDrawerOpen(true);
                   }}
-                  className={`w-full text-left p-3.5 rounded-xl border transition space-y-1.5 ${
+                  className={`min-w-0 flex-1 text-left p-3.5 rounded-xl border transition space-y-1.5 ${
                     active?.id === item.id
                       ? "bg-slate-800/80 border-amber-400/60"
                       : "bg-[#0b0907] border-slate-800/80 hover:border-slate-700"
@@ -517,16 +571,18 @@ export default function MerlinDashboard() {
                       {topicName(topics, item.domain)}
                     </span>
                   </div>
-                  <p className="text-sm font-medium text-slate-100 line-clamp-1">{item.title}</p>
+                  <p className="text-sm font-medium text-slate-100 ">{item.short_title || item.title}</p>
                   <div className="flex gap-1.5">
                     {item.is_test && <span className="inline-block text-[10px] px-2 py-0.5 rounded border border-slate-600 text-slate-400">TEST</span>}
                     {item.is_baseline && <span className="inline-block text-[10px] px-2 py-0.5 rounded border border-amber-500/50 text-amber-300">BASELINE</span>}
+                    {item.deleted_at && <span className="inline-block text-[10px] px-2 py-0.5 rounded border border-rose-500/50 text-rose-300">{daysLeft(item.deleted_at)} days left</span>}
                   </div>
                   <div className="flex items-center justify-between text-[11px]">
                     <span className={statusStyle(item.audit_status).text}>{item.audit_status}</span>
-                    <span className="text-slate-500">{item.files.length} file(s)</span>
+                    <span className="text-slate-400">{RATING_NAMES[item.rating]}</span>
                   </div>
                 </button>
+                </div>
               ))
             )}
           </div>
@@ -546,7 +602,7 @@ export default function MerlinDashboard() {
           {!active ? (
             <div className="flex-1 flex flex-col items-center justify-center text-slate-500 text-sm text-center px-8">
               <ShieldCheck className="h-10 w-10 mb-3 opacity-30" />
-              Select a submission from The Round Table on the left—or have Claude / ChatGPT push finished work—to view
+              Select a submission on the left—or have Claude / ChatGPT push finished work—to view
               M.E.R.L.I.N.&apos;s verified numbers, consensus checks, interactive trend charts, and suggested next steps.
             </div>
           ) : (
@@ -555,9 +611,13 @@ export default function MerlinDashboard() {
                 <div>
                   <h2 className="text-base font-bold text-slate-100">{active.title}</h2>
                   <p className="text-xs text-slate-400">
-                    Round Table Member: {active.source_agent} • Topic:{" "}
+                    From {active.source_agent} • Topic:{" "}
                     <select aria-label="Topic" value={active.domain} onChange={(e) => changeSubmission(active.id, "PATCH", { domain: e.target.value })} className="bg-transparent border border-slate-700 rounded px-1 text-slate-200">
                       {[...new Set([...topics.map((t) => t.id), active.domain])].map((id) => <option key={id} value={id} className="bg-slate-900">{topicName(topics, id)}</option>)}
+                    </select>{" "}
+                    • Rating:{" "}
+                    <select aria-label="Rating" value={active.rating} onChange={(e) => changeSubmission(active.id, "PATCH", { rating: e.target.value })} className="bg-transparent border border-slate-700 rounded px-1 text-slate-200">
+                      {Object.entries(RATING_NAMES).filter(([id]) => id || !active.rating).map(([id, name]) => <option key={id} value={id} disabled={!id} className="bg-slate-900">{name}</option>)}
                     </select>{" "}
                     • ID #{active.id}
                   </p>
@@ -571,7 +631,7 @@ export default function MerlinDashboard() {
               </div>
 
               <div className="flex flex-wrap gap-2 text-xs">
-                {statusStyle(active.audit_status).needsAudit && !active.archived && (
+                {statusStyle(active.audit_status).needsAudit && !active.archived && !active.deleted_at && (
                   <button
                     onClick={() => runAudit(active.id)}
                     title="Calls the audit LLM for this one entry"
@@ -592,13 +652,21 @@ export default function MerlinDashboard() {
                 >
                   {active.is_test ? "Remove test tag" : "Tag as test"}
                 </button>
-                <button
-                  onClick={() => changeSubmission(active.id, "PATCH", { archived: !active.archived })}
-                  className="px-3 py-1.5 rounded-lg border border-slate-700 hover:bg-slate-800"
-                >
-                  {active.archived ? "Restore" : "Archive"}
-                </button>
-                {active.archived && (
+                {active.deleted_at ? (
+                  <button onClick={() => changeMany([active.id], "restore")} className="px-3 py-1.5 rounded-lg border border-slate-700 hover:bg-slate-800">
+                    Restore from the trash
+                  </button>
+                ) : (
+                  <>
+                    <button onClick={() => changeMany([active.id], active.archived ? "unarchive" : "archive")} className="px-3 py-1.5 rounded-lg border border-slate-700 hover:bg-slate-800">
+                      {active.archived ? "Restore" : "Archive"}
+                    </button>
+                    <button onClick={() => changeMany([active.id], "trash")} className="px-3 py-1.5 rounded-lg border border-rose-500/50 text-rose-300 hover:bg-rose-500/10">
+                      Delete
+                    </button>
+                  </>
+                )}
+                {active.deleted_at && (
                   <button
                     onClick={() => {
                       if (window.confirm(`Permanently delete "${active.title}" and its files? This cannot be undone.`)) {
@@ -620,11 +688,11 @@ export default function MerlinDashboard() {
                 <p className="text-sm leading-relaxed text-slate-200 whitespace-pre-wrap">{active.executive_summary}</p>
               </div>
 
-              {/* Discrepancies & Round Table Cross-Checks */}
+              {/* Discrepancies & cross-checks */}
               {active.discrepancies && active.discrepancies.length > 0 && (
                 <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-4">
                   <h3 className="text-xs uppercase tracking-wider text-amber-300 mb-2 flex items-center gap-1.5">
-                    <AlertTriangle className="h-3.5 w-3.5" /> Round Table Conflicts &amp; Discrepancies
+                    <AlertTriangle className="h-3.5 w-3.5" /> Conflicts &amp; Discrepancies
                   </h3>
                   <ul className="list-disc list-inside space-y-1 text-sm text-amber-100">
                     {active.discrepancies.map((d, i) => (

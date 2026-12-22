@@ -6,7 +6,7 @@ import * as THREE from "three";
 import { DRACOLoader } from "three/examples/jsm/loaders/DRACOLoader.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 
-// Who sits at the Round Table: the viewer's crown, the owner's own models, and a blank figure for everyone else. All face +Z, about 1.6 units tall,
+// Who sits at the table: the viewer's crown, the owner's own models, and a blank figure for everyone else. All face +Z, about 1.6 units tall,
 // standing on y = 0. Motion happens in useFrame on refs.
 
 function Gloss({ color, emissive, emissiveIntensity = 0, metalness = 0.1, roughness = 0.32, clearcoat = 1 }: {

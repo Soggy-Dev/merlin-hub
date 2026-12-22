@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 
 const LINES = [
   "Lighting the torches...",
-  "Setting the Round Table...",
+  "Setting the table...",
   "Binding the orb to the hall...",
   "The knights are seated.",
 ];

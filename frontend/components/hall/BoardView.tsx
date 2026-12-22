@@ -1,0 +1,214 @@
+"use client";
+
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { nameIn, type AgentInfo } from "../agents";
+import { topicName, type Topic } from "../topics";
+import { BOARDS, boardFor, onGreat, slateOn, waits, type BoardId } from "./board";
+import { AskLine, BriefPage, useBriefing } from "./Briefing";
+import Chart from "./Chart";
+import { ago, RATINGS, stepsOf, toneOf, type Entry, type Rating, type Series, type WorkedOut } from "./entry";
+import { chartOf, pretty } from "./figure";
+import { Badge } from "./OrbView";
+import { sketchFigure, sketchSeries } from "./sketch";
+import { inOrder } from "./useNodes";
+import css from "./board.module.css";
+
+const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+/** Which board is being read, and what on it: one entry, the morning brief, or the list of everything that belongs there. */
+export interface Open { board: BoardId; entry: string | null; listed?: boolean; brief?: boolean }
+const NOT = "not provided";
+const amount = (v: number | null | undefined, unit = "") => (v == null || !Number.isFinite(v) ? NOT : `${v !== 0 && (Math.abs(v) < 1e-4 || Math.abs(v) >= 1e9) ? v.toExponential(2) : pretty(v)}${unit === "%" || unit === "°" ? unit : unit && ` ${unit}`}`);
+const percent = (v: number | null | undefined) => (v == null ? NOT : `${pretty(Number(v.toPrecision(3)))}%`);
+const sentence = (s: string) => s.trim().replace(/^./, (c) => c.toUpperCase()).replace(/([^.!?])$/, "$1.");
+
+/* ---------- a page that turns instead of scrolling ---------- */
+function Leaves({ children, single, foot }: { children: React.ReactNode; single: boolean; foot: React.ReactNode }) {
+  const box = useRef<HTMLDivElement>(null), flow = useRef<HTMLDivElement>(null), [n, setN] = useState(1), [at, setAt] = useState(0), wheel = useRef(0);
+  useLayoutEffect(() => {
+    const read = () => { const f = flow.current, b = box.current; if (!f || !b) return; const gap = parseFloat(getComputedStyle(f).columnGap) || 0; setN(Math.max(1, Math.round((f.scrollWidth + gap) / (b.clientWidth + gap)))); };
+    read(); void document.fonts.ready.then(read);
+    const o = new ResizeObserver(read); o.observe(box.current!); for (const c of flow.current!.children) o.observe(c);
+    return () => o.disconnect();
+  }, [children, single]);
+  const here = Math.min(at, n - 1), turn = useCallback((by: number) => setAt((a) => Math.max(0, Math.min(n - 1, Math.min(a, n - 1) + by))), [n]);
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => { const by = e.key === "ArrowRight" || e.key === "PageDown" ? 1 : e.key === "ArrowLeft" || e.key === "PageUp" ? -1 : 0; if (by) { e.preventDefault(); turn(by); } };
+    window.addEventListener("keydown", key); return () => window.removeEventListener("keydown", key);
+  }, [turn]);
+  return (
+    <>
+      <div ref={box} className={css.box} onWheel={(e) => { if (e.timeStamp - wheel.current > 420 && Math.abs(e.deltaY) > 8) { wheel.current = e.timeStamp; turn(Math.sign(e.deltaY)); } }}>
+        <div ref={flow} className={css.flow} data-single={single} style={{ transform: `translateX(calc(${-here} * (100% + var(--gap))))` }}>{children}</div>
+      </div>
+      <footer className={css.foot}>
+        {foot}
+        {n > 1 && <nav aria-label="Pages"><button type="button" onClick={() => turn(-1)} disabled={!here} aria-label="Page before"><Arrow back /></button><span aria-live="polite">Page {here + 1} of {n}</span><button type="button" onClick={() => turn(1)} disabled={here === n - 1} aria-label="Next page"><Arrow /></button></nav>}
+      </footer>
+    </>
+  );
+}
+const Arrow = ({ back }: { back?: boolean }) => <svg viewBox="0 0 24 24" aria-hidden><path d={back ? "M15 4 L7 12 L15 20" : "M9 4 L17 12 L9 20"} /></svg>;
+
+/* ---------- the parts an entry can have ---------- */
+/** Series that share both axes are drawn together, three at most. */
+function groupsOf(series: Series[], fits: WorkedOut["fits"] = []) {
+  const all = new Map<string, { s: Series; fit: { slope: number; start: number; r2: number } | null }[]>();
+  series.forEach((s, i) => { if (s.x.length < 2) return; const k = [s.x_label, s.x_unit, s.y_label, s.y_unit].join("|"); all.set(k, [...(all.get(k) ?? []), { s, fit: fits?.[i] ?? null }]); });
+  return [...all.values()].flatMap((g) => Array.from({ length: Math.ceil(g.length / 3) }, (_, i) => g.slice(i * 3, i * 3 + 3)));
+}
+function Trends({ entry, still }: { entry: Entry; still: boolean }) {
+  const groups = useMemo(() => groupsOf(entry.details?.series ?? [], entry.worked_out?.fits), [entry.details, entry.worked_out]);
+  return groups.map((g, i) => (
+    <section key={i} className={css.whole}>
+      <h3>{g.length === 1 ? g[0].s.name : "Trends"}</h3>
+      <Chart className={css.chart} still={still} label={g.map(({ s }) => `${s.name}: ${s.x.map((x, k) => `${pretty(x)} ${s.x_unit ?? ""} ${pretty(s.y[k])} ${s.y_unit ?? ""}`).join(", ")}`).join(". ")} draw={(pen, box, ink, size) => sketchSeries(pen, g, box, ink, size)} />
+      {g.map(({ s, fit }) => <p key={s.name} className={css.note}>{g.length > 1 && `${s.name}: `}{s.kind ? `${s.kind}, ` : ""}{fit ? `best straight line y = ${pretty(Number(fit.slope.toPrecision(4)))}x ${fit.start < 0 ? "−" : "+"} ${pretty(Math.abs(Number(fit.start.toPrecision(4))))}, R² ${pretty(Number(fit.r2.toFixed(3)))}` : "too few points for a line"}</p>)}
+    </section>
+  ));
+}
+function Calculations({ entry }: { entry: Entry }) {
+  const all = entry.details?.equations ?? [];
+  if (!all.length) return null;
+  return <section><h3>Calculations</h3>{all.map((q, i) => {
+    const w = entry.worked_out?.equations?.[i], given = Object.entries(q.inputs ?? {});
+    return <div key={i} className={css.sum}><p className={css.formula}>{q.formula}</p>{given.length > 0 && <p>{given.map(([k, v]) => `${k} = ${amount(v, q.units?.[k])}`).join(", ")}</p>}
+      <p><b>{w?.value == null ? "Not worked out: the formula can’t be read" : `= ${amount(w.value, q.unit)}`}</b>{w?.agrees === true && ", same as the sender’s result"}{w?.agrees === false && <strong> The sender wrote {amount(q.result, q.unit)}.</strong>}{w?.value == null && q.result != null && `. The sender wrote ${amount(q.result, q.unit)}`}</p></div>;
+  })}</section>;
+}
+function Simulation({ entry }: { entry: Entry }) {
+  const c = entry.details?.cfd, w = entry.worked_out?.cfd;
+  if (!c) return null;
+  const meshes = [...(c.meshes ?? [])].sort((a, b) => a.cells - b.cells), rest = Object.entries(c.residuals ?? {});
+  const rows: [string, React.ReactNode][] = [
+    ["Solver", c.solver || NOT], ["Setup", c.setup || NOT],
+    [c.quantity ? `${c.quantity}, finest mesh` : "Result, finest mesh", amount(w?.finest, c.unit)],
+    ["Change from the mesh before", percent(w?.mesh_change_percent)],
+    ["Residuals", rest.length ? rest.map(([k, v]) => `${k} ${v.toExponential(1)}`).join(", ") : NOT],
+    ["y+", amount(c.y_plus)], ["Mass in and out differ by", percent(w?.mass_imbalance_percent)],
+    ["Hand calculation", c.hand_calculation == null ? NOT : `${amount(c.hand_calculation, c.unit)}, ${percent(w?.from_hand_percent)} apart`],
+    ["Real test", c.test_value == null ? NOT : `${amount(c.test_value, c.unit)}, ${percent(w?.from_test_percent)} apart${c.test_source ? ` (${c.test_source})` : ""}`],
+  ];
+  return (
+    <>
+      <section><h3>Simulation<em data-tone={w?.validated ? "green" : "amber"}>{w?.validated ? "compared with a test" : "unvalidated"}</em></h3><dl className={css.rows}>{rows.map(([k, v]) => <div key={k} data-gap={v === NOT}><dt>{k}</dt><dd>{v}</dd></div>)}</dl></section>
+      {meshes.length > 0 && <section className={css.whole}><h3>Meshes</h3><table><thead><tr><th>Mesh</th><th>Cells</th><th>{c.quantity || "Result"}{c.unit && ` (${c.unit})`}</th></tr></thead><tbody>{meshes.map((m, i) => <tr key={i}><td>{m.name || i + 1}</td><td>{m.cells.toLocaleString("en-US")}</td><td>{amount(m.value)}</td></tr>)}</tbody></table></section>}
+    </>
+  );
+}
+
+/** Everything about one entry, in the order it is needed: what is wrong, how sure that is, what to do, and then the rest. */
+function EntryPage({ entry, who, still, onAudit, auditing, trouble }: { entry: Entry; who: string; still: boolean; onAudit: (() => void) | null; auditing: boolean; trouble: string }) {
+  const v = toneOf(entry), steps = stepsOf(entry), figure = useMemo(() => chartOf(entry), [entry]), nums = entry.metrics.filter((m) => m.label), big = nums.length <= 6 ? nums : [], sure = entry.details?.confidence, cfd = entry.details?.cfd;
+  return (
+    <>
+      <section data-lead>
+        <h3>{v.tone === "red" ? "What’s wrong" : v.tone === "amber" ? "Check this" : v.audited ? "What the audit says" : "Not checked yet"}</h3>
+        {entry.discrepancies.length > 0 ? <ul className={css.wrong}>{entry.discrepancies.map((d, i) => { const q = entry.doubts?.[i]; return <li key={i} data-tone={q?.intentional ? "amber" : "red"}><Badge tone={q?.intentional ? "amber" : "red"} /><div><p>{sentence(d)}</p>{q?.assumption && <p className={css.note}>This assumes: {sentence(q.assumption)}</p>}{q?.intentional && <p className={css.note}>It could be meant this way. Check this.</p>}</div></li>; })}</ul>
+          : v.audited ? <p>{sentence(entry.executive_summary || "Nothing wrong was found")}</p>
+          : <p>Nobody has checked this entry, so these are {who}’s own words and numbers.</p>}
+        {entry.source_notice && <p><strong>Unverified source.</strong> {entry.source_notice}</p>}{entry.triage_warning && <p>{entry.triage_warning}</p>}
+        {onAudit && <p><button type="button" className={css.main} onClick={onAudit} disabled={auditing}>{auditing ? "Auditing…" : "Run audit"}</button></p>}
+        {trouble && <p role="alert"><strong>{trouble}</strong></p>}
+      </section>
+      <section>
+        <h3>How sure</h3>
+        <p>{sure ? `${who} gives it ${sure} confidence.` : `${who} didn’t say how sure this is.`}{v.audited && (entry.python_verification_output ? " The audit recalculated the numbers." : " The audit read it but ran no calculation.")}{cfd && !entry.worked_out?.cfd?.validated && " The simulation has no real test to compare with."}</p>
+        {entry.details?.assumptions?.length ? <><p className={css.note}>It assumes:</p><ul>{entry.details.assumptions.map((a, i) => <li key={i}>{sentence(a)}</li>)}</ul></> : null}
+      </section>
+      {(steps.length > 0 || waits(entry)) && <section><h3>What to do next</h3>{steps.length ? <ol>{steps.map((s, i) => <li key={i}>{sentence(s)}</li>)}</ol> : <p>{entry.asks ? sentence(entry.asks) : "No next step came with it."}</p>}</section>}
+      {big.length > 0 && <section><h3>Figures</h3><dl className={css.figures}>{big.map((m, i) => <div key={i}><dd>{typeof m.value === "number" ? amount(m.value, m.unit) : `${m.value} ${m.unit ?? ""}`}</dd><dt>{m.label}</dt></div>)}</dl></section>}
+      {figure && <section className={css.whole}><h3>{figure.title || "Chart"}</h3><Chart className={css.chart} still={still} label={figure.describe} draw={(pen, box, ink, size) => sketchFigure(pen, figure.panels, box, ink, size)} /></section>}
+      <Simulation entry={entry} /><Trends entry={entry} still={still} /><Calculations entry={entry} />
+      {!big.length && nums.length > 0 && <section><h3>Figures</h3><dl className={css.rows}>{nums.map((m, i) => <div key={i}><dt>{m.label}</dt><dd>{typeof m.value === "number" ? amount(m.value, m.unit) : `${m.value} ${m.unit ?? ""}`}</dd></div>)}</dl></section>}
+      {(entry.summary || !v.audited) && <section><h3>What {who} sent</h3>{(entry.summary || "No summary came with it.").split(/\n+/).map((p, i) => <p key={i}>{p}</p>)}</section>}
+      {v.audited && entry.discrepancies.length > 0 && entry.executive_summary && <section><h3>The auditor’s summary</h3><p>{entry.executive_summary}</p></section>}
+      {entry.trends.length > 0 && <section><h3>Compared with earlier entries</h3><ul>{entry.trends.map((t, i) => <li key={i}>{sentence(t)}</li>)}</ul></section>}
+      {entry.files.length > 0 && <section><h3>Files</h3><ul className={css.files}>{entry.files.map((f) => <li key={f}>{f}</li>)}</ul></section>}
+    </>
+  );
+}
+
+/* ---------- a list of what belongs on a board ---------- */
+function ListPage({ board, records, agents, onOpen }: { board: BoardId; records: Entry[]; agents: AgentInfo[] | null; onOpen: (id: string) => void }) {
+  const parts: [string, Entry[]][] = board === "needs" ? [["", inOrder(records.filter(waits))]] : board === "results" ? [["", records.filter((e) => e.rating === "result" || (!e.rating && e.metrics.length > 0))]] : (() => {
+    const mine = records.filter(onGreat), future = (e: Entry) => !!e.details?.series?.some((s) => s.kind === "projected"), sims = mine.filter((e) => e.details?.cfd && !future(e)), next = mine.filter(future);
+    return [["Simulations", sims], ["Future designs", next], ["Data and calculations", mine.filter((e) => !sims.includes(e) && !next.includes(e))]] as [string, Entry[]][];
+  })();
+  const some = parts.filter(([, l]) => l.length);
+  if (!some.length) return <p className={css.none}>{board === "needs" ? "Nothing waits for you." : board === "results" ? "No results yet." : "Nothing here yet. Simulations, trends and calculations appear here, and you can move any entry here from its own page."}</p>;
+  return some.map(([name, list]) => <section key={name} data-list>{name && <h3>{name}</h3>}<ul className={css.list}>{list.map((e) => { const v = toneOf(e); return <li key={e.id}><button type="button" onClick={() => onOpen(e.id)}><Badge tone={v.tone} /><span><b>{e.short_title || e.title}</b><small>{nameIn(agents, e.source_agent)}, {ago(e.created_at)}, {v.say.toLowerCase()}</small></span></button></li>; })}</ul></section>);
+}
+
+/** What is written on the board being read. It lies exactly on the slate, which the viewer stands straight in front of. */
+export default function BoardView({ open, there, records, all, agents, topics, still, onOpen, onClose, onRate, onChanged, onBurn }: {
+  open: Open; there: boolean; records: Entry[]; all: Entry[] | null; agents: AgentInfo[] | null; topics: Topic[]; still: boolean;
+  onOpen: (o: Open) => void; onClose: () => void; onRate: (id: string, r: Rating) => void; onChanged: () => void; onBurn: (way: "away" | "back") => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null), [size, setSize] = useState<[number, number]>([0, 0]), [run, setRun] = useState<{ id: string; why: string } | null>(null), [said, setSaid] = useState("");
+  const entry = open.entry ? all?.find((e) => e.id === open.entry) ?? null : null, id = open.entry, brief = !!open.brief && !id, news = useBriefing(!!open.brief);
+  useEffect(() => { const fit = () => setSize(slateOn(open.board, window.innerWidth, window.innerHeight)); fit(); window.addEventListener("resize", fit); return () => window.removeEventListener("resize", fit); }, [open.board]);
+  useEffect(() => { const d = dialog.current!; if (there && !d.open) { d.showModal(); (d.firstElementChild as HTMLElement).focus({ preventScroll: true }); } else if (!there && d.open) d.close(); }, [there]);
+  useEffect(() => { if (!there) return; document.body.dataset.reading = "1"; return () => { delete document.body.dataset.reading; }; }, [there]);
+  useEffect(() => setSaid(""), [id]);
+  const up = useCallback(() => { if (open.entry && open.listed) onOpen({ board: open.board, entry: null, brief: open.brief }); else onClose(); }, [open, onOpen, onClose]);
+
+  // The audit runs in the backend. Ask until it is no longer in flight, then read the entries again.
+  const running = !!run && !run.why && run.id === id;
+  useEffect(() => {
+    if (!run || run.why) return;
+    let gone = false, timer: ReturnType<typeof setTimeout>;
+    const ask = async () => {
+      try {
+        if (!(await (await fetch(`${API_URL}/api/audit/status`)).json()).audits_in_flight.includes(run.id)) {
+          const e = (await (await fetch(`${API_URL}/api/submissions/${run.id}`)).json()) as Entry;
+          if (gone) return;
+          setRun(toneOf(e).audited ? null : { id: run.id, why: e.executive_summary || "The audit was put off." }); onChanged(); return;
+        }
+      } catch { /* the hub may be restarting; ask again */ }
+      if (!gone) timer = setTimeout(ask, 1500);
+    };
+    timer = setTimeout(ask, 1200);
+    return () => { gone = true; clearTimeout(timer); };
+  }, [run, onChanged]);
+  const audit = async () => {
+    try { const r = await fetch(`${API_URL}/api/submissions/${id}/audit`, { method: "POST" }); setRun({ id: id!, why: r.ok || r.status === 409 ? "" : `The audit didn’t start (error ${r.status}).` }); }
+    catch { setRun({ id: id!, why: "The audit didn’t start: can’t reach the hub." }); }
+  };
+  const mark = async (body: Partial<Pick<Entry, "archived" | "is_test" | "is_baseline" | "on_board">>, done: string) => {
+    try { const r = await fetch(`${API_URL}/api/submissions/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }); if (!r.ok) throw new Error(); setSaid(done); onChanged(); return true; }
+    catch { setSaid("That wasn’t saved. Try again."); return false; }
+  };
+  const archive = async () => { if (window.confirm(`Archive "${entry!.title}"? You can restore it on the dashboard.`) && (await mark({ archived: true }, "Archived."))) { onBurn("away"); onClose(); } };
+  const move = async () => { const to = !entry!.on_board; if (await mark({ on_board: to }, "")) { if (to) onOpen({ ...open, board: "great" }); else onClose(); } };
+
+  const v = entry && toneOf(entry), who = entry ? nameIn(agents, entry.source_agent) : "", at = BOARDS.find((b) => b.id === open.board)!, title = entry ? entry.short_title || entry.title : brief ? "Morning brief" : at.label;
+  const short = !!entry && open.board !== "great" && entry.summary.length + entry.discrepancies.join().length < 420 && !entry.plotly_chart && entry.metrics.length < 3;
+  const heavyHere = !!entry && !entry.on_board && boardFor(entry) === "great"; // it belongs here by itself, so there is nothing to move back
+  return (
+    <dialog ref={dialog} className={css.view} aria-labelledby="board-title" onCancel={(e) => { e.preventDefault(); up(); }} onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); up(); } }} onClick={(e) => e.target === e.currentTarget && onClose()}>
+      <article tabIndex={-1} className={css.slate} data-board={open.board} style={{ width: size[0], height: size[1], "--s": `${size[1] / 860}px` } as React.CSSProperties}>
+        <header className={css.head}>
+          {v && <Badge tone={v.tone} />}
+          <div><h2 id="board-title">{title}</h2>
+            {entry && v && <p>{v.say}. From {who}, {new Date(entry.created_at ?? 0).toLocaleString(undefined, { dateStyle: "long", timeStyle: "short" })}, {topicName(topics, entry.domain)}{entry.is_baseline && ", current baseline"}{entry.is_test && ", test entry"}{entry.short_title && entry.short_title !== entry.title && <><br />{entry.title}</>}</p>}</div>
+          {brief && news.brief && <p>{new Date(news.brief.made * 1000).toLocaleString(undefined, { weekday: "long", hour: "2-digit", minute: "2-digit" })}{news.brief.early && ", so far"}</p>}
+          {entry && open.listed && <button type="button" onClick={up}>{open.brief ? "Back to the brief" : "Back to the list"}</button>}
+          <button type="button" className={css.close} onClick={onClose} aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden><path d="M5 5 L19 19 M19 5 L5 19" /></svg></button>
+        </header>
+        <Leaves key={`${open.board}${id}${brief ? news.said?.question : ""}`} single={short} foot={entry ? (
+          <div className={css.does}>
+            <span role="group" aria-label="Rating">{RATINGS.map((r) => <button key={r.id} type="button" aria-pressed={entry.rating === r.id} onClick={() => onRate(entry.id, r.id)}>{r.name}</button>)}</span>
+            {!heavyHere && <button type="button" onClick={move}>{entry.on_board ? "Put back into the orb" : "Move to the Great Board"}</button>}
+            <button type="button" onClick={() => mark({ is_baseline: !entry.is_baseline }, entry.is_baseline ? "Baseline cleared." : "This is now the baseline.")}>{entry.is_baseline ? "Clear baseline" : "Set as baseline"}</button>
+            <button type="button" onClick={archive}>Archive</button><span role="status">{said}</span>
+          </div>) : brief ? <><AskLine onAsk={news.ask} busy={!!news.said?.busy} hears={!!news.brief?.hears} /><div className={css.does}><button type="button" onClick={() => onOpen({ board: "needs", entry: null })}>What needs you</button></div></>
+          : open.board !== "great" ? <div className={css.does}>{open.board === "needs" && <button type="button" onClick={() => onOpen({ board: "needs", entry: null, brief: true })}>Morning brief</button>}<button type="button" onClick={() => onOpen({ board: "great", entry: null })}>Go to the Great Board</button></div> : null}>
+          {entry ? <EntryPage entry={entry} who={who} still={still} onAudit={!v!.audited || entry.audit_status === "UNVERIFIED" ? audit : null} auditing={running} trouble={run?.id === id ? run?.why ?? "" : ""} />
+            : id ? <p className={css.none}>{all ? "This entry is no longer here." : "Can’t reach the hub, so this entry can’t be shown."}</p>
+            : brief ? <BriefPage {...news} onEntry={(e) => onOpen({ board: "needs", entry: e, listed: true, brief: true })} />
+            : <ListPage board={open.board} records={records} agents={agents} onOpen={(e) => onOpen({ board: open.board, entry: e, listed: true })} />}
+        </Leaves>
+      </article>
+    </dialog>
+  );
+}

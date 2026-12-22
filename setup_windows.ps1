@@ -57,16 +57,16 @@ if (Get-Command ollama -ErrorAction SilentlyContinue) {
 }
 
 # 4. Build & start containers
-Write-Host "`n[*] Building and starting M.E.R.L.I.N. (Postgres + Backend + The Round Table HUD)..." -ForegroundColor Cyan
+Write-Host "`n[*] Building and starting M.E.R.L.I.N. (Postgres + Backend + dashboard)..." -ForegroundColor Cyan
 docker compose up --build -d
 
 Write-Host "`n==========================================================" -ForegroundColor Green
-Write-Host " M.E.R.L.I.N. & THE ROUND TABLE ARE ONLINE! ($0/month)" -ForegroundColor Green
+Write-Host " M.E.R.L.I.N. IS ONLINE! ($0/month)" -ForegroundColor Green
 Write-Host " Dashboard UI:   http://localhost:3000" -ForegroundColor White
 Write-Host " API & Docs:     http://localhost:8000/docs" -ForegroundColor White
 Write-Host " Auto Inbox:     $(Get-Location)\inbox" -ForegroundColor White
 Write-Host "----------------------------------------------------------" -ForegroundColor DarkGray
-Write-Host " Need ChatGPT Web to push to The Round Table? Run:" -ForegroundColor Yellow
+Write-Host " Need ChatGPT Web to push to M.E.R.L.I.N.? Run:" -ForegroundColor Yellow
 Write-Host "   docker compose --profile tunnel up -d" -ForegroundColor White
 Write-Host "   docker compose logs tunnel" -ForegroundColor White
 Write-Host "==========================================================" -ForegroundColor Green

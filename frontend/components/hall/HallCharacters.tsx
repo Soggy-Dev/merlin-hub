@@ -6,8 +6,11 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import type { AgentInfo } from "../agents";
 import { now, type Live } from "./live";
-import { chime, clink, shimmer, thump, tick, whoosh } from "./sound";
-import { awakeOf, fireMean, mirrors, placeTag, withDraco } from "./stage";
+import { apply, armsOf, chance, hold, JOBS, moveOf, MOVES, PARTS, pastime, pose, receive, settle, type Act, type Mats, type Rig } from "./acts";
+import { articulate } from "./hands";
+import { WING } from "./mail";
+import { propOf } from "./Props";
+import { awakeOf, fireMean, mirrors, placeTag, SEATS, withDraco } from "./stage";
 import { HALL, ORB } from "./view";
 
 export type Agent = string; // an ID from agents.json
@@ -25,21 +28,17 @@ export function placesOf(agents: AgentInfo[]): Place[] {
   });
 }
 
-const PARTS = ["Body", "Head", "Eyes", "ArmL", "ArmR", "Chest", "Mark", "ForeL", "ForeR", "HandL", "HandR", "Scythe", "Staff", "Flag"] as const;
 /** Children ride on their parent's joint: shoulder > elbow > wrist, and the mark sits in the head. */
 const JOINTS = [["Head", "Mark"], ["ArmL", "ForeL"], ["ArmR", "ForeR"], ["ForeL", "HandL"], ["ForeR", "HandR"]] as const;
-export const REACTION = 1.9; // seconds
-type Rig = Partial<Record<(typeof PARTS)[number], THREE.Object3D>>;
-
 function Member({ place, places, index, hot, still, live, onHover, onPick }: { place: Place; places: Place[]; index: number; hot: boolean; still: boolean; live: React.RefObject<Live>; onHover: (a: Agent, over: boolean) => void; onPick: (a: Agent) => void }) {
   const who = place.who;
   const gltf = useLoader(GLTFLoader, who.look.url, withDraco);
   const { size, camera } = useThree(), awake = awakeOf(who.id), played = useRef({ at: -99, step: 0 });
-  const state = useRef({ hot: 0, work: 0, look: new THREE.Vector2(), yaw: 0, pitch: 0 });
+  const state = useRef({ hot: 0, work: 0, job: 0, look: new THREE.Vector2(), yaw: 0, pitch: 0 });
   const tmp = useMemo(() => new THREE.Vector3(), []);
   const angle = THREE.MathUtils.degToRad(place.degrees), side = angle > 0 ? -1 : 1; // the hand on the far side from the viewer is the one raised, so it never crosses the face
 
-  const { root, rig, mats, rest } = useMemo(() => {
+  const { root, rig, mats, rest, arms, prop, does } = useMemo(() => {
     const root = gltf.scene.clone(true); // several agents may share a model
     const own = new Map<THREE.Material, THREE.Material>();
     root.traverse((o) => {
@@ -59,12 +58,13 @@ function Member({ place, places, index, hot, still, live, onHover, onPick }: { p
     const rig: Rig = {};
     for (const p of PARTS) rig[p] = root.getObjectByName(p);
     root.updateMatrixWorld(true);
+    const left = articulate(rig.HandL), right = articulate(rig.HandR);
     (rig.Head ?? rig.Body)!.attach(rig.Eyes ?? new THREE.Object3D()); // eyes and arms ride along
     if (!rig.Head) for (const a of [rig.ArmL, rig.ArmR]) a && rig.Body!.attach(a);
     for (const [up, down] of JOINTS) if (rig[up] && rig[down]) rig[up].attach(rig[down]);
     // the raised hand is lit on its own, so it needs its own material
     rig[side < 0 ? "HandL" : "HandR"]?.traverse((o) => { const mesh = o as THREE.Mesh; if (mesh.isMesh && (mesh.material as THREE.Material).name !== "raised") { mesh.material = (mesh.material as THREE.Material).clone(); (mesh.material as THREE.Material).name = "raised"; } });
-    const mats: { m: THREE.MeshStandardMaterial; glow: THREE.Color; power: number }[] = [];
+    const mats: Mats = [];
     root.traverse((o) => {
       const mesh = o as THREE.Mesh;
       if (!mesh.isMesh) return;
@@ -78,7 +78,8 @@ function Member({ place, places, index, hot, still, live, onHover, onPick }: { p
       appear(m, awake); mats.push({ m, glow: m.emissive.clone(), power: m.emissiveIntensity });
     });
     const rest = new Map(Object.values(rig).filter(Boolean).map((o) => [o!, o!.position.clone()]));
-    return { root, rig, mats, rest };
+    const does = moveOf(who.look.move, rig), prop = who.chair === undefined ? null : propOf(does);
+    return { root, rig, mats, rest, arms: armsOf(rig, rest, left, right), prop, does };
   }, [gltf, who, side, awake]);
 
   useFrame((s, dt) => {
@@ -113,7 +114,20 @@ function Member({ place, places, index, hot, still, live, onHover, onPick }: { p
       st.yaw += (THREE.MathUtils.clamp(goal, -1.5, 1.5) - st.yaw) * k;
       st.pitch += (THREE.MathUtils.clamp(-Math.atan2(tmp.y, Math.hypot(tmp.x, tmp.z)), -0.5, 0.3) - st.pitch) * k;
     }
-    if (rig.Chest) { pose(rig, rest, st, live.current.thanks[who.id], t, still, mats, side); perform(poke); placeLabel(); return; }
+    // Their job while an entry of theirs is on the table, and now and then without one; in between, a small thing or nothing.
+    const wing = still ? null : live.current.wing?.who === who.id ? live.current.wing : null, own = still || st.hot > 0.5 || poke < 5 || live.current.gaze ? null : pastime(does, index, s.clock.elapsedTime);
+    const job = still ? st.work : wing ? 0 : Math.max(st.work, own?.job ?? 0); st.job += (job - st.job) * (still ? 1 : 1 - Math.exp(-dt * 7));
+    const act: Act = { rig, rest, root, mats, arms, t };
+    if (prop) { prop.group.visible = true; prop.tick(st.job, poke, s.clock.elapsedTime); prop.group.visible &&= awake.value > 0.6; }
+    if (arms) settle(arms);
+    for (const o of [rig.Scythe, rig.Staff, rig.Flag]) if (o) { o.position.copy(rest.get(o)!); o.quaternion.identity(); }
+    if (rig.Chest) {
+      pose(act, st, now() - (live.current.thanks[who.id] ?? -99), still, side);
+      if (st.job > 0.002) JOBS[does](act, st.job, s.clock.elapsedTime);
+      if (own?.idle) own.idle(act, own.u, t);
+      if (wing && wing.t < WING.end) receive(act, wing.t);
+      perform(act, poke); if (arms) apply(arms); placeLabel(); return;
+    }
     const { Body, Head, Eyes, ArmL, ArmR } = rig;
     const at = (o: THREE.Object3D) => rest.get(o)!, eyeAt = Eyes ? at(Eyes) : tmp;
     const breath = Math.sin(t * 1.5);
@@ -135,10 +149,12 @@ function Member({ place, places, index, hot, still, live, onHover, onPick }: { p
     if (Eyes) Eyes.scale.y = still ? 1 : 1 - 0.93 * Math.max(hold(t % 4.6, 4.2, 4.26, 4.29, 4.38), Math.floor(t / 4.6) % 3 === 1 ? hold(t % 4.6, 4.42, 4.47, 4.5, 4.58) : 0);
     for (const [o, k] of [[ArmL, -1], [ArmR, 1]] as const) {
       if (!o) continue;
-      o.rotation.x = Math.sin(t * 0.8 + k) * 0.02 - st.work * Math.max(0, Math.sin(t * 11 + k * 1.6)) * 0.10 - (k > 0 ? 0.55 * st.hot * (0.8 + 0.2 * Math.sin(t * 9)) : 0); // a wave
-      o.rotation.z = Math.sin(t * 0.6 + k * 2) * 0.015;
+      o.rotation.x = Math.sin(t * 0.8 + k) * 0.02 - (k > 0 ? 0.55 * st.hot * (0.8 + 0.2 * Math.sin(t * 9)) : 0); // a wave
+      o.rotation.z = Math.sin(t * 0.6 + k * 2) * 0.015; o.rotation.y = 0;
     }
-    perform(poke);
+    if (st.job > 0.002) JOBS[does](act, st.job, s.clock.elapsedTime);
+    if (own?.idle) own.idle(act, own.u, t);
+    perform(act, poke);
     placeLabel();
   });
 
@@ -149,21 +165,22 @@ function Member({ place, places, index, hot, still, live, onHover, onPick }: { p
   }
 
   /** What they do when they are clicked. */
-  function perform(p: number) {
-    const seat = root.parent!, seen = played.current, at = live.current.poke[who.id] ?? -99, does = moveFor(who.look.move, rig);
+  function perform(act: Act, p: number) {
+    const seat = root.parent!, seen = played.current, at = live.current.poke[who.id] ?? -99, move = MOVES[does];
     if (seen.at !== at) { seen.at = at; seen.step = 0; }
-    if (p > does.seconds) { if (seen.step >= 0) { seen.step = -1; for (const o of [rig.Scythe, rig.Staff, rig.Flag]) if (o) { o.position.copy(rest.get(o)!); o.rotation.set(0, 0, 0); } root.position.set(0, 0, 0); root.rotation.set(0, 0, 0); } return; }
-    does.move(rig, rest, root, p, mats);
-    while (seen.step < does.cues.length && p >= does.cues[seen.step][0]) {
-      const [, act, from] = does.cues[seen.step++];
-      act?.();
-      if (from) live.current.spark = { at: now(), pos: tmp3.set(...from).applyMatrix4(seat.matrixWorld).clone(), hue: who.color, wide: does.wide ?? 1 };
+    if (p > move.seconds) { if (seen.step >= 0) { seen.step = -1; root.position.set(0, 0, 0); root.rotation.set(0, 0, 0); } return; }
+    move.move(act, p);
+    while (seen.step < move.cues.length && p >= move.cues[seen.step][0]) {
+      const [, sound, from] = move.cues[seen.step++];
+      sound?.();
+      if (from) live.current.spark = { at: now(), pos: tmp3.set(...from).applyMatrix4(seat.matrixWorld).clone(), hue: who.color, wide: move.wide ?? 1, kind: KINDS[does] ?? 0 };
     }
   }
 
   const r = place.radius;
   return (
     <group
+      ref={(o) => { if (o) SEATS.set(who.id, o); else SEATS.delete(who.id); }}
       position={[r * Math.sin(angle), 0, -HALL.tableDistance - r * Math.cos(angle)]}
       rotation={[0, -angle, 0]}
       onPointerOver={(e) => { e.stopPropagation(); onHover(who.id, true); }}
@@ -172,12 +189,14 @@ function Member({ place, places, index, hot, still, live, onHover, onPick }: { p
       onClick={(e) => { e.stopPropagation(); onPick(who.id); }}
     >
       <primitive object={root} />
+      {prop && <primitive object={prop.group} />}
     </group>
   );
 }
+/** Everyone's sparks are their own; the numbers are the branches of BURST_VERT. */
+const KINDS: Record<string, number> = { nod: 0, scythe: 1, typing: 2, hops: 3, hammer: 4, staff: 5, float: 6 };
 const tmp2 = new THREE.Vector2(), tmp3 = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0), seenAt = new THREE.Vector3();
 
-const chance = (n: number) => { const v = Math.sin(n * 127.1 + 11.7) * 43758.5453; return v - Math.floor(v); };
 /** What someone at the table is looking at right now. The two who sit together choose at the same moment, so now and then they turn to each other. */
 function attention(me: Place, places: Place[], t: number, event: THREE.Vector3 | null, viewer: THREE.Vector3): THREE.Vector3 {
   if (event) return event;
@@ -226,38 +245,6 @@ function clothe(m: THREE.MeshStandardMaterial, edge: number) {
   m.customProgramCacheKey = () => `cloth-${m.name}`;
 }
 
-const ease = (x: number) => { const v = Math.min(1, Math.max(0, x)); return v * v * (3 - 2 * v); };
-/** 0 to 1 and back to 0 between a and d, holding from b to c. */
-const hold = (x: number, a: number, b: number, c: number, d: number) => ease((x - a) / (b - a)) * (1 - ease((x - c) / (d - c)));
-
-type Mats = { m: THREE.MeshStandardMaterial; glow: THREE.Color; power: number }[];
-/** Moves rigid parts about their joints. Nothing is ever scaled or bent, and the palms stay on the table unless a hand is raised. */
-function pose(rig: Rig, rest: Map<THREE.Object3D, THREE.Vector3>, st: { hot: number; work: number; look: THREE.Vector2; yaw: number; pitch: number }, thanked: number | undefined, t: number, still: boolean, mats: Mats, side: 1 | -1) {
-  const since = performance.now() / 1000 - (thanked ?? -99), r = still || since > REACTION ? 9 : since / REACTION;
-  const raise = hold(r, 0, 0.24, 0.62, 1), nod = hold(r, 0.2, 0.34, 0.4, 0.56) + 0.55 * hold(r, 0.52, 0.62, 0.66, 0.8), flare = hold(r, 0, 0.12, 0.45, 1);
-  const breath = still ? 0 : Math.sin(t * 1.25);
-  const { Body, Chest, Head } = rig;
-  const [Arm, Fore, Hand, Rest] = side > 0 ? [rig.ArmR!, rig.ForeR!, rig.HandR!, rig.HandL!] : [rig.ArmL!, rig.ForeL!, rig.HandL!, rig.HandR!];
-  const at = (o: THREE.Object3D) => rest.get(o)!;
-  Body!.rotation.z = 0;
-  Chest!.position.y = at(Chest!).y + breath * 0.008;
-  Chest!.rotation.set(-breath * 0.012, THREE.MathUtils.clamp(st.yaw * 0.16, -0.16, 0.16), 0); // the shoulders follow the head a little
-  Head!.position.y = at(Head!).y + breath * 0.011;
-  Head!.rotation.set(-0.01 + st.pitch * 0.55 - st.look.y * 0.05 - 0.05 * st.hot + 0.19 * nod + (still ? 0 : 0.018 * Math.sin(t * 0.53)), THREE.MathUtils.clamp(st.yaw * 0.88 + st.look.x * 0.05, -1.12, 1.12), 0.05 * st.hot + (still ? 0 : 0.014 * Math.sin(t * 0.41)));
-  // A blink: the light in the mark closes for a moment, sometimes twice.
-  const b = (t % 5.3), shut = still ? 0 : Math.max(hold(b, 4.6, 4.67, 4.70, 4.80), Math.floor(t / 5.3) % 3 === 1 ? hold(b, 4.88, 4.94, 4.97, 5.06) : 0);
-  for (const { m, power } of mats) if (m.name === "mark") m.emissiveIntensity = power * (0.95 + 0.06 * Math.sin(t * 1.4) + 0.4 * st.hot + 0.9 * flare + st.work * (0.35 + 0.25 * Math.sin(t * 4))) * (1 - 0.93 * shut);
-  // The raised palm faces away from the candles, so it borrows some light from the orb it is greeting.
-  for (const { m } of mats) if (m.name === "raised") { m.emissive.r += 0.10 * raise; m.emissive.g += 0.062 * raise; m.emissive.b += 0.034 * raise; };
-  // One hand is raised to say "that one is mine"; while the entry is read, the other taps now and then.
-  Arm.rotation.set(-0.20 * raise, 0, side * 0.16 * raise);
-  Fore.rotation.set(-0.58 * raise, side * 0.16 * raise, 0);
-  Hand.rotation.set(-0.50 * raise, 0, still ? 0 : 0.10 * raise * Math.sin(since * 9));
-  const tap = still ? 0 : Math.max(0, Math.sin(t * 8)) * ease(Math.sin(t * 0.9) * 2 - 0.6) * (0.35 * st.work);
-  for (const o of side > 0 ? [rig.ArmL!, rig.ForeL!] : [rig.ArmR!, rig.ForeR!]) o.rotation.set(0, 0, 0);
-  Rest.rotation.set(-0.22 * tap, 0, 0);
-}
-
 /** They come into being from the feet up, along a glowing edge. */
 function appear(m: THREE.MeshStandardMaterial, awake: { value: number }) {
   const before = m.onBeforeCompile, key = m.customProgramCacheKey;
@@ -276,45 +263,6 @@ function appear(m: THREE.MeshStandardMaterial, awake: { value: number }) {
   };
   m.customProgramCacheKey = () => `${key.call(m)}-appears`;
 }
-
-type Mover = { needs: (typeof PARTS)[number][]; seconds: number; wide?: number; cues: [number, (() => void) | null, ([number, number, number])?][]; move: (rig: Rig, rest: Map<THREE.Object3D, THREE.Vector3>, root: THREE.Object3D, t: number, mats: Mats) => void };
-const arc = (t: number, a: number, b: number) => (t > a && t < b ? Math.sin(((t - a) / (b - a)) * Math.PI) : 0);
-const lift = (rig: Rig, side: "L" | "R", k: number, out = 0.3) => { const s = side === "R" ? 1 : -1; rig[`Arm${side}`]!.rotation.x -= 0.55 * k; rig[`Arm${side}`]!.rotation.z += s * out * k; rig[`Fore${side}`]!.rotation.x -= 0.85 * k; };
-/** What a character can do when it is clicked, by the name its look gives. Added on top of whatever it is doing. */
-const MOVES: Record<string, Mover> = {
-  // The scythe rises, spins once and is grounded with a thump.
-  scythe: { needs: ["Scythe", "ArmL", "ForeL", "Head"], seconds: 2.3, wide: 1.2, cues: [[0.15, () => whoosh(0.8)], [1.28, () => thump(), [-0.57, 0.1, 0.1]]], move: (rig, rest, _r, t) => {
-    const o = rig.Scythe!, at = rest.get(o)!, up = ease(t / 0.7) * (1 - Math.min(1, Math.max(0, (t - 1.05) / 0.23)) ** 2), ring = t > 1.28 ? Math.exp(-(t - 1.28) * 6) * Math.sin((t - 1.28) * 40) : 0;
-    o.position.set(at.x - 0.06 * up, at.y + 0.52 * up, at.z + 0.1 * up); o.rotation.set(0, ease((t - 0.3) / 0.85) * Math.PI * 2, ring * 0.035 + 0.12 * up);
-    lift(rig, "L", 0.75 * up, 0.5); rig.Head!.rotation.x += -0.16 * up + 0.22 * arc(t, 1.24, 1.9); } },
-  // A burst of typing on the table, and the prompt on the face blinks.
-  typing: { needs: ["ArmR", "ForeL", "ForeR", "HandL", "HandR", "Head"], seconds: 2.2, cues: [[0.1, tick], [0.24, tick], [0.35, tick], [0.5, tick], [0.62, tick], [0.74, tick], [0.9, tick], [1.02, tick], [1.14, tick], [1.55, () => { thump(); chime(); }, [0, 1.0, 0.75]]], move: (rig, _s, _r, t, mats) => {
-    const on = 1 - ease((t - 1.15) / 0.12); for (const [s, k] of [["L", 0], ["R", 1.9]] as const) { rig[`Hand${s}`]!.rotation.x -= on * 0.30 * Math.max(0, Math.sin(t * 27 + k)); rig[`Fore${s}`]!.rotation.x -= on * 0.06 * Math.max(0, Math.sin(t * 27 + k)); }
-    lift(rig, "R", 0.8 * arc(t, 1.18, 1.62), 0.1); rig.Head!.rotation.x += 0.12 * on + 0.1 * arc(t, 1.5, 2.1);
-    for (const { m } of mats) if (m.name === "mark" && t < 1.5) m.emissiveIntensity *= Math.sin(t * 20) > -0.2 ? 1.5 : 0.15; } },
-  // Two happy hops with a spin, and both arms up.
-  hops: { needs: ["Body", "ArmL", "ArmR"], seconds: 1.9, cues: [[0.02, () => whoosh(0.4)], [0.5, () => thump()], [1.22, () => { thump(); shimmer(); }, [0, 0.95, 0.5]]], move: (rig, rest, _r, t) => {
-    const b = rig.Body!, hop = arc(t, 0.05, 0.5) * 0.2 + arc(t, 0.58, 1.22) * 0.42, land = Math.exp(-Math.max(0, t - 0.5) * 14) * (t > 0.5 && t < 0.58 ? 1 : 0) + (t > 1.22 ? Math.exp(-(t - 1.22) * 9) : 0);
-    b.position.y = rest.get(b)!.y + hop; b.rotation.y += ease((t - 0.58) / 0.62) * Math.PI * 2; b.scale.y *= 1 - 0.13 * land; b.scale.x *= 1 + 0.07 * land;
-    for (const [o, k] of [[rig.ArmL!, -1], [rig.ArmR!, 1]] as const) o.rotation.z += k * (1.0 * arc(t, 0.05, 1.3) + 0.25 * arc(t, 0, 1.9) * Math.sin(t * 22)); } },
-  // Three blows of the hammer, each with a spark.
-  hammer: { needs: ["Body", "ArmL", "ArmR"], seconds: 2.1, wide: 0.7, cues: [[0.38, clink, [0.5, 0.95, 0.45]], [0.86, clink, [0.5, 0.95, 0.45]], [1.40, () => { clink(); thump(); }, [0.5, 0.95, 0.45]]], move: (rig, rest, _r, t) => {
-    const blow = (at: number, big: number) => (t < at ? ease((t - at + 0.36) / 0.24) * (1 - Math.min(1, Math.max(0, (t - at + 0.09) / 0.09)) ** 2) : 0) * big, up = blow(0.38, 0.9) + blow(0.86, 0.9) + blow(1.4, 1.35), hit = [0.38, 0.86, 1.4].reduce((a, k) => a + (t > k ? Math.exp(-(t - k) * 13) : 0), 0);
-    rig.ArmR!.rotation.x -= 1.25 * up - 0.28 * hit; rig.Body!.rotation.x -= 0.10 * up - 0.10 * hit; rig.Body!.position.y = rest.get(rig.Body!)!.y - 0.02 * hit; rig.ArmL!.rotation.z -= 0.25 * up; } },
-  // The staff is raised and its star flares.
-  staff: { needs: ["Staff", "ArmR", "ForeR", "Head"], seconds: 2.4, wide: 1.1, cues: [[0.1, shimmer], [0.75, chime, [0.62, 2.35, 0.12]]], move: (rig, rest, _r, t, mats) => {
-    const o = rig.Staff!, at = rest.get(o)!, up = ease(t / 0.6) * (1 - ease((t - 1.6) / 0.6)); o.position.set(at.x, at.y + 0.26 * up, at.z + 0.06 * up); o.rotation.set(0.05 * up, ease((t - 0.2) / 1.5) * Math.PI * 2, 0);
-    lift(rig, "R", 0.75 * up, 0.5); rig.Head!.rotation.x -= 0.2 * up; for (const { m } of mats) if (m.name === "star" || m.name === "mark") m.emissiveIntensity *= 1 + 2.4 * arc(t, 0.5, 1.9); } },
-  // Low gravity: up from the chair, a slow roll of the shoulders, and down again.
-  float: { needs: ["ArmL", "ForeL", "ArmR", "ForeR", "Head"], seconds: 3.6, wide: 0.8, cues: [[0.05, () => whoosh(1.4), [0, 0.6, 0.1]], [3.05, () => thump()]], move: (rig, rest, root, t) => {
-    const up = ease(t / 1.3) * (1 - ease((t - 2.1) / 1.0)); root.position.y = 0.46 * up; root.rotation.set(-0.09 * up, 0.18 * Math.sin(t * 1.7) * up, 0.10 * Math.sin(t * 2.1) * up);
-    lift(rig, "L", 0.55 * up + 0.10 * up * Math.sin(t * 2.4), 0.9); lift(rig, "R", 0.55 * up + 0.10 * up * Math.sin(t * 2.4 + 1.4), 0.9); rig.Head!.rotation.x -= 0.14 * up;
-    const o = rig.Flag; if (o) { o.position.y = rest.get(o)!.y - 0.46 * up; o.rotation.z = 0.05 * Math.sin(t * 5) * up; } } },
-  nod: { needs: [], seconds: 1.8, cues: [[0.3, chime, [0, 1.5, 0.35]]], move: (rig, _s, _r, t, mats) => { const k = arc(t, 0, 1.8); if (rig.ArmR) rig.ArmR.rotation.x -= 1.0 * k; if (rig.Head) rig.Head.rotation.x += 0.3 * arc(t, 0.3, 1.2); for (const { m } of mats) if (m.name === "tintglow") m.emissiveIntensity *= 1 + 2 * k; } },
-};
-
-/** A move whose parts the model does not have becomes a nod. */
-const moveFor = (name: string | undefined, rig: Rig) => { const m = MOVES[name ?? "nod"]; return m && m.needs.every((p) => rig[p]) ? m : MOVES.nod; };
 
 export default function HallCharacters({ agents, hot, still, live, onHover, onPick }: { agents: AgentInfo[]; hot: Agent | null; still: boolean; live: React.RefObject<Live>; onHover: (a: Agent, over: boolean) => void; onPick: (a: Agent) => void }) {
   const places = useMemo(() => placesOf(agents), [agents]);

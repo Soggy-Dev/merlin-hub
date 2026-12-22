@@ -1,63 +1,48 @@
 "use client";
 
-import { useFrame, useLoader, useThree } from "@react-three/fiber";
+import { useFrame, useThree } from "@react-three/fiber";
 import { useMemo, useRef } from "react";
 import * as THREE from "three";
-import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { hold } from "./acts";
+import { makeLetter, type Letter } from "./Letter";
 import { LAMP } from "./Lights";
 import { now, type Live } from "./live";
+import { CATCH, DOOR, DOORWAY, FROM, OPEN_AT, ravenAt, READ, RHYTHM, soft, span, WING, type Catch } from "./mail";
 import Shader from "./Shader";
-import { BLOOM_FRAG, BLOOM_VERT, GLASS_VERT, HAZE_FRAG, HAZE_VERT, SHADE_FRAG, SHOCK_FRAG, SPILL_FRAG, TRAIL_FRAG, TRAIL_VERT, WHITE_FRAG } from "./shaders";
-import { chime, knock, shimmer, slam, slap, whoosh } from "./sound";
-import { mirrors, withDraco } from "./stage";
-import { HALL, ORB } from "./view";
+import { BLOOM_FRAG, BLOOM_VERT, GLASS_VERT, HAZE_FRAG, HAZE_VERT, SHOCK_FRAG, SPILL_FRAG, TRAIL_FRAG, TRAIL_VERT, WHITE_FRAG } from "./shaders";
+import { chime, shimmer, slap, thump, whoosh } from "./sound";
+import { mirrors, SEATS } from "./stage";
+import { ORB } from "./view";
 
 /** The doorway, in the middle of the wall's thickness, and the leaf, which hangs on the hall's side of the wall: an arched door cannot turn inside its own arch. */
-const X = -(HALL.halfWidth + 0.35), Z = -(HALL.firstPier + HALL.bay * (HALL.doorBay + 0.5)), LEAF = -(HALL.halfWidth - 0.1);
-/** The order of events, in seconds: knock, fling open, toss, slam; the letter hits the floor, flips, flops and slides; a moment later it is picked up and taken to the orb. */
-const KNOCKS = [0.1, 0.42, 0.74], OPEN = 1.1, OPENED = 1.42, TOSS = 1.62, LAND = 2.34, SLAM = 2.12, SLAMMED = 2.46, FLIP = 2.76, FLAT = 3.0, REST = 3.35, LIFT = 4.15, AWAY = 5.35, HIT = 7.5, END = 9.4;
-const HALF_W = 0.28, HALF_H = 0.19, FLOOR = 0.022;
-const span = (t: number, a: number, b: number) => THREE.MathUtils.clamp((t - a) / (b - a), 0, 1);
-const soft = (t: number) => t * t * (3 - 2 * t);
-/** Drawn off the floor gently, unhurried round the orb, then pulled in. */
-const along = (f: number) => 0.5 * f ** 1.5 + 0.5 * f ** 2.4;
-const SEGMENTS = 220, SLICES = 16, MOTES = 110;
+const X = DOORWAY.x, Z = DOORWAY.z, LEAF = DOORWAY.leaf;
+const ASIDE = new THREE.Vector3(-5.3, 1.62, -6.6); // the letter is carried round in front, not through
+const SEGMENTS = 160, SLICES = 16, MOTES = 90;
 const additive = { transparent: true, blending: THREE.AdditiveBlending, depthWrite: false } as const;
-const FROM = new THREE.Vector3(X + 0.02, 1.22, Z + 0.05), FIRST = new THREE.Vector3(-5.0, 0, -7.85), SECOND = new THREE.Vector3(-4.72, 0, -7.45), STOP = new THREE.Vector3(-4.42, 0, -7.02), HELD = new THREE.Vector3(-4.3, 1.25, -6.85);
+/** Thrown: quick from the hand, slower at the top, and drawn in at the end. */
+const along = (f: number) => 0.62 * f + 0.38 * f ** 3.2;
+interface Run { t: number; who: string; raven: boolean; step: number; ink: Letter; path: THREE.CatmullRomCurve3 | null }
 
+/** The post: every letter on one unbroken line, from the doorway (or the raven) by way of a hand to the orb. The times are in mail.ts. */
 export default function Post({ door, live, still }: { door: THREE.Object3D; live: React.RefObject<Live>; still: boolean }) {
-  const gltf = useLoader(GLTFLoader, "/models/letter.glb", withDraco);
   const { gl, camera } = useThree();
-  const leaf = useRef<THREE.Group>(null), letter = useRef<THREE.Group>(null), shade = useRef<THREE.Mesh>(null);
-  const outside = useRef<THREE.Group>(null), wake = useRef<THREE.Mesh>(null), bloom = useRef<THREE.Mesh>(null), shock = useRef<THREE.Mesh>(null), motes = useRef<THREE.Points>(null);
-  const run = useRef({ t: -1, step: 0, from: null as string | null });
-  const v = useMemo(() => ({ gaze: new THREE.Vector3(), q: new THREE.Quaternion(), q2: new THREE.Quaternion(), e: new THREE.Euler(), a: new THREE.Vector3(), b: new THREE.Vector3() }), []);
-  const paper = useMemo(() => {
-    const own: THREE.MeshStandardMaterial[] = [];
-    gltf.scene.traverse((o) => { const m = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined; if (m) { mirrors(m, 2.1); own.push(m); } });
-    return own;
-  }, [gltf]);
-
-  // over the council's heads, in front of whatever they hold, round the orb and in
-  const path = useMemo(() => new THREE.CatmullRomCurve3([
-    HELD.clone(), new THREE.Vector3(-4.25, 2.35, -6.35), new THREE.Vector3(-3.2, 3.7, -5.2), new THREE.Vector3(-1.5, 4.35, -4.25),
-    new THREE.Vector3(0.35, 4.3, -3.95), new THREE.Vector3(1.6, 3.9, -4.5), new THREE.Vector3(1.75, 3.4, -5.35), new THREE.Vector3(0.95, 3.45, -5.75), ORB.clone(),
-  ], false, "centripetal"), []);
-
+  const leaf = useRef<THREE.Group>(null), outside = useRef<THREE.Group>(null), light = useRef<THREE.Mesh>(null), wake = useRef<THREE.Mesh>(null), bloom = useRef<THREE.Mesh>(null), shock = useRef<THREE.Mesh>(null), motes = useRef<THREE.Points>(null);
+  const pool = useMemo(() => [0, 1, 2, 3].map(() => makeLetter(mirrors)), []);
+  const state = useRef({ runs: [] as Run[], open: 0, speed: 0, hit: -99, was: 0 });
+  const v = useMemo(() => ({ gaze: new THREE.Vector3(), q: new THREE.Quaternion(), q2: new THREE.Quaternion(), a: new THREE.Vector3(), b: new THREE.Vector3(), hands: { at: new THREE.Vector3(), face: new THREE.Quaternion(), k: 0, read: 0, toss: 0 } as Catch }), []);
   const ribbon = useMemo(() => {
-    const g = new THREE.BufferGeometry(), p: number[] = [], next: number[] = [], info: number[] = [], index: number[] = [], a = new THREE.Vector3(), b = new THREE.Vector3();
-    for (let i = 0; i <= SEGMENTS; i++) {
-      const u = i / SEGMENTS;
-      path.getPoint(Math.min(u, 0.999), a); path.getPoint(Math.min(u, 0.999) + 0.001, b);
-      for (const side of [-1, 1]) { p.push(a.x, a.y, a.z); next.push(b.x, b.y, b.z); info.push(u, side); }
-      if (i < SEGMENTS) index.push(i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 2, i * 2 + 1, i * 2 + 3);
-    }
-    g.setAttribute("position", new THREE.Float32BufferAttribute(p, 3));
-    g.setAttribute("aNext", new THREE.Float32BufferAttribute(next, 3));
-    g.setAttribute("aInfo", new THREE.Float32BufferAttribute(info, 2));
-    g.setIndex(index);
+    const g = new THREE.BufferGeometry(), n = (SEGMENTS + 1) * 2, info: number[] = [], index: number[] = [];
+    for (let i = 0; i <= SEGMENTS; i++) { info.push(i / SEGMENTS, -1, i / SEGMENTS, 1); if (i < SEGMENTS) index.push(i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 2, i * 2 + 1, i * 2 + 3); }
+    g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(n * 3), 3)); g.setAttribute("aNext", new THREE.BufferAttribute(new Float32Array(n * 3), 3)); g.setAttribute("aInfo", new THREE.Float32BufferAttribute(info, 2)); g.setIndex(index);
     return g;
-  }, [path]);
+  }, []);
+  /** The way from a hand to the orb, and the light it leaves behind. */
+  const aim = (from: THREE.Vector3) => {
+    const to = v.a.subVectors(ORB, from), path = new THREE.CatmullRomCurve3([from.clone(), from.clone().addScaledVector(to, 0.30).add(v.b.set(0, 1.25, 0.55)), from.clone().addScaledVector(to, 0.68).add(v.b.set(0, 1.05, 0.95)), ORB.clone()], false, "centripetal");
+    const p = ribbon.getAttribute("position") as THREE.BufferAttribute, q = ribbon.getAttribute("aNext") as THREE.BufferAttribute;
+    for (let i = 0; i <= SEGMENTS; i++) { const u = Math.min(i / SEGMENTS, 0.998); path.getPoint(u, v.a); path.getPoint(u + 0.002, v.b); for (const s of [0, 1]) { p.setXYZ(i * 2 + s, v.a.x, v.a.y, v.a.z); q.setXYZ(i * 2 + s, v.b.x, v.b.y, v.b.z); } }
+    p.needsUpdate = q.needsUpdate = true; return path;
+  };
 
   const haze = useMemo(() => { // slices of light standing one behind the other, from the doorway into the hall
     const g = new THREE.BufferGeometry(), p: number[] = [], uv: number[] = [], k: number[] = [], index: number[] = [];
@@ -82,126 +67,79 @@ export default function Post({ door, live, still }: { door: THREE.Object3D; live
   const halo = useMemo(() => ({ uPower: { value: 0 }, uSize: { value: 4.6 }, uColor: { value: new THREE.Color(0.86, 0.93, 1) } }), []);
   const spot = useMemo(() => ({ uPower: { value: 0 }, uSize: { value: 0.8 }, uColor: { value: new THREE.Color(1, 0.74, 0.4) } }), []);
   const ring = useMemo(() => ({ uAge: u.uAge, uSize: { value: 3.6 } }), [u]);
-  const dark = useMemo(() => ({ uPower: { value: 0 } }), []);
 
   useFrame((s, dt) => {
-    const r = run.current, L = live.current, d = leaf.current!;
-    if (still) { while (L.letters.length) { const who = L.letters.shift()!; L.thanks[who] = now(); } return; } // reduced motion: the written line says it
-    if (r.t < 0) {
-      if (!L.letters.length) return;
-      r.from = L.letters.shift()!;
-      r.t = 0; r.step = 0;
-      knock(KNOCKS);
-    } else r.t += Math.min(dt, 0.05);
-    const t = r.t, mail = letter.current!;
-    const cue = (n: number, at: number, act: () => void) => { if (r.step === n && t >= at) { r.step++; act(); } };
-    cue(0, TOSS - 0.05, () => whoosh(0.7));
-    cue(1, LAND, () => slap(0.5));
-    cue(2, SLAMMED - 0.02, slam);
-    cue(3, FLAT, () => slap(1));
-    cue(4, LIFT, () => { shimmer(); if (r.from) L.thanks[r.from] = now(); }); // whoever sent it raises a hand, and up it goes
-    cue(5, AWAY, () => whoosh(1.9));
-    cue(6, HIT, () => { L.burstAt = L.gulpAt = now(); chime(); });
+    const S = state.current, L = live.current, step = Math.min(dt, 0.05);
+    if (still) { while (L.letters.length) L.thanks[L.letters.shift()!.who] = now(); return; } // reduced motion: the written line says it
+    // The next letter leaves the door in rhythm, while the last one is still in the air; the raven carries one at a time.
+    const next = L.letters.findIndex((l) => (l.raven ? !S.runs.some((r) => r.raven) : S.runs.every((r) => r.raven || r.t >= RHYTHM)));
+    if (next >= 0 && S.runs.length < pool.length) { const [l] = L.letters.splice(next, 1); S.runs.push({ t: -step, ...l, step: 0, ink: pool.find((p) => S.runs.every((r) => r.ink !== p))!, path: null }); }
+    if (!S.runs.length && S.open < 0.001 && S.was <= 0) return;
+    let glow = 0, want = 0, lead: Run | null = null, seen: Run | null = null, busy: Run | null = null, heat = 0, fly = 0;
 
-    /* the door */
-    let shake = 0;
-    for (const k of KNOCKS) if (t > k) shake += Math.exp(-(t - k) * 16) * Math.sin((t - k) * 70);
-    if (t > SLAMMED) shake += 2.6 * Math.exp(-(t - SLAMMED) * 11) * Math.sin((t - SLAMMED) * 62);
-    const swing = span(t, OPEN, OPENED), over = 1 + 0.07 * Math.sin(swing * Math.PI) * swing;
-    const open = t < SLAM ? (1 - (1 - swing) ** 2.6) * over : 1 - span(t, SLAM, SLAMMED) ** 2.4; // flung open; slammed, faster and faster
-    d.rotation.y = Math.PI / 2 + Math.max(0, open * 1.46 + shake * 0.010 * (open > 0.02 ? 1 : 0));
-    d.position.x = LEAF + Math.abs(shake) * 0.007;
-    const lit = soft(Math.min(open * 1.25, 1)), surge = 1 + 0.45 * Math.exp(-Math.abs(t - TOSS) * 5);
-    u.uOpen.value = lit * surge;
-    u.uTime.value = s.clock.elapsedTime;
-    halo.uPower.value = lit * surge * 0.46;
-    LAMP.day!.intensity = lit * surge * 30;
-    outside.current!.visible = open > 0.002;
-
-    /* the letter */
-    const f = span(t, AWAY, HIT), e = along(f), flying = t >= AWAY && t < HIT;
-    mail.visible = t > TOSS && t < HIT;
-    let height = 0;
-    if (t < AWAY) {
-      // Lying flat it faces up with its top away from the viewer. tip turns it about its own long edge, roll about the short one.
-      let tip = 0, roll = 0, turn = 0;
-      if (t < LAND) { const k = span(t, TOSS, LAND); mail.position.lerpVectors(FROM, FIRST, k); height = FROM.y * (1 - k * k) + 0.55 * 4 * k * (1 - k) * 0.5; tip = 0.95 + (1 - k) * 6.6; roll = 0.5 * (1 - k); turn = -2.6 + 1.9 * k; }
-      else if (t < FLIP) { const k = span(t, LAND, FLIP); mail.position.lerpVectors(FIRST, SECOND, k); height = 0.30 * 4 * k * (1 - k); tip = 0.95 - 1.75 * k; roll = 0.35 * Math.sin(k * Math.PI); turn = -0.7 + 0.75 * k; }
-      else { // stands on its edge for a blink, then flops over flat and skids to a stop
-        const k = span(t, FLIP, FLAT), slide = 1 - (1 - span(t, FLIP, REST)) ** 2.4; mail.position.lerpVectors(SECOND, STOP, slide);
-        tip = -0.80 * (1 - k ** 2.2) - 0.10 * Math.sin(span(t, FLAT, FLAT + 0.16) * Math.PI); turn = 0.05 + 0.33 * slide;
-      }
-      v.q.setFromEuler(v.e.set(-Math.PI / 2 + tip, 0, 0)).premultiply(v.q2.setFromAxisAngle(UP, turn));
-      v.q.multiply(v.q2.setFromAxisAngle(LONG, roll));
-      const up = span(t, LIFT, AWAY), rise = soft(up);
-      if (up > 0) { // the light takes hold: it trembles, comes loose, and turns to show its seal
-        const grip = 1 - span(up, 0.25, 0.6);
-        v.q2.copy(camera.quaternion); mail.quaternion.slerpQuaternions(v.q, v.q2, soft(span(up, 0.12, 0.95)));
-        mail.rotateZ(Math.sin(t * 41) * 0.035 * grip * span(up, 0, 0.1));
-        mail.position.lerpVectors(STOP, HELD, rise); height = HELD.y * rise;
-      } else mail.quaternion.copy(v.q);
-      // However it is turned, its lowest corner stays above the floor.
-      v.a.set(HALF_W, 0, 0).applyQuaternion(mail.quaternion); v.b.set(0, HALF_H, 0).applyQuaternion(mail.quaternion);
-      mail.position.y = Math.max(height, FLOOR + Math.abs(v.a.y) + Math.abs(v.b.y));
-      mail.scale.setScalar(1);
-    } else if (flying) {
-      path.getPoint(e, mail.position);
-      const near = span(e, 0.86, 1);
-      mail.quaternion.copy(camera.quaternion); // its seal stays towards the viewer while it banks and flutters
-      const ease = Math.min(1, f * 5);
-      mail.rotateZ(Math.sin(f * 8.5) * 0.32 * ease + near * near * 5);
-      mail.rotateY(Math.sin(f * 11) * 0.45 * ease);
-      mail.rotateX(Math.sin(f * 9.2) * 0.2 * ease);
-      mail.scale.setScalar(1 - 0.84 * near ** 1.6);
-    }
-    const low = t > TOSS && t < AWAY ? mail.position.y : 9;
-    dark.uPower.value = 0.62 * Math.max(0, 1 - low / 0.9);
-    shade.current!.visible = dark.uPower.value > 0.01;
-    if (shade.current!.visible) { shade.current!.position.set(mail.position.x, 0.012, mail.position.z); shade.current!.scale.setScalar(1 + low * 1.3); }
-
-    const held = soft(span(t, LIFT, LIFT + 0.6)), hot = t < HIT ? held * (0.55 + 0.45 * span(e, 0.6, 1)) : 0;
-    bloom.current!.visible = hot > 0;
-    if (hot > 0) bloom.current!.position.copy(mail.position);
-    spot.uPower.value = hot * 0.8;
-    LAMP.letter!.position.copy(t < HIT ? mail.position : ORB); LAMP.letter!.position.y += t < HIT ? 0.12 : 0;
-    LAMP.letter!.intensity = t < HIT ? hot * 12 : 34 * Math.exp(-(t - HIT) * 3.4); // the orb answers with a flash of its own
-    for (const m of paper) { m.emissive.copy(m.color); m.emissiveIntensity = 0.13 + 0.2 * held + 0.5 * span(e, 0.7, 1); }
-
-    gl.getDrawingBufferSize(u.uRes.value);
-    wake.current!.visible = t > AWAY && t < HIT + 0.9;
-    u.uHead.value = e + Math.max(0, t - HIT) * 0.5; // the ribbon keeps running into the orb after the letter has gone in
-
-    /* motes: thrown up where it lands, spiralling round it as it is lifted, strewn behind it on the way */
-    const p = dust.getAttribute("position") as THREE.BufferAttribute, mat = motes.current!.material as THREE.PointsMaterial;
-    motes.current!.visible = t > LAND && t < HIT + 0.7;
-    if (motes.current!.visible) {
-      const puff = t < LIFT;
-      for (let i = 0; i < MOTES; i++) {
-        const a = i * 2.39996, w = (i * 0.618) % 1;
-        if (puff) { const age = t - (i % 2 ? FLAT : LAND), at = i % 2 ? STOP : FIRST; if (age < 0) p.setXYZ(i, 0, -50, 0); else { const out = 0.26 + (0.18 + 0.5 * w) * (1 - Math.exp(-age * 2.6)); p.setXYZ(i, at.x + Math.cos(a) * out, 0.03 + (0.05 + 0.16 * w) * (1 - Math.exp(-age * 3)), at.z + Math.sin(a) * out); } }
-        else if (t < AWAY) { const k = (w + (t - LIFT) * 0.62) % 1, out = 0.52 * (1 - 0.55 * k); p.setXYZ(i, STOP.x + (mail.position.x - STOP.x) * k + Math.cos(a + t * 3.4) * out, 0.02 + (mail.position.y + 0.35) * k, STOP.z + (mail.position.z - STOP.z) * k + Math.sin(a + t * 3.4) * out); }
-        else {
-          const lag = (i / MOTES) * 0.55, back = u.uHead.value - lag;
-          if (back <= 0.0 || back >= 1) { p.setXYZ(i, 0, -50, 0); continue; }
-          path.getPoint(back, v.a);
-          const w2 = 0.03 + lag * 0.5;
-          p.setXYZ(i, v.a.x + Math.sin(i * 12.9 + t) * w2, v.a.y + Math.sin(i * 78.2) * w2 - lag * 0.35, v.a.z + Math.cos(i * 37.7) * w2);
+    for (const r of S.runs) {
+      r.t += step;
+      const t = r.t, W = r.raven, T = W ? WING : DOOR, { group: g, u: ink } = r.ink, cue = (n: number, at: number, act: () => void) => { if (r.step === n && t >= at) { r.step++; act(); } };
+      ink.uTime.value = s.clock.elapsedTime;
+      if (W) { cue(0, 0.05, () => whoosh(1.6)); cue(1, WING.taken, () => { slap(0.4); L.thanks[r.who] = now(); }); cue(2, WING.home, () => whoosh(0.9)); cue(3, WING.toss - 0.05, () => { r.path = aim(g.position); whoosh(1.3); }); cue(4, WING.hit, () => land(r)); }
+      else { cue(0, 0, shimmer); cue(1, DOOR.pop, () => whoosh(0.6)); cue(2, DOOR.caught, () => { slap(0.5); L.thanks[r.who] = now(); }); cue(3, DOOR.toss, () => { r.path = aim(g.position); whoosh(1.2); }); cue(4, DOOR.hit, () => land(r)); }
+      if (!W) { glow = Math.max(glow, hold(t, 0, DOOR.open + 0.1, DOOR.caught - 0.3, DOOR.caught + 0.5)); if (t > (S.open > 0.3 ? 0 : DOOR.open) && t < DOOR.caught - 0.15) want = 1; }
+      v.q2.copy(camera.quaternion);
+      const flying = !!r.path && t < T.hit; g.visible = t < T.hit && (W || t > DOOR.pop);
+      if (flying) {
+        const f = span(t, T.toss, T.hit), e = along(f), k = Math.min(1, f * 6); r.path!.getPoint(e, g.position);
+        g.quaternion.slerpQuaternions(g.quaternion, v.q2, 0.2); g.rotateZ(Math.sin(f * 9) * 0.10 * k); g.rotateY(Math.sin(f * 11) * 0.12 * k); g.rotateX(Math.sin(f * 9.2) * 0.07 * k);
+        ink.uFlutter.value = 0.4 + 0.6 * k; ink.uCurl.value = soft(span(e, 0.66, 0.93)); ink.uHeat.value = soft(span(e, 0.78, 0.995)); g.scale.setScalar((W ? 0.8 : 1) * (1 - 0.45 * span(e, 0.86, 1)));
+        fly = Math.max(fly, 0.35 + 0.65 * span(e, 0.5, 1)); lead = r; u.uHead.value = e;
+      } else if (W) {
+        const seat = SEATS.get(r.who);
+        if (seat && t < T.hit) { // rolled up under the bird, then in a hand, opened, and read
+          const k = soft(span(t, WING.taken - 0.05, WING.read)); ravenAt(Math.min(t, WING.land), seat, v.a); v.a.y -= 0.02; seat.localToWorld(v.b.copy(OPEN_AT)); g.position.lerpVectors(v.a, v.b, k); g.position.y += 0.012 * Math.sin(t * 4) * k;
+          seat.getWorldQuaternion(v.q); if (t < WING.taken) g.quaternion.slerp(v.q, 0.15); else { g.quaternion.slerpQuaternions(v.q, v.q2, 0.25); g.rotateX(-0.28 * k); }
+          ink.uCurl.value = 1 - soft(span(t, WING.taken + 0.02, WING.read + 0.15)); ink.uFlutter.value = 0.15; ink.uHeat.value = 0; g.scale.setScalar(0.52 + 0.28 * k);
         }
+      } else if (t > DOOR.pop) {
+        const k = span(t, DOOR.pop, DOOR.caught), carry = soft(span(t, DOOR.caught - 0.05, DOOR.turned)), back = hold(t, DOOR.toss - 0.30, DOOR.toss - 0.10, DOOR.toss - 0.08, DOOR.toss + 0.02);
+        if (k < 1) { g.position.lerpVectors(FROM, CATCH, 1 - (1 - k) ** 1.35); g.position.y += 0.62 * 4 * k * (1 - k) * 0.6; }
+        else g.position.copy(CATCH).multiplyScalar((1 - carry) ** 2).addScaledVector(ASIDE, 2 * carry * (1 - carry)).addScaledVector(READ, carry * carry).add(v.a.set(-0.16, -0.07, -0.05).multiplyScalar(back));
+        // It tumbles out, and is the right way up by the time it is caught.
+        const loose = (1 - k) ** 1.6; g.quaternion.copy(v.q2); g.rotateY(-0.35 * (1 - carry)); g.rotateX(-0.12 + loose * 5.2); g.rotateZ(loose * 2.4 + 0.05 * Math.sin(t * 5) * (1 - carry));
+        ink.uFlutter.value = 1 - 0.8 * k; ink.uCurl.value = 0; ink.uHeat.value = 0; g.scale.setScalar(0.55 + 0.45 * soft(span(k, 0, 0.35)));
       }
-      p.needsUpdate = true;
-      mat.color.set(puff ? "#c9a883" : "#ffb765"); mat.size = puff ? 0.03 : 0.045;
-      mat.opacity = puff ? 0.42 * Math.exp(-Math.max(0, t - FLAT) * 1.9) : t < HIT ? 0.9 * Math.min(1, (t - LIFT) * 3) : Math.max(0, 0.9 - (t - HIT) * 1.6);
+      if (t < T.hit) { if (!W && t < DOOR.away && !busy) busy = r; seen = seen && !flying ? seen : r; }
+      if (t >= T.hit) heat = Math.max(heat, 34 * Math.exp(-(t - T.hit) * 3.4));
     }
+    S.runs = S.runs.filter((r) => r.t < (r.raven ? WING.end : DOOR.end));
+    const bird = S.runs.find((r) => r.raven); L.wing = bird ? Object.assign(L.wing ?? { t: 0, who: "" }, { t: bird.t, who: bird.who }) : null;
+    if (L.letters.some((l) => !l.raven)) want = 1; // more to come: the door stays open
 
-    u.uAge.value = t >= HIT ? t - HIT : 9;
-    shock.current!.visible = t >= HIT && t < HIT + 1.9;
-    // The council hears the knock, looks to the door, and follows the letter: to the floor, and into the orb.
-    if (t < TOSS + 0.1) v.gaze.set(X + 0.4, 1.6, Z);
-    else if (t < HIT) v.gaze.copy(mail.position);
-    else v.gaze.copy(ORB);
-    L.gaze = t > 0.25 && t < HIT + 0.9 ? v.gaze : null;
-    if (t >= END) { r.t = -1; L.gaze = null; }
+    /* the door: one spring, so that it never jerks however the letters come */
+    const w = want ? 11 : 5.5, shut = S.open; S.speed += ((want - S.open) * w * w - 2 * w * S.speed) * step; S.open += S.speed * step; if (!want && S.open < 0.0005) S.open = S.speed = 0;
+    if (shut > 0.03 && S.open <= 0.03) thump();
+    const open = Math.max(0, S.open); leaf.current!.rotation.y = Math.PI / 2 + open * 1.46;
+    // The white light is there before the door moves: first round its edges, then into the hall.
+    const surge = 1 + 0.15 * Math.sin(s.clock.elapsedTime * 7); u.uOpen.value = soft(Math.min(open * 1.2, 1)); u.uTime.value = s.clock.elapsedTime;
+    halo.uPower.value = Math.max(glow, open) * surge * 0.46; LAMP.day!.intensity = Math.max(glow * 0.8, open) * surge * 30; outside.current!.visible = open > 0.002; light.current!.visible = halo.uPower.value > 0.002;
+
+    /* what Gemma does with it */
+    if (busy) { const t = busy.t, h = v.hands; h.at.copy(t < DOOR.caught ? CATCH : busy.ink.group.position); h.face.copy(t < DOOR.caught ? camera.quaternion : busy.ink.group.quaternion); h.k = soft(span(t, DOOR.pop - 0.1, DOOR.caught - 0.05)) * (1 - soft(span(t, DOOR.toss + 0.02, DOOR.away))); h.read = hold(t, DOOR.caught + 0.1, DOOR.turned, DOOR.toss - 0.25, DOOR.toss - 0.05); h.toss = hold(t, DOOR.toss - 0.1, DOOR.toss + 0.08, DOOR.away - 0.05, DOOR.away + 0.35); L.hands = h; } else L.hands = null;
+
+    bloom.current!.visible = fly > 0; if (lead) bloom.current!.position.copy(lead.ink.group.position); spot.uPower.value = fly * 0.75;
+    LAMP.letter!.position.copy(lead ? lead.ink.group.position : ORB); LAMP.letter!.position.y += lead ? 0.12 : 0; LAMP.letter!.intensity = Math.max(fly * 12, heat); // the orb answers with a flash of its own
+    gl.getDrawingBufferSize(u.uRes.value);
+    const since = now() - S.hit; if (!lead) u.uHead.value = 1 + since * 0.5; // the ribbon keeps running into the orb after the letter has gone in
+    wake.current!.visible = !!lead || since < 0.9; S.was = 1.9 - since;
+    motes.current!.visible = wake.current!.visible;
+    if (motes.current!.visible) {
+      const p = dust.getAttribute("position") as THREE.BufferAttribute, q = ribbon.getAttribute("position") as THREE.BufferAttribute, t = s.clock.elapsedTime;
+      for (let i = 0; i < MOTES; i++) { const lag = (i / MOTES) * 0.55, back = u.uHead.value - lag; if (back <= 0 || back >= 1) { p.setXYZ(i, 0, -50, 0); continue; } const n = Math.floor(back * SEGMENTS) * 2, wide = 0.03 + lag * 0.5; p.setXYZ(i, q.getX(n) + Math.sin(i * 12.9 + t) * wide, q.getY(n) + Math.sin(i * 78.2) * wide - lag * 0.35, q.getZ(n) + Math.cos(i * 37.7) * wide); }
+      p.needsUpdate = true; (motes.current!.material as THREE.PointsMaterial).opacity = lead ? 0.9 : Math.max(0, 0.9 - since * 1.6);
+    }
+    u.uAge.value = since < 1.9 ? since : 9; shock.current!.visible = since < 1.9;
+    // The council looks to the door, follows the letter from hand to hand, and into the orb.
+    if (seen) { const t = seen.t; v.gaze.lerp(!seen.raven && t < DOOR.pop ? v.a.set(X + 0.4, 1.6, Z) : seen.ink.group.position, L.gaze ? 0.25 : 1); L.gaze = v.gaze; } else L.gaze = since < 0.9 ? v.gaze.copy(ORB) : null;
   });
+  function land(r: Run) { r.ink.group.visible = false; state.current.hit = now(); live.current.burstAt = live.current.gulpAt = now(); chime(); }
 
   return (
     <>
@@ -220,18 +158,12 @@ export default function Post({ door, live, still }: { door: THREE.Object3D; live
         <mesh geometry={haze} frustumCulled={false} renderOrder={2}>
           <Shader vertexShader={HAZE_VERT} fragmentShader={HAZE_FRAG} uniforms={u} {...additive} side={THREE.DoubleSide} />
         </mesh>
-        <mesh position={[X + 0.55, 1.6, Z]} renderOrder={3} frustumCulled={false}>
-          <planeGeometry args={[2, 2]} />
-          <Shader vertexShader={BLOOM_VERT} fragmentShader={BLOOM_FRAG} uniforms={halo} {...additive} />
-        </mesh>
       </group>
-      <mesh ref={shade} visible={false} rotation={[-Math.PI / 2, 0, 0.38]} renderOrder={1}>
-        <planeGeometry args={[0.95, 0.72]} />
-        <Shader vertexShader={GLASS_VERT} fragmentShader={SHADE_FRAG} uniforms={dark} transparent depthWrite={false} />
+      <mesh ref={light} visible={false} position={[X + 0.55, 1.6, Z]} renderOrder={3} frustumCulled={false}>
+        <planeGeometry args={[2, 2]} />
+        <Shader vertexShader={BLOOM_VERT} fragmentShader={BLOOM_FRAG} uniforms={halo} {...additive} />
       </mesh>
-      <group ref={letter} visible={false}>
-        <primitive object={gltf.scene} />
-      </group>
+      {pool.map((p, i) => <primitive key={i} object={p.group} />)}
       <mesh ref={bloom} visible={false} renderOrder={6} frustumCulled={false}>
         <planeGeometry args={[2, 2]} />
         <Shader vertexShader={BLOOM_VERT} fragmentShader={BLOOM_FRAG} uniforms={spot} {...additive} />
@@ -249,4 +181,3 @@ export default function Post({ door, live, still }: { door: THREE.Object3D; live
     </>
   );
 }
-const UP = new THREE.Vector3(0, 1, 0), LONG = new THREE.Vector3(0, 1, 0);

@@ -15,7 +15,7 @@ for name in ("light_hall", "light_furniture"):
     s += np.random.default_rng(1).uniform(-.5, .5, s.shape[:2])[..., None]  # dither: most of the hall is near black
     Image.fromarray(np.uint8(np.clip(s + .5, 0, 255))).save(os.path.join(OUT, name + ".webp"), quality=94, method=4)
     print(name, a.shape, "clipped %.3f%%" % (100 * (a.max(-1) > SCALE).mean()))
-if "--maps" in sys.argv:
+if "--maps" in sys.argv:  # then textures_ktx2.mjs turns each into what the hall loads
     for t, size in (("medieval_blocks_03", 2048), ("monastery_stone_floor", 2048), ("concrete_floor_worn_001", 1024), ("wood_table_worn", 2048)):
         for k in ("Diffuse", "nor_gl", "Rough"):
             Image.open(os.path.join(SRC, f"{t}_{k}.jpg")).convert("RGB").resize((size, size), Image.LANCZOS).save(os.path.join(OUT, "tex", f"{t}_{k}.webp"), quality=88 if k == "nor_gl" else 80, method=4)

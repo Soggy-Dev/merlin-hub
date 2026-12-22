@@ -8,7 +8,7 @@ body {
   font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
 }
 
-/* --- Round Table HUD: CSS-only 3D, no JS animation loop --- */
+/* --- Dashboard: CSS-only 3D, no JS animation loop --- */
 .hud-scene {
   perspective: 900px;
   height: 355px;

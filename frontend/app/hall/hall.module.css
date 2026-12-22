@@ -31,11 +31,11 @@
   position: absolute;
   left: 50%;
   bottom: 34px;
+  width: max-content;
   max-width: min(680px, 88vw);
   margin: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  text-align: center;
+  text-wrap: balance;
   font-size: 23px;
   line-height: 1.25;
   color: #ffe9c4;
@@ -108,9 +108,6 @@
 .nodesRehearsal { position: absolute; inset: 0; z-index: 5; opacity: 0.004; pointer-events: none; }
 .nodesRehearsal .node { position: absolute; left: 50%; top: 40%; opacity: 1; }
 .nodeName small { display: block; margin-top: 2px; font-size: 18px; color: #e3bd86; }
-.node[data-kind="entry"] .nodeName { top: calc(100% + 8px); padding: 7px 14px 8px; border-radius: 3px; background: rgb(22 9 3 / 0.86); font-size: 20px; opacity: 0; transition: opacity 140ms ease-out; }
-.node[data-kind="entry"] .nodeName small { font-size: 17px; }
-.node[data-kind="entry"][data-hot="true"] .nodeName { opacity: 1; }
 
 /* What lies behind the hall. */
 .beyond { position: absolute; inset: 0; background: radial-gradient(circle at 50% 45%, #0b1c33 0%, #050b16 55%, #02050b 100%); visibility: hidden; }
@@ -143,11 +140,8 @@
 .seal:hover { transform: scale(1.1) rotate(-6deg); }
 @media (prefers-reduced-motion: reduce) { .nodes, .nodeName, .seal, .globe { transition: none !important; } }
 
-/* While an entry is being read the hall falls back: soft, dark, and without its labels. */
-.hall > div > div > canvas { filter: blur(0) brightness(1); transition: filter 600ms ease-out; }
-.hall[data-reading="true"] > div > div > canvas { filter: blur(9px) brightness(0.45); }
+/* While a board is being read only the board speaks. */
 .hall[data-reading="true"] .orbName, .hall[data-reading="true"] .agentName, .hall[data-reading="true"] .status { opacity: 0; }
-@media (prefers-reduced-motion: reduce) { .hall > div > div > canvas { transition: none; } }
 
 /* Sound on or off. Quiet in the corner until it is wanted. */
 .sound {
@@ -170,6 +164,9 @@
 .sound:focus-visible { outline: 2px solid #ffc873; outline-offset: 2px; }
 .sound[data-off="true"] { color: #b59a78; }
 .sound[data-away="true"] { visibility: hidden; }
+.feather { right: 70px; }
+.sun { right: 122px; }
+.note { right: 174px; }
 
 .unseen, .spots { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
 
@@ -178,7 +175,7 @@
 @keyframes rise { from { opacity: 0; transform: translate(-50%, 14px) scale(0.96); } }
 .card h2 { margin: 0 0 4px; font-size: 27px; font-weight: 400; line-height: 1.1; }
 .card p { margin: 0; font-family: var(--font-garamond), serif; font-size: 18px; line-height: 1.32; color: #4a3219; }
-.card button { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; width: 100%; margin-top: 8px; padding: 0; overflow: hidden; border: 0; background: none; color: #7d1216; font: inherit; font-size: 20px; line-height: 1.2; text-align: left; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; overflow-wrap: anywhere; }
+.card button { width: 100%; margin-top: 8px; padding: 0; overflow: hidden; border: 0; background: none; color: #7d1216; font: inherit; font-size: 20px; line-height: 1.2; text-align: left; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; overflow-wrap: anywhere; }
 .card button:hover { color: #a3181d; }
 .card button:focus-visible { outline: 2px solid #1d5596; outline-offset: 3px; }
 

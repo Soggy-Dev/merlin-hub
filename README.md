@@ -1,12 +1,12 @@
 # M.E.R.L.I.N. — Multi-agent Executive Reasoning, Logistics & Intelligence Network
 
-A locally hosted, open-source (**$0/month**) executive auditing, trend-tracking, and intelligence platform built around **The Round Table**—a collaborative frontier-model environment where independent AI models analyze problems, submit finished work, and have their numbers mathematically audited and cross-checked before decisions reach you.
+A locally hosted, open-source (**$0/month**) executive auditing, trend-tracking, and intelligence platform built around a collaborative frontier-model environment where independent AI models analyze problems, submit finished work, and have their numbers mathematically audited and cross-checked before decisions reach you.
 
 ---
 
 ## Architecture
 ```text
-                  THE ROUND TABLE (Frontier Models & Repos)
+                  YOUR AGENTS (Frontier Models & Repos)
   Claude Desktop / Code (MCP) ──────┐
   ChatGPT Web / Desktop (Action) ───┼──► M.E.R.L.I.N. FastAPI (/api/ingest)
   GitHub Commits (Webhook/Poller) ──┤        │
@@ -15,7 +15,7 @@ A locally hosted, open-source (**$0/month**) executive auditing, trend-tracking,
                                      2. Local Vision Triage (Ollama Gemma 4 on GPU — $0)
                                      3. M.E.R.L.I.N. Executive Auditor (Gemini Free Tier — $0)
                                         • Re-runs math in Python sandbox
-                                        • Cross-checks Round Table consensus & conflicts
+                                        • Cross-checks the agents' consensus & conflicts
                                         • Tracks multi-run trends in PostgreSQL
                                         • Renders interactive Plotly.js charts
                                         • Suggests next steps → HARD STOP (You decide)
@@ -34,12 +34,12 @@ A locally hosted, open-source (**$0/month**) executive auditing, trend-tracking,
 
 ---
 
-## Connecting The Round Table (Automatic Push)
+## Connecting your agents (Automatic Push)
 
 ### 1. Claude Desktop & Claude Code (Local MCP Server)
 Add the snippet from `mcp_server/claude_desktop_config.example.json` to your Claude config:
 - **Claude Desktop (Windows):** `%APPDATA%\Claude\claude_desktop_config.json`
-- **Claude Code:** Run `claude mcp add merlin-round-table python C:\path\to\merlin-hub\mcp_server\merlin_mcp.py`
+- **Claude Code:** Run `claude mcp add merlin python C:\path\to\merlin-hub\mcp_server\merlin_mcp.py`
 
 It reads `MERLIN_INGEST_SECRET` from this repository's `.env`. Restart the client after changing it.
 Entries are credited to the app that started it (`clients` in `agents.json`: Claude Desktop, Claude Code, Codex). For any other app, set `MERLIN_AGENT` to an ID from that list.
@@ -66,7 +66,7 @@ M.E.R.L.I.N. automatically ingests new commits and diffs every 60 seconds (or in
 ---
 
 ## Contributing
-MIT Licensed. See [CONTRIBUTING.md](CONTRIBUTING.md) to help expand parsers, Round Table connectors, and HUD visualizations!
+MIT Licensed. See [CONTRIBUTING.md](CONTRIBUTING.md) to help expand parsers, connectors, and HUD visualizations!
 
 ## Who can reach it
 
@@ -99,10 +99,14 @@ MIT Licensed. See [CONTRIBUTING.md](CONTRIBUTING.md) to help expand parsers, Rou
 
 ## The hall
 
-- `/hall?opening` plays the long opening again, `/hall?rehearse` (or `?rehearse=GEMINI`) plays the arrival of a letter; nothing is saved.
-- The boards at the back show real entries only. The orb holds one node per topic in use.
+- `/hall?opening` plays the long opening again, `/hall?rehearse` (or `?rehearse=GEMINI`) plays the arrival of a letter; `&letters=3` sends several in a row. Nothing is saved.
+- Two boards behind the council show the newest results and what needs you. The Great Board on the back wall holds simulations, trends, calculations and whatever you move there. Click a board, or any entry, and the viewer goes to it; Esc goes back.
+- Open the orb for the topics and their entries, or search all of them.
+- The feather button opens light mode: a plain page that keeps receiving entries without the 3D. The hall changes to it by itself when memory stays above `MERLIN_LIGHT_AT` percent (90 unless set, 0 for never); the local model is sent out of memory first.
+- The note button lets the orb move to the music this computer plays, from any app. The briefing program measures it: `local/briefenv/Scripts/pip install soundcard numpy`. Only three loudness numbers reach the hall; no sound is saved, the microphone is not used, and nothing listens while the switch is off or the hall is hidden.
 - An aircraft on the table: set `MERLIN_CAD` in `.env` to a pattern such as `C:\path\to\cad\**\*.step`, make an environment with `python -m venv local/cadenv` and `local/cadenv/Scripts/pip install -r tools/drone/requirements.txt`, then run `local/cadenv/Scripts/python tools/drone/update.py`. It takes the newest file, splits it into parts and keeps the result in `local/`, which Git ignores.
-- After changing the hall's lighting or materials, `tools/blender/` bakes them again; `/hall?probe` saves the picture that metal reflects (`pack_textures.py --probe`).
+- The raven, the scroll shelf, the hearth, the cat and the torch plates are made by `blender -b -P tools/blender/characters.py -- <folder for previews> raven nook hearth cat plaque`.
+- After changing the hall's lighting or materials, `tools/blender/` bakes them again; `/hall?probe` saves the picture that metal reflects (`pack_textures.py --probe`). Stone and wood are `.ktx2` files, made with `tools/blender/textures_ktx2.mjs`.
 
 ## Topics
 
@@ -112,9 +116,32 @@ MIT Licensed. See [CONTRIBUTING.md](CONTRIBUTING.md) to help expand parsers, Rou
 - When you rename a topic, add the old name under `older_names`: entries move over and are sorted again.
 - A wrong one can be corrected on the dashboard, next to the entry's title. `MERLIN_LOCAL_SORT=false` turns the model off.
 
+## Ratings, previews and optional details
+
+- The local model rates each new entry as **needs you**, **result** or **noise** and writes a short title and one plain sentence. Noise and tests stay out of the hall and are found by searching. Correct a rating with one click; the model learns from your corrections.
+- An entry may also carry `confidence`, `assumptions`, `next_steps`, `series` (data for a trendline), `equations` and `cfd`. All are optional. The hub works out fits, results and differences itself (`backend/details.py`); what was not sent is shown as "not provided", and a simulation without a real test as "unvalidated".
+- After changing `backend/details.py`, copy its schema to the local server: `docker compose exec -T backend python -c "import json,details; print(json.dumps(details.schema(), indent=1))" > mcp_server/details.schema.json`.
+
+## Deleting
+
+Only on the dashboard, never through a connector. Deleted entries leave the hall, the charts and the comparisons at once and stay in the trash for 30 days, where they can be restored or deleted for good.
+
+## The briefing
+
+`briefing/` is a small program on this computer only. It reads public sources, your entries and this computer's health on a schedule, writes a morning brief and answers questions. The desktop icon starts it; the sunrise button in the hall opens it on the board. It never sends, changes, deletes or runs anything, and the tunnel can't reach it.
+
+- Settings are in `local/briefing.json`, which Git ignores; `briefing/config.py` lists them all. A start: `{"home": [41.59, -93.62], "state": "IA", "brief_at": "07:00", "interests": "drones, aerospace", "deadlines": [{"what": "Internship application", "date": "2027-01-31", "url": "https://..."}]}`. Without `home` there is no weather.
+- `brain.use` picks who writes: `gemma` (in Ollama, woken only when 4 GB are free), `server` (any server with the OpenAI chat format, such as your own on another computer), `antigravity` (the unmodified CLI, after `python -m briefing check-brain` has passed) or `none`. Entries and other private notes go only to a model on your own computers unless `private_to_cloud` is true.
+- Talking instead of typing: `python -m venv local/briefenv`, then `local/briefenv/Scripts/pip install faster-whisper`. The microphone is on only while the button is held, and the sound stays on this computer.
+- `python -m briefing now` reads every source and says how it went. Tests: `python -m unittest briefing.tests.test_briefing`.
+
+## Backing up the database
+
+`python tools/database.py backup` copies it to `local/backups` and proves the copy by restoring it into a throwaway database and comparing every row. `restore <file> --yes` puts a copy back, after backing up the present one. Both work wherever Docker does.
+
 ## Adding an agent
 
-`frontend/public/agents.json` is the one list of who sits at the Round Table. Both pages, the backend and the local tools read it.
+`frontend/public/agents.json` is the one list of who your agents are. Both pages, the backend and the local tools read it.
 
 1. Add a line: `{ "id": "NEWBIE", "name": "Newbie", "color": "#66ccff", "model": "guest", "access": "submit" }`
    - `model`: `guest`, the blank hooded figure in the agent's color; `none` keeps the agent out of the hall. For a character of its own, see below.
@@ -122,6 +149,7 @@ MIT Licensed. See [CONTRIBUTING.md](CONTRIBUTING.md) to help expand parsers, Rou
    - `place`: `table` (optional) makes the model an object on the table instead of a member, as GitHub's ledger is.
    - `access`: `full` (submit and read), `submit` (submit only), `read` (read only) or `local` (no token; it submits from this computer).
    - `unverified` (optional): a warning every entry of this agent carries. The auditor can then never mark one as verified. Grok has it, because it reads posts on X.
+   - `raven` (optional): its entries come by raven instead of through the door, and the agent reads them before they go to the orb.
 2. Unless it is `local`, give it a token: `python tools/agents.py rotate NEWBIE`
 3. `docker compose --profile tunnel up -d --force-recreate backend frontend mcp-gateway`, then `python tools/agents.py copy NEWBIE` puts its connector URL on the clipboard.
 
@@ -132,9 +160,9 @@ MIT Licensed. See [CONTRIBUTING.md](CONTRIBUTING.md) to help expand parsers, Rou
 Every agent starts as the same blank figure, so that everyone can make their own. Put `<agent id in small letters>.glb` in `frontend/public/models/mine/` and reload the page. That folder is ignored by Git. `gemma.glb` is Gemma, who writes the boards.
 
 - Shape: metres, facing +Z, origin on the floor under the chair. The seat is at 0.60, the table top at 0.80 with its edge at z = 0.55. Draco compression is fine; keep it under about 100,000 triangles.
-- Named parts, each with its origin at the joint. `Body` is required. `Head`, `Eyes`, `ArmL` and `ArmR` move if they are there. A full figure adds `Chest`, `Mark`, `ForeL`, `ForeR`, `HandL` and `HandR`, and may hold a `Scythe`, `Staff` or `Flag`.
+- Named parts, each with its origin at the joint. `Body` is required. `Head`, `Eyes`, `ArmL` and `ArmR` move if they are there. A full figure adds `Chest`, `Mark`, `ForeL`, `ForeR`, `HandL` and `HandR`, and may hold a `Scythe`, `Staff` or `Flag`. A hand whose object carries `fingers` (the joints of each finger) can move and grip; `joints()` in `tools/blender/characters.py` writes them. Without it the hand stays stiff.
 - Materials named `tint`, `tinttrim` and `tintglow` take the agent's color.
-- `<same name>.json` (optional): `move` when clicked (`nod`, `hops`, `hammer`, `typing`, `scythe`, `staff`, `float`), `height` of the name in metres, `rim` light for dark cloth (0 to 0.4), `accent` and `rainbow` for the mark.
+- `<same name>.json` (optional): `move`, what it does all day and when clicked (`nod`; `hops`, reads a book; `hammer`, works at an anvil; `typing`, a keyboard and screen of light; `scythe`, an hourglass; `staff`, a map of stars; `float`, listens to the radio), `height` of the name in metres, `rim` light for dark cloth (0 to 0.4), `accent` and `rainbow` for the mark.
 - With Blender: `guest()` in `tools/blender/characters.py` is the example. Write your own functions in `local/characters.py`, list their names in `OWN`, and run `blender -b -P tools/blender/characters.py -- <folder for previews> <name>`.
 
 ## Remote agents (MCP through the tunnel)

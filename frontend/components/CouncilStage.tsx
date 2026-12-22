@@ -3,10 +3,10 @@
 import dynamic from "next/dynamic";
 import { useEffect, useState } from "react";
 import { useAgents } from "./agents";
-import RoundTableHud, { HudItem } from "./RoundTableHud";
+import CouncilHud, { HudItem } from "./CouncilHud";
 
 // Loaded on the client only; three.js never runs during server rendering.
-const Scene = dynamic(() => import("./scene/RoundTableScene"), { ssr: false });
+const Scene = dynamic(() => import("./scene/CouncilScene"), { ssr: false });
 
 function hasWebGL(): boolean {
   try {
@@ -18,7 +18,7 @@ function hasWebGL(): boolean {
 }
 
 // The whole page background. Read-only: selecting a gem or character only changes which entry is shown.
-export default function RoundTableStage({
+export default function CouncilStage({
   items,
   activeId,
   onSelect,
@@ -32,11 +32,11 @@ export default function RoundTableStage({
   useEffect(() => setWebgl(hasWebGL()), []);
 
   return (
-    <div className="fixed inset-0 z-0" aria-label="Round Table, one seat per source agent">
+    <div className="fixed inset-0 z-0" aria-label="The council, one seat per source agent">
       {webgl === false ? (
         <div className="flex h-full items-center justify-center p-24">
           <div className="w-full max-w-3xl">
-            <RoundTableHud agents={agents ?? []} items={items} activeId={activeId} onSelect={onSelect} />
+            <CouncilHud agents={agents ?? []} items={items} activeId={activeId} onSelect={onSelect} />
           </div>
         </div>
       ) : (

@@ -6,7 +6,8 @@ import * as THREE from "three";
 import { useLook, type AgentInfo } from "../agents";
 import Orb from "./Orb";
 import HallCharacters, { type Agent } from "./HallCharacters";
-import Boards, { boardPose } from "./Boards";
+import { boardPose, isBoard, wayTo } from "./board";
+import Boards from "./Boards";
 import Burst from "./Burst";
 import Drone, { DRONE_POSE, type DroneInfo } from "./Drone";
 import type { Entry } from "./entry";
@@ -14,6 +15,8 @@ import HallModel, { Torches } from "./HallModel";
 import Lights from "./Lights";
 import Opening, { type Act, type Door } from "./Opening";
 import { OWN, saveProbe } from "./probe";
+import Raven from "./Raven";
+import Hearth, { Plaques } from "./Hearth";
 import Shelf from "./Shelf";
 import { Stage, STAGE, Warmer } from "./stage";
 import type { Live } from "./live";
@@ -25,26 +28,40 @@ import type { OrbNode } from "./useNodes";
 import Ledger from "./Ledger";
 import Runes from "./Runes";
 import Portal, { diveOf, type Gate, type Passage } from "./Portal";
-import { FIRST, FOV, fovFor, HALL, HOME, ORB, ORB_POSE } from "./view";
+import { FIRST, FOV, fovFor, HALL, HOME, ORB, ORB_POSE, type Pose } from "./view";
 
 /** Moves the viewer: a slow breath and a lean towards the pointer at rest, and a glide in when something is opened. */
-function Viewer({ focus, closeUp, still, passage, eye, labels }: { focus: boolean; closeUp: string | null; still: boolean; passage: React.RefObject<Passage>; eye: React.RefObject<THREE.Vector3>; labels: React.RefObject<HTMLElement | null> }) {
+function Viewer({ focus, closeUp, still, passage, eye, labels, onThere }: { onThere: (id: string) => void; focus: boolean; closeUp: string | null; still: boolean; passage: React.RefObject<Passage>; eye: React.RefObject<THREE.Vector3>; labels: React.RefObject<HTMLElement | null> }) {
   const { camera, size } = useThree();
-  const now = useRef({ pos: FIRST.pos.clone(), at: FIRST.at.clone(), lean: new THREE.Vector2() });
+  const now = useRef({ pos: FIRST.pos.clone(), at: FIRST.at.clone(), lean: new THREE.Vector2(), sway: 1 });
   const tmp = useMemo(() => new THREE.Vector3(), []), look = useMemo(() => new THREE.Vector3(), []);
+  const trip = useRef<{ to: string; t: number; way: THREE.Curve<THREE.Vector3>; look: THREE.Vector3; goal: Pose; long: number; back: boolean } | null>(null);
   useFrame((state, dt) => {
-    const near = closeUp === "DRONE" ? DRONE_POSE : closeUp ? boardPose(closeUp) : null, goal = focus ? ORB_POSE : near ?? HOME;
+    const board = isBoard(closeUp) ? closeUp : null, near = closeUp === "DRONE" ? DRONE_POSE : null, goal = focus ? ORB_POSE : near ?? HOME;
+    let f = trip.current;
     const k = still ? 1 : 1 - Math.exp(-Math.min(dt, 0.05) * 3.6);
     const n = now.current;
     if (!STAGE.open) { n.pos.lerpVectors(FIRST.pos, HOME.pos, STAGE.cam); n.at.lerpVectors(FIRST.at, HOME.at, STAGE.cam); }
-    else { n.pos.lerp(goal.pos, k); n.at.lerp(goal.at, k); }
+    else if (board || f) {
+      // Along a way round the orb, and the same way back to where the viewer was.
+      const want = board ?? "", shift = (f?.to ?? "") !== want;
+      if (shift || (board && f && f.goal.pos.distanceTo(boardPose(board, size.width, size.height)!.pos) > 0.01)) {
+        const to = board ? boardPose(board, size.width, size.height)! : goal, way = board ? wayTo(board, n.pos, to.pos) : wayTo(f!.to, to.pos, n.pos);
+        f = trip.current = { to: want, t: shift ? 0 : 1, way, look: n.at.clone(), goal: { pos: to.pos.clone(), at: to.at.clone() }, long: THREE.MathUtils.clamp(way.getLength() / 8, 1.3, 2.9), back: !board };
+      }
+      const was = f!.t; f!.t = still ? 1 : Math.min(1, was + Math.min(dt, 0.05) / f!.long);
+      const e = f!.t * f!.t * f!.t * (f!.t * (f!.t * 6 - 15) + 10);
+      f!.way.getPointAt(f!.back ? 1 - e : e, n.pos); n.at.lerpVectors(f!.look, f!.goal.at, THREE.MathUtils.smoothstep(e, 0, 0.8));
+      if (f!.t === 1) { if (board) { if (was < 1 || shift) onThere(board); } else trip.current = null; }
+    } else { n.pos.lerp(goal.pos, k); n.at.lerp(goal.at, k); }
     const cam = camera as THREE.PerspectiveCamera;
     cam.position.copy(n.pos);
     if (!still) {
-      const t = state.clock.elapsedTime, reach = focus ? 0.1 : near ? 0.16 : 1;
+      const t = state.clock.elapsedTime, reach = board ? 0 : f ? 0 : focus ? 0.1 : near ? 0.16 : 1;
+      n.sway += (reach - n.sway) * k;
       n.lean.lerp(state.pointer, 1 - Math.exp(-Math.min(dt, 0.05) * 2.2));
-      cam.position.x += (n.lean.x * 0.42 + Math.sin(t * 0.23) * 0.05) * reach;
-      cam.position.y += (n.lean.y * 0.2 + Math.sin(t * 0.31) * 0.03) * reach;
+      cam.position.x += (n.lean.x * 0.42 + Math.sin(t * 0.23) * 0.05) * n.sway;
+      cam.position.y += (n.lean.y * 0.2 + Math.sin(t * 0.31) * 0.03) * n.sway;
     }
     // Through the God's Eye node: fall towards the little globe until it fills the view.
     const d = diveOf(passage.current.t);
@@ -91,22 +108,64 @@ function Dust({ still }: { still: boolean }) {
   );
 }
 
-/** Keeps the picture smooth on a slower graphics chip: when frames take too long for a second or two, it draws fewer pixels. */
+/** Whether the hall is being drawn at its restful pace. */
+const PULSE = { calm: false };
+const CALM_AFTER = 30_000, CALM_GAP = 1000 / 30;
+
+/** Draws the frames: every one the screen can show while somebody is here or something happens, 30 a second when nothing has for a while, none when the hall can't be seen. */
+function Pulse({ asleep, live }: { asleep: boolean; live: React.RefObject<Live> }) {
+  const advance = useThree((s) => s.advance), off = useRef(asleep);
+  off.current = asleep;
+  useEffect(() => {
+    let raf = 0, begun = performance.now(), last = begun, acted = begun, slept = 0;
+    const wake = () => { acted = performance.now(); }, on = ["pointermove", "pointerdown", "keydown", "wheel", "focus"] as const;
+    const beat = (at: number) => {
+      raf = requestAnimationFrame(beat);
+      if (off.current) { slept ||= at; return; }
+      if (slept) { begun += at - slept; last = acted = at; slept = 0; }
+      const L = live.current;
+      if (!STAGE.open || L.letters.length || L.gaze || L.busy || L.burns.length || L.sorting) acted = at;
+      PULSE.calm = at - acted > CALM_AFTER;
+      if (PULSE.calm && at - last < CALM_GAP - 3) return;
+      last = at;
+      advance((at - begun) / 1000);
+    };
+    raf = requestAnimationFrame(beat);
+    for (const e of on) window.addEventListener(e, wake, { passive: true });
+    return () => { cancelAnimationFrame(raf); for (const e of on) window.removeEventListener(e, wake); };
+  }, [advance, live]);
+  return null;
+}
+
+/** As sharp as the screen, up to this many pixels per point. */
+const sharpest = () => Math.min(1.75, Math.max(1, window.devicePixelRatio || 1));
+
+/** Keeps the picture smooth on a slower graphics chip by drawing fewer pixels, and goes back to all of them as soon as that works again. */
 function Pace() {
-  const { setDpr, gl } = useThree(), seen = useRef({ n: 0, sum: 0, skip: 120 });
+  const { setDpr, gl } = useThree(), seen = useRef({ n: 0, sum: 0, skip: 120, slow: 0, good: 0, wait: 3, raised: false });
   useFrame((_, dt) => {
     const s = seen.current;
-    if (dt > 0.2 || !STAGE.open || s.skip-- > 0) return; // starting up, or coming back from another tab
+    if (PULSE.calm || dt > 0.2 || !STAGE.open || s.skip-- > 0) return; // resting, starting up, or coming back from another tab
     s.n++; s.sum += dt;
     if (s.n < 90) return;
-    if (s.sum / s.n > 0.0185 && gl.getPixelRatio() > 0.72) { setDpr(Math.max(0.7, gl.getPixelRatio() * 0.86)); s.skip = 30; }
+    const mean = s.sum / s.n, ratio = gl.getPixelRatio(), full = sharpest();
     s.n = s.sum = 0;
+    if (mean > 0.0185) {
+      s.good = 0;
+      if (++s.slow < 2 && mean < 0.025) return; // one hiccup is not a slow chip
+      if (ratio > 0.72) { if (s.raised) s.wait = Math.min(64, s.wait * 2); setDpr(Math.max(0.7, ratio * 0.86)); s.skip = 30; } // that was too much: try again later, and later still each time
+      s.slow = 0; s.raised = false;
+    } else {
+      s.slow = 0; s.good++;
+      if (s.raised && s.good > 5) { s.raised = false; s.wait = 3; }
+      if (ratio < full - 0.01 && s.good >= s.wait) { setDpr(Math.min(full, ratio / 0.86)); s.skip = 30; s.good = 0; s.raised = true; }
+    }
   });
   return null;
 }
 
 /** One node of each kind, never seen: drawn once while the hall loads, so that opening the orb has nothing left to prepare. */
-const REHEARSAL: OrbNode[] = (["topic", "eye"] as const).map((kind) => ({ id: `rehearsal-${kind}`, kind, label: "", note: "", at: [0, 0, 0], size: 0, tone: [0, 0, 0] }));
+const REHEARSAL: OrbNode[] = (["eye"] as const).map((kind) => ({ id: `rehearsal-${kind}`, kind, label: "", note: "", at: [0, 0, 0], size: 0, tone: [0, 0, 0] }));
 const nobody = () => null, aside = { current: new THREE.Vector3() };
 
 function Setup() {
@@ -115,6 +174,14 @@ function Setup() {
     gl.debug.checkShaderErrors = process.env.NODE_ENV !== "production"; // asking would wait for each shader in turn
     gl.shadowMap.autoUpdate = false; // nothing that casts a shadow moves far
     gl.shadowMap.needsUpdate = true;
+    const again = () => location.reload(); // the graphics chip was switched or restarted, and everything on it is gone
+    // The browser keeps a page that was left, for the back button, with everything it holds on the graphics chip. The hall lets go of it, and starts anew when it is come back to.
+    const leave = () => { gl.domElement.removeEventListener("webglcontextrestored", again); gl.forceContextLoss(); }, back = (e: PageTransitionEvent) => { if (e.persisted) again(); };
+    gl.domElement.addEventListener("webglcontextrestored", again);
+    window.addEventListener("pagehide", leave); window.addEventListener("pageshow", back);
+    return () => { gl.domElement.removeEventListener("webglcontextrestored", again); window.removeEventListener("pagehide", leave); window.removeEventListener("pageshow", back); };
+  }, [gl]);
+  useEffect(() => {
     if (!new URLSearchParams(location.search).has("probe")) return;
     const wait = setInterval(() => { if (STAGE.open) { clearInterval(wait); setTimeout(() => saveProbe(gl, scene), 1500); } }, 500);
     return () => clearInterval(wait);
@@ -139,7 +206,9 @@ function HallScene(props: {
   onAct: (a: Act) => void;
   onAgent: (a: Agent, over: boolean) => void;
   onMember: (a: Agent) => void;
-  onBoard: (id: string, entry?: string) => void;
+  onBoard: (id: string) => void;
+  /** The viewer has come to stand in front of a board. */
+  onThere: (id: string) => void;
   onHover: (d: boolean) => void;
   onPick: () => void;
   onAway: () => void;
@@ -158,6 +227,7 @@ function HallScene(props: {
     <Canvas
       shadows="soft"
       dpr={[1, 1.75]}
+      frameloop="never" // Pulse draws the frames
       gl={{ antialias: true, alpha: true, powerPreference: "high-performance", toneMapping: THREE.ACESFilmicToneMapping, toneMappingExposure: 1.15 }}
       camera={{ fov: FOV, near: 0.1, far: 60, position: HOME.pos.toArray(), rotation: [0, 0, 0] }}
       onPointerMissed={props.onAway}
@@ -165,18 +235,22 @@ function HallScene(props: {
     >
       <color attach="background" args={["#060404"]} />
       <fogExp2 attach="fog" args={["#1c100a", 0.016]} />
-      <Viewer focus={props.focus} closeUp={props.closeUp} still={still} passage={passage} eye={eye} labels={props.labels} />
+      <Viewer focus={props.focus} closeUp={props.closeUp} still={still} passage={passage} eye={eye} labels={props.labels} onThere={props.onThere} />
       <Setup />
       <Lights live={live} still={still} />
       <Torches still={still} />
       <Opening agents={agents} door={props.door} live={live} still={still} onAct={props.onAct} />
+      <Pulse asleep={props.gate === "open"} live={live} />
       <Warmer />
       <Pace />
       <Suspense fallback={null}>
         <Stage name="hall">
           <HallModel still={still} live={live} />
           <Shelf live={live} still={still} />
+          <Hearth still={still} />
+          <Plaques />
           <Dust still={still} />
+          <Raven live={live} still={still} />
         </Stage>
       </Suspense>
       {agents && gemma && props.drone !== undefined && (

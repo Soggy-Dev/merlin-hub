@@ -13,7 +13,7 @@ export interface Look {
 }
 export const BLANK: Look = { url: "/models/guest.glb" };
 
-/** One member of the Round Table, from public/agents.json. See "Adding an agent" in README.md. */
+/** One agent, from public/agents.json. See "Adding an agent" in README.md. */
 export interface AgentInfo {
   id: string;
   name: string;
@@ -27,6 +27,8 @@ export interface AgentInfo {
   chair?: number;
   /** "table": an object on the table (GitHub's ledger) rather than a member with a seat. */
   place?: "table";
+  /** Their entries come by raven instead of through the door, and are marked as unverified: posts from X, for example. */
+  raven?: boolean;
 }
 
 let looks: Promise<Record<string, Look>> | null = null;

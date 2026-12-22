@@ -6,6 +6,7 @@ import * as THREE from "three";
 import Shader from "./Shader";
 import { BEAM_FRAG, BEAM_VERT, CORE_FRAG, GLOBE_FRAG, GLOBE_VERT, HALO_FRAG, HALO_VERT, LINK_FRAG, LINK_VERT, NODE_FRAG, NODE_VERT } from "./shaders";
 import { now, type Live } from "./live";
+import { dance } from "./music";
 import { STAGE } from "./stage";
 import { HALL, ORB } from "./view";
 
@@ -99,6 +100,7 @@ export default function Orb({
   const beam = useMemo(() => ({ uPower: { value: 1 }, uTime: { value: 0 }, uWake: STAGE.orb }), []);
   const globe = useMemo(() => ({ uWake: STAGE.orb }), []);
 
+  const think = useRef(0);
   useFrame((state, dt) => {
     const k = still ? 1 : 1 - Math.exp(-dt * 7);
     if (!body.current) return;
@@ -106,14 +108,16 @@ export default function Orb({
     e.yaw += (turn.current.yaw - e.yaw) * k;
     e.pitch += (turn.current.pitch - e.pitch) * k;
     const b = uniforms.uBusy;
-    b.value += ((live.current.busy ? 1 : 0) - b.value) * (still ? 1 : 1 - Math.exp(-dt * 2.4));
+    think.current += ((live.current.busy ? 1 : 0) - think.current) * (still ? 1 : 1 - Math.exp(-dt * 2.4));
+    const m = dance(Math.min(dt, 0.05)), beat = still ? 0 : m.beat; // all 0 unless the music switch is on
+    b.value = Math.min(1.2, think.current + 0.55 * beat + (still ? 0 : 0.12 * m.mid));
     uniforms.uBurst.value = still ? 99 : now() - live.current.burstAt;
-    if (!still) uniforms.uTime.value += Math.min(dt, 0.05) * (1 + 2.4 * b.value); // thinking runs the network faster
+    if (!still) uniforms.uTime.value += Math.min(dt, 0.05) * (1 + 2.4 * think.current + (still ? 0 : 0.9 * m.mid + 1.1 * beat)); // thinking runs the network faster
     if (!still) beam.uTime.value = state.clock.elapsedTime;
-    beam.uPower.value = 1 + 1.6 * b.value;
-    halo.uPower.value = 1 + 0.9 * b.value + 2.2 * Math.exp(-uniforms.uBurst.value * 2.6) + 2.4 * Math.exp(-Math.max(gulpAge(live, still), 0) * 1.8);
+    beam.uPower.value = 1 + 1.6 * think.current + 0.9 * beat;
+    halo.uPower.value = 1 + 0.9 * think.current + 1.5 * beat + 2.2 * Math.exp(-uniforms.uBurst.value * 2.6) + 2.4 * Math.exp(-Math.max(gulpAge(live, still), 0) * 1.8);
     const gulp = still ? 9 : now() - live.current.gulpAt; // swells as a letter goes in, then rings down
-    root.current?.scale.setScalar(1 + 0.05 * Math.exp(-uniforms.uBurst.value * 5) + 0.09 * Math.exp(-gulp * 2.6) * Math.cos(gulp * 9) + b.value * 0.012 * Math.sin(uniforms.uTime.value * 2.2));
+    root.current?.scale.setScalar(1 + 0.05 * Math.exp(-uniforms.uBurst.value * 5) + 0.09 * Math.exp(-gulp * 2.6) * Math.cos(gulp * 9) + 0.045 * beat + think.current * 0.012 * Math.sin(uniforms.uTime.value * 2.2));
     body.current.rotation.set(e.pitch, e.yaw + uniforms.uTime.value * 0.05, 0);
     state.gl.getDrawingBufferSize(uniforms.uRes.value);
     // Let one node fade before the next lights up.

@@ -7,7 +7,7 @@ import BootSequence from "@/components/BootSequence";
 const display = Cinzel({ subsets: ["latin"], weight: ["500", "700"], variable: "--font-display" });
 
 export const metadata: Metadata = {
-  title: "M.E.R.L.I.N. — The Round Table",
+  title: "M.E.R.L.I.N.",
   description: "Multi-agent Executive Reasoning, Logistics and Intelligence Network",
 };
 

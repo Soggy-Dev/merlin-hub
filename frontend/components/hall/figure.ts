@@ -1,3 +1,5 @@
+import type { Entry } from "./entry";
+
 /** Reads a stored Plotly figure so that sketch.ts can draw it by hand. Only finite numbers that are in the record are drawn; anything else is left out. */
 export interface Trace { type: string; name: string; x: string[]; y: number[]; base: number[] | null; text: string[] | null; mode: string; xa: string; ya: string }
 export interface Panel { traces: Trace[]; caption: string; range: [number, number] | null }
@@ -43,4 +45,16 @@ export function readFigure(raw: unknown): Figure | null {
     title: titleOf(layout.title), panels: sheets, drawn,
     describe: shown.map((t) => `${t.name || "Series"}: ${t.x.map((x, i) => `${x.replace(/\n/g, " ")} ${Number.isFinite(t.y[i]) ? t.text?.[i] || pretty(t.y[i]) : "no value"}`).join(", ")}`).join(". "),
   };
+}
+
+/** The entry's chart, without what would not help to judge anything: a single mark, or bars side by side that are measured in different units. */
+export function chartOf(e: Pick<Entry, "plotly_chart" | "metrics">): Figure | null {
+  const f = readFigure(e.plotly_chart);
+  if (!f) return null;
+  const unit = (v: number) => e.metrics.find((m) => typeof m.value === "number" && Math.abs(m.value - v) < 1e-9)?.unit?.trim();
+  const panels = f.panels.filter((p) => {
+    const ys = p.traces.flatMap((t) => t.y).filter(Number.isFinite), units = new Set(ys.map(unit).filter((u) => u !== undefined));
+    return ys.length > 1 && !(p.traces.some((t) => t.type === "bar") && units.size > 1);
+  });
+  return panels.length ? { ...f, panels } : null;
 }
