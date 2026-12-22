@@ -101,6 +101,8 @@ export const clink = (delay = 0) => [[2140, 0.05, 0.5], [3370, 0.028, 0.36], [51
 export const shimmer = () => [523, 659, 784, 1047, 1319].forEach((f, i) => tone(f, f * 1.004, 0.022, 1.1, i * 0.09, 0.05));
 /** Keys. */
 export const tick = (delay = 0) => tone(1500, 900, 0.022, 0.03, delay, 0.001);
+/** Two short notes, as an old radio gives between messages. */
+export const beep = (hz: number) => { tone(hz, hz, 0.03, 0.09, 0, 0.006); tone(hz * 1.5, hz * 1.5, 0.024, 0.12, 0.11, 0.006); };
 /** The orb taking the letter in: a low bell with a few high partials. */
 export const chime = () => [[196, 0.13, 2.4], [392, 0.07, 1.9], [587, 0.045, 1.6], [988, 0.02, 1.1]].forEach(([f, g, d], i) => tone(f, f, g, d, i * 0.03, 0.012));
 /** Air rushing past, rising and then falling. */

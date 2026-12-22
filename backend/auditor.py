@@ -19,8 +19,10 @@ from db import (
     get_context,
     get_recent_history_for_trends,
     list_corrections,
+    list_later,
     list_deferred,
     list_unrated,
+    list_waiting,
     list_unsorted,
     looks_like_test,
     save_submission,
@@ -596,7 +598,7 @@ async def process_submission(
         }
     )
     if LOCAL_SORT and not record.get("rated_by"):
-        asyncio.create_task(rate_entry(record, event_cb))
+        asyncio.create_task(_rate_new(record, event_cb))
 
     await _emit(
         event_cb,
@@ -647,32 +649,82 @@ async def sort_entry(record: Dict[str, Any], event_cb: EventCallback = None) -> 
     return True
 
 
+async def _ask_gemma(system: str, user: str, most: int) -> Dict[str, Any]:
+    """One question to the local model, answered in JSON. {} when the answer cannot be read; raises when the model is not there."""
+    async with _sorting:
+        answer = await ollama_client.chat.completions.create(
+            model=LOCAL_VISION_MODEL,
+            messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
+            temperature=0, max_tokens=most, reasoning_effort="none", timeout=90,
+        )
+        if light.on():
+            await light.send_away(OLLAMA_BASE_URL, LOCAL_VISION_MODEL)
+    try:
+        return _extract_json(answer.choices[0].message.content or "")
+    except ValueError:
+        return {}
+
+
+async def _settled(record: Dict[str, Any], asks: str, why: str) -> str:
+    """Why a request to the owner no longer waits, judged by the entries that came after it. Empty while it still does."""
+    later = list_later(record)
+    gone = rating.went_on(record, why, later)
+    near = [] if gone else rating.related(record, later)
+    if near:
+        said = await _ask_gemma(rating.SETTLED, rating.settled_question(record, asks, why, near), 60)
+        by = said.get("by")
+        if said.get("still_open") is False and isinstance(by, int) and 1 <= by <= len(near):
+            gone = f"It asked for you, but a later entry settled it: {near[by - 1]['short_title'] or near[by - 1]['title']}."
+    return gone
+
+
 async def rate_entry(record: Dict[str, Any], event_cb: EventCallback = None) -> bool:
     """Lets Gemma rate an entry and write its title and preview. False when the local model is not there; then it stays unrated and visible."""
     sure = rating.by_rule(record)
     reply: Dict[str, Any] = {}
-    if sure != "noise":  # nobody reads the preview of a test
-        try:
-            system = rating.SYSTEM + rating.examples(list_corrections())
-            async with _sorting:
-                answer = await ollama_client.chat.completions.create(
-                    model=LOCAL_VISION_MODEL,
-                    messages=[{"role": "system", "content": system}, {"role": "user", "content": rating.question(record)}],
-                    temperature=0, max_tokens=220, reasoning_effort="none", timeout=90,
-                )
-                if light.on():
-                    await light.send_away(OLLAMA_BASE_URL, LOCAL_VISION_MODEL)
-            reply = _extract_json(answer.choices[0].message.content or "")
-        except ValueError:
-            pass  # an answer that cannot be read: the rule or "result" stands, with a title from the entry itself
-        except Exception as exc:
-            print(f"[auditor] {record['id']}: not rated by the local model: {type(exc).__name__}", flush=True)
-            return False
-    value, title, line, asks = rating.read(reply, record)
-    stored = set_rating(record["id"], sure or value or "result", "rule" if sure else "gemma", title, line, asks)
+    try:
+        if sure != "noise":  # nobody reads the preview of a test
+            system, asked = rating.SYSTEM + rating.examples(list_corrections()), rating.question(record)
+            reply = await _ask_gemma(system, asked, 420)
+            seen = await _ask_gemma(rating.FAULT, asked, 160) if rating.may_be_fault(record) else {}
+            if seen.get("seen") is True:
+                fault = {**reply, "open": "fault", "quote": seen.get("quote"), "do": seen.get("do")}
+                reply = fault if rating.claims(fault) and not rating.doubt(fault, record) else reply
+            wrong = rating.doubt(reply, record) if rating.claims(reply) else ""
+            if wrong:  # it often names the wrong kind or the wrong words: one second try, with the objection
+                reply = {**reply, **await _ask_gemma(system, rating.again(asked, reply, wrong), 420)}
+        value, title, line, asks, why = rating.read(reply, record)
+        if value == "needs_you" and not sure:
+            gone = await _settled(record, asks, why)
+            if gone:
+                value, asks, why = "result", "", gone
+    except Exception as exc:
+        print(f"[auditor] {record['id']}: not rated by the local model: {type(exc).__name__}", flush=True)
+        return False
+    if sure:
+        asks, why = "", "It is a test or a copy of another entry."
+    stored = set_rating(record["id"], sure or value or "result", "rule" if sure else "gemma", title, line, asks, why)
     if stored:
         await _emit(event_cb, record["id"], "GEMMA4_LOCAL", stored["domain"], "RATED", f"Rated '{record['title']}': {stored['rating']}.", {"title": record["title"], "rating": stored["rating"]})
     return True
+
+
+async def settle_waiting(record: Dict[str, Any], event_cb: EventCallback = None) -> None:
+    """A new entry may be the answer to an older one that waits for the owner: looks at those again."""
+    try:
+        for old in list_waiting():
+            if old["id"] == record["id"] or old["created_at"] >= record["created_at"]:
+                continue
+            gone = await _settled(old, old["asks"], old["why"])
+            if gone and set_rating(old["id"], "result", "gemma", why=gone):
+                await _emit(event_cb, old["id"], "GEMMA4_LOCAL", old["domain"], "RATED", f"No longer waits for you: '{old['title']}'.", {"title": old["title"], "rating": "result"})
+    except Exception as exc:
+        print(f"[auditor] {record['id']}: older entries not looked at again: {type(exc).__name__}", flush=True)
+
+
+async def _rate_new(record: Dict[str, Any], event_cb: EventCallback = None) -> None:
+    if await rate_entry(record, event_cb) and not record.get("is_test"):
+        await settle_waiting(record, event_cb)
 
 
 async def sort_later_loop():

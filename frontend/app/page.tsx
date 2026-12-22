@@ -19,6 +19,7 @@ import { useAgents } from "@/components/agents";
 import { topicName, useTopics } from "@/components/topics";
 import CouncilStage from "@/components/CouncilStage";
 import { statusStyle } from "@/components/status";
+import Undo, { type Note } from "@/components/Undo";
 
 const SECRET_KEY = "merlin-ingest-secret"; // kept in this browser only, for uploads
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
@@ -95,6 +96,8 @@ export default function MerlinDashboard() {
   const [uploadError, setUploadError] = useState("");
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [dragging, setDragging] = useState(false);
+  const [note, setNote] = useState<Note | null>(null), [forGood, setForGood] = useState<string | null>(null), noted = useRef(0);
+  const tell = (text: string, undo?: () => void) => setNote({ key: ++noted.current, text, undo });
 
   async function refreshSubmissions(selectNewest = false) {
     try {
@@ -133,7 +136,7 @@ export default function MerlinDashboard() {
         if (evt.stage === "AUDIT_COMPLETE") {
           refreshSubmissions(true);
           refreshAuditInfo();
-        } else if (["AUDIT_DEFERRED", "AUDIT_SKIPPED", "SORTED"].includes(evt.stage)) {
+        } else if (["AUDIT_DEFERRED", "AUDIT_SKIPPED", "SORTED", "RATED"].includes(evt.stage)) {
           refreshSubmissions(); // keep the current selection
           refreshAuditInfo();
         }
@@ -173,51 +176,26 @@ export default function MerlinDashboard() {
     }
   }
 
-  async function bulkArchive(kind: "quota_errors", label: string) {
-    if (!window.confirm(`Archive ${label}? You can restore them from the archive view.`)) return;
-    try {
-      const res = await fetch(`${API_URL}/api/submissions/bulk-archive`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ kind }),
-      });
-      if (res.ok) {
-        const out = await res.json();
-        setLiveStatus(`Archived ${out.count} ${label}.`);
-      } else {
-        setLiveStatus(`Bulk archive failed (HTTP ${res.status})`);
-      }
-    } catch {
-      setLiveStatus("Bulk archive failed: backend unreachable");
-    }
-    await refreshSubmissions();
-  }
-
-  // Several entries at once. The trash keeps them for 30 days; only from there can they be deleted for good.
-  async function changeMany(ids: string[], action: "archive" | "unarchive" | "trash" | "restore") {
-    if (!ids.length) return;
-    const what = ids.length === 1 ? "this entry" : `these ${ids.length} entries`;
-    if (action === "trash" && !window.confirm(`Delete ${what}? They stay in the trash for ${TRASH_DAYS} days and can be restored until then.`)) return;
-    await send("/api/submissions/many", { ids, action });
-  }
-
-  async function clearTests() {
-    if (window.confirm(`Delete all test entries? They stay in the trash for ${TRASH_DAYS} days and can be restored until then.`)) await send("/api/submissions/trash-tests");
-  }
-
-  async function send(path: string, body?: object) {
-    const done = { archive: "archived", unarchive: "restored", trash: "moved to the trash", restore: "restored from the trash" };
+  // Several entries at once, without asking first: everything here can be taken back, right away or from the archive or the trash.
+  // Only the trash can delete for good, and that asks on the page itself.
+  const DONE = { archive: "archived", unarchive: "restored", trash: `moved to the trash, where they stay for ${TRASH_DAYS} days`, restore: "restored from the trash" };
+  const OPPOSITE = { archive: "unarchive", unarchive: "archive", trash: "restore", restore: "trash" } as const;
+  async function send(path: string, body?: object, undoing = false) {
     try {
       const res = await fetch(`${API_URL}${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const out = await res.json();
-      setLiveStatus(`${out.count} ${out.count === 1 ? "entry" : "entries"} ${done[out.action as keyof typeof done]}.`);
+      if (!res.ok) throw new Error(`the hub answered ${res.status}`);
+      const out = (await res.json()) as { action?: keyof typeof DONE; count: number; ids: string[] }, action = out.action ?? "archive";
+      const say = action === "trash" && out.count === 1 ? `moved to the trash, where it stays for ${TRASH_DAYS} days` : DONE[action];
+      tell(out.count ? `${out.count} ${out.count === 1 ? "entry" : "entries"} ${say}.` : "There was nothing to change.", undoing || !out.count ? undefined : () => { setNote(null); void send("/api/submissions/many", { ids: out.ids, action: OPPOSITE[action] }, true); });
       setChosen(new Set());
     } catch (e) {
-      setLiveStatus(`Nothing was changed: ${e instanceof TypeError ? "backend unreachable" : (e as Error).message}`);
+      tell(`Nothing was changed: ${e instanceof TypeError ? "the hub can’t be reached" : (e as Error).message}.`);
     }
     await refreshSubmissions();
   }
+  const changeMany = async (ids: string[], action: keyof typeof OPPOSITE) => { if (ids.length) await send("/api/submissions/many", { ids, action }); };
+  const clearTests = () => send("/api/submissions/trash-tests");
+  const archiveErrors = () => send("/api/submissions/bulk-archive", { kind: "quota_errors" });
 
   async function changeSubmission(id: string, method: "PATCH" | "DELETE", body?: { domain?: string; archived?: boolean; is_test?: boolean; is_baseline?: boolean; rating?: string }) {
     try {
@@ -308,7 +286,7 @@ export default function MerlinDashboard() {
 
   return (
     <div
-      className="relative h-screen overflow-hidden bg-[#070605] text-slate-100"
+      className="tips relative h-screen overflow-hidden bg-[#070605] text-slate-100"
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
@@ -356,7 +334,8 @@ export default function MerlinDashboard() {
           </span>
           {auditInfo && (
             <span
-              title={auditInfo.models.map((m) => `${m.model}: ${m.calls_today}${m.daily_cap ? `/${m.daily_cap}` : ""} today${m.available ? "" : " (unavailable)"}`).join("\n")}
+              tabIndex={0}
+              data-tip={auditInfo.models.map((m) => `${m.model}: ${m.calls_today}${m.daily_cap ? `/${m.daily_cap}` : ""} today${m.available ? "" : " (unavailable)"}`).join("\n")}
               className={`px-3 py-1.5 rounded-full border flex items-center gap-1.5 ${
                 auditInfo.auto_audit_enabled ? "border-emerald-500/40 text-emerald-300" : "border-sky-500/40 text-sky-300"
               }`}
@@ -395,7 +374,7 @@ export default function MerlinDashboard() {
 
       <div className="pointer-events-auto relic-panel px-3 py-2 flex flex-wrap justify-end items-center gap-3 text-xs text-slate-400">
         <button
-          onClick={() => bulkArchive("quota_errors", "old 429/error rows")}
+          onClick={archiveErrors}
           className="px-2.5 py-1 rounded border border-slate-700 hover:bg-slate-800 text-slate-300"
         >
           Quarantine 429/error rows
@@ -634,7 +613,7 @@ export default function MerlinDashboard() {
                 {statusStyle(active.audit_status).needsAudit && !active.archived && !active.deleted_at && (
                   <button
                     onClick={() => runAudit(active.id)}
-                    title="Calls the audit LLM for this one entry"
+                    data-tip="Calls the audit LLM for this one entry"
                     className="px-3 py-1.5 rounded-lg border border-sky-500/50 text-sky-300 hover:bg-sky-500/10"
                   >
                     Run audit
@@ -666,17 +645,17 @@ export default function MerlinDashboard() {
                     </button>
                   </>
                 )}
-                {active.deleted_at && (
-                  <button
-                    onClick={() => {
-                      if (window.confirm(`Permanently delete "${active.title}" and its files? This cannot be undone.`)) {
-                        changeSubmission(active.id, "DELETE");
-                      }
-                    }}
-                    className="px-3 py-1.5 rounded-lg border border-rose-500/50 text-rose-300 hover:bg-rose-500/10"
-                  >
+                {active.deleted_at && forGood !== active.id && (
+                  <button onClick={() => setForGood(active.id)} className="px-3 py-1.5 rounded-lg border border-rose-500/50 text-rose-300 hover:bg-rose-500/10">
                     Delete permanently
                   </button>
+                )}
+                {active.deleted_at && forGood === active.id && (
+                  <span role="group" aria-label="Delete permanently" className="flex flex-wrap items-center gap-2 rounded-lg border border-rose-500/50 bg-rose-500/10 px-3 py-1.5 text-rose-200">
+                    This removes the entry and its files for good. It can’t be undone.
+                    <button autoFocus onClick={() => setForGood(null)} className="px-3 py-1 rounded border border-slate-600 text-slate-200 hover:bg-slate-800">Keep it</button>
+                    <button onClick={() => { setForGood(null); changeSubmission(active.id, "DELETE"); }} className="px-3 py-1 rounded border border-rose-400 bg-rose-900/60 text-rose-50 hover:bg-rose-800">Delete for good</button>
+                  </span>
                 )}
               </div>
 
@@ -787,6 +766,7 @@ export default function MerlinDashboard() {
         )}
       </main>
       </div>
+      <Undo note={note} onGone={() => setNote(null)} />
     </div>
   );
 }

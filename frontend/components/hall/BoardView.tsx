@@ -6,7 +6,7 @@ import { topicName, type Topic } from "../topics";
 import { BOARDS, boardFor, onGreat, slateOn, waits, type BoardId } from "./board";
 import { AskLine, BriefPage, useBriefing } from "./Briefing";
 import Chart from "./Chart";
-import { ago, RATINGS, stepsOf, toneOf, type Entry, type Rating, type Series, type WorkedOut } from "./entry";
+import { ago, isHeavy, RATINGS, stepsOf, toneOf, type Entry, type Rating, type Series, type WorkedOut } from "./entry";
 import { chartOf, pretty } from "./figure";
 import { Badge } from "./OrbView";
 import { sketchFigure, sketchSeries } from "./sketch";
@@ -96,34 +96,39 @@ function Simulation({ entry }: { entry: Entry }) {
   );
 }
 
-/** Everything about one entry, in the order it is needed: what is wrong, how sure that is, what to do, and then the rest. */
+/** Folded away until it is wanted: the original text and everything else that is not needed to act. */
+const Fold = ({ name, children }: { name: string; children: React.ReactNode }) => <details className={css.fold}><summary>{name}</summary><div>{children}</div></details>;
+const count = (n: number, one: string, many: string) => `${n === 1 ? "one" : n} ${n === 1 ? one : many}`;
+
+/** One entry in the order it is needed: what it is, what the owner must do, its numbers. The words it came with are folded away underneath. */
 function EntryPage({ entry, who, still, onAudit, auditing, trouble }: { entry: Entry; who: string; still: boolean; onAudit: (() => void) | null; auditing: boolean; trouble: string }) {
-  const v = toneOf(entry), steps = stepsOf(entry), figure = useMemo(() => chartOf(entry), [entry]), nums = entry.metrics.filter((m) => m.label), big = nums.length <= 6 ? nums : [], sure = entry.details?.confidence, cfd = entry.details?.cfd;
+  const v = toneOf(entry), steps = stepsOf(entry), figure = useMemo(() => chartOf(entry), [entry]), nums = entry.metrics.filter((m) => m.label), big = nums.length <= 6 ? nums : [], sure = entry.details?.confidence, cfd = entry.details?.cfd, wrong = entry.discrepancies.length, mine = waits(entry);
   return (
     <>
-      <section data-lead>
-        <h3>{v.tone === "red" ? "What’s wrong" : v.tone === "amber" ? "Check this" : v.audited ? "What the audit says" : "Not checked yet"}</h3>
-        {entry.discrepancies.length > 0 ? <ul className={css.wrong}>{entry.discrepancies.map((d, i) => { const q = entry.doubts?.[i]; return <li key={i} data-tone={q?.intentional ? "amber" : "red"}><Badge tone={q?.intentional ? "amber" : "red"} /><div><p>{sentence(d)}</p>{q?.assumption && <p className={css.note}>This assumes: {sentence(q.assumption)}</p>}{q?.intentional && <p className={css.note}>It could be meant this way. Check this.</p>}</div></li>; })}</ul>
-          : v.audited ? <p>{sentence(entry.executive_summary || "Nothing wrong was found")}</p>
-          : <p>Nobody has checked this entry, so these are {who}’s own words and numbers.</p>}
+      <section data-lead><h3>In short</h3><p className={css.short}>{entry.preview || sentence(entry.short_title || entry.title)}</p></section>
+      <section className={css.todo} data-waits={mine}>
+        <h3>What you need to do</h3>
+        {mine ? <p className={css.short}>{entry.asks ? sentence(entry.asks) : entry.rated_by === "you" ? "You marked this as needing you." : "The audit found something wrong. Look at it below."}</p> : <p className={css.short}>Nothing.</p>}
+        {entry.why && entry.rated_by !== "you" && <p className={css.note}>{mine && "Why: "}{entry.why}</p>}
+      </section>
+      <section>
+        <h3>Can you trust it?</h3>
+        <p>{!v.audited ? `Not checked yet, so these are ${who}’s own words and numbers.` : wrong ? `The audit made ${count(wrong, "remark", "remarks")}.` : v.tone === "amber" ? "The audit could not confirm it." : "The audit found nothing wrong."}{cfd && !entry.worked_out?.cfd?.validated && " The simulation has no real test to compare with."}</p>
         {entry.source_notice && <p><strong>Unverified source.</strong> {entry.source_notice}</p>}{entry.triage_warning && <p>{entry.triage_warning}</p>}
         {onAudit && <p><button type="button" className={css.main} onClick={onAudit} disabled={auditing}>{auditing ? "Auditing…" : "Run audit"}</button></p>}
         {trouble && <p role="alert"><strong>{trouble}</strong></p>}
       </section>
-      <section>
-        <h3>How sure</h3>
-        <p>{sure ? `${who} gives it ${sure} confidence.` : `${who} didn’t say how sure this is.`}{v.audited && (entry.python_verification_output ? " The audit recalculated the numbers." : " The audit read it but ran no calculation.")}{cfd && !entry.worked_out?.cfd?.validated && " The simulation has no real test to compare with."}</p>
-        {entry.details?.assumptions?.length ? <><p className={css.note}>It assumes:</p><ul>{entry.details.assumptions.map((a, i) => <li key={i}>{sentence(a)}</li>)}</ul></> : null}
-      </section>
-      {(steps.length > 0 || waits(entry)) && <section><h3>What to do next</h3>{steps.length ? <ol>{steps.map((s, i) => <li key={i}>{sentence(s)}</li>)}</ol> : <p>{entry.asks ? sentence(entry.asks) : "No next step came with it."}</p>}</section>}
       {big.length > 0 && <section><h3>Figures</h3><dl className={css.figures}>{big.map((m, i) => <div key={i}><dd>{typeof m.value === "number" ? amount(m.value, m.unit) : `${m.value} ${m.unit ?? ""}`}</dd><dt>{m.label}</dt></div>)}</dl></section>}
       {figure && <section className={css.whole}><h3>{figure.title || "Chart"}</h3><Chart className={css.chart} still={still} label={figure.describe} draw={(pen, box, ink, size) => sketchFigure(pen, figure.panels, box, ink, size)} /></section>}
       <Simulation entry={entry} /><Trends entry={entry} still={still} /><Calculations entry={entry} />
       {!big.length && nums.length > 0 && <section><h3>Figures</h3><dl className={css.rows}>{nums.map((m, i) => <div key={i}><dt>{m.label}</dt><dd>{typeof m.value === "number" ? amount(m.value, m.unit) : `${m.value} ${m.unit ?? ""}`}</dd></div>)}</dl></section>}
-      {(entry.summary || !v.audited) && <section><h3>What {who} sent</h3>{(entry.summary || "No summary came with it.").split(/\n+/).map((p, i) => <p key={i}>{p}</p>)}</section>}
-      {v.audited && entry.discrepancies.length > 0 && entry.executive_summary && <section><h3>The auditor’s summary</h3><p>{entry.executive_summary}</p></section>}
-      {entry.trends.length > 0 && <section><h3>Compared with earlier entries</h3><ul>{entry.trends.map((t, i) => <li key={i}>{sentence(t)}</li>)}</ul></section>}
-      {entry.files.length > 0 && <section><h3>Files</h3><ul className={css.files}>{entry.files.map((f) => <li key={f}>{f}</li>)}</ul></section>}
+      {wrong > 0 && <Fold name={`What the audit remarked (${wrong})`}><ul className={css.wrong}>{entry.discrepancies.map((d, i) => { const q = entry.doubts?.[i]; return <li key={i} data-tone={q?.intentional ? "amber" : "red"}><Badge tone={q?.intentional ? "amber" : "red"} /><div><p>{sentence(d)}</p>{q?.assumption && <p className={css.note}>This assumes: {sentence(q.assumption)}</p>}{q?.intentional && <p className={css.note}>It could be meant this way. Check this.</p>}</div></li>; })}</ul></Fold>}
+      {v.audited && entry.executive_summary && <Fold name="The auditor’s summary"><p>{entry.executive_summary}</p><p className={css.note}>{entry.python_verification_output ? "It recalculated the numbers." : "It read the entry but ran no calculation."}</p></Fold>}
+      {steps.length > 0 && <Fold name={`Next steps it suggests (${steps.length})`}><ol>{steps.map((s, i) => <li key={i}>{sentence(s)}</li>)}</ol></Fold>}
+      {(sure || entry.details?.assumptions?.length) && <Fold name={`How sure ${who} is`}>{sure && <p>{who} gives it {sure} confidence.</p>}{entry.details?.assumptions?.length ? <><p>It assumes:</p><ul>{entry.details.assumptions.map((a, i) => <li key={i}>{sentence(a)}</li>)}</ul></> : null}</Fold>}
+      <Fold name={`Everything ${who} wrote`}>{(entry.summary || "No text came with it.").split(/\n+/).map((p, i) => <p key={i}>{p}</p>)}</Fold>
+      {entry.trends.length > 0 && <Fold name="Compared with earlier entries"><ul>{entry.trends.map((t, i) => <li key={i}>{sentence(t)}</li>)}</ul></Fold>}
+      {entry.files.length > 0 && <Fold name={`Files (${entry.files.length})`}><ul className={css.files}>{entry.files.map((f) => <li key={f}>{f}</li>)}</ul></Fold>}
     </>
   );
 }
@@ -136,13 +141,13 @@ function ListPage({ board, records, agents, onOpen }: { board: BoardId; records:
   })();
   const some = parts.filter(([, l]) => l.length);
   if (!some.length) return <p className={css.none}>{board === "needs" ? "Nothing waits for you." : board === "results" ? "No results yet." : "Nothing here yet. Simulations, trends and calculations appear here, and you can move any entry here from its own page."}</p>;
-  return some.map(([name, list]) => <section key={name} data-list>{name && <h3>{name}</h3>}<ul className={css.list}>{list.map((e) => { const v = toneOf(e); return <li key={e.id}><button type="button" onClick={() => onOpen(e.id)}><Badge tone={v.tone} /><span><b>{e.short_title || e.title}</b><small>{nameIn(agents, e.source_agent)}, {ago(e.created_at)}, {v.say.toLowerCase()}</small></span></button></li>; })}</ul></section>);
+  return some.map(([name, list]) => <section key={name} data-list>{name && <h3>{name}</h3>}<ul className={css.list}>{list.map((e) => { const v = toneOf(e); return <li key={e.id}><button type="button" onClick={() => onOpen(e.id)}><Badge tone={v.tone} /><span><b>{e.short_title || e.title}</b><small>{nameIn(agents, e.source_agent)}, {ago(e.created_at)}, {v.say.toLowerCase()}</small>{board === "needs" && e.asks && <small className={css.asks}>{sentence(e.asks)}</small>}</span></button></li>; })}</ul></section>);
 }
 
 /** What is written on the board being read. It lies exactly on the slate, which the viewer stands straight in front of. */
-export default function BoardView({ open, there, records, all, agents, topics, still, onOpen, onClose, onRate, onChanged, onBurn }: {
+export default function BoardView({ open, there, records, all, agents, topics, still, onOpen, onClose, onRate, onChanged, onAway }: {
   open: Open; there: boolean; records: Entry[]; all: Entry[] | null; agents: AgentInfo[] | null; topics: Topic[]; still: boolean;
-  onOpen: (o: Open) => void; onClose: () => void; onRate: (id: string, r: Rating) => void; onChanged: () => void; onBurn: (way: "away" | "back") => void;
+  onOpen: (o: Open) => void; onClose: () => void; onRate: (id: string, r: Rating) => void; onChanged: () => void; onAway: (e: Entry, how: "archive" | "trash") => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null), [size, setSize] = useState<[number, number]>([0, 0]), [run, setRun] = useState<{ id: string; why: string } | null>(null), [said, setSaid] = useState("");
   const entry = open.entry ? all?.find((e) => e.id === open.entry) ?? null : null, id = open.entry, brief = !!open.brief && !id, news = useBriefing(!!open.brief);
@@ -174,15 +179,14 @@ export default function BoardView({ open, there, records, all, agents, topics, s
     try { const r = await fetch(`${API_URL}/api/submissions/${id}/audit`, { method: "POST" }); setRun({ id: id!, why: r.ok || r.status === 409 ? "" : `The audit didn’t start (error ${r.status}).` }); }
     catch { setRun({ id: id!, why: "The audit didn’t start: can’t reach the hub." }); }
   };
-  const mark = async (body: Partial<Pick<Entry, "archived" | "is_test" | "is_baseline" | "on_board">>, done: string) => {
+  const mark = async (body: Partial<Pick<Entry, "is_baseline" | "on_board">>, done: string) => {
     try { const r = await fetch(`${API_URL}/api/submissions/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }); if (!r.ok) throw new Error(); setSaid(done); onChanged(); return true; }
     catch { setSaid("That wasn’t saved. Try again."); return false; }
   };
-  const archive = async () => { if (window.confirm(`Archive "${entry!.title}"? You can restore it on the dashboard.`) && (await mark({ archived: true }, "Archived."))) { onBurn("away"); onClose(); } };
   const move = async () => { const to = !entry!.on_board; if (await mark({ on_board: to }, "")) { if (to) onOpen({ ...open, board: "great" }); else onClose(); } };
 
   const v = entry && toneOf(entry), who = entry ? nameIn(agents, entry.source_agent) : "", at = BOARDS.find((b) => b.id === open.board)!, title = entry ? entry.short_title || entry.title : brief ? "Morning brief" : at.label;
-  const short = !!entry && open.board !== "great" && entry.summary.length + entry.discrepancies.join().length < 420 && !entry.plotly_chart && entry.metrics.length < 3;
+  const short = !!entry && open.board !== "great" && !isHeavy(entry) && entry.metrics.length < 3;
   const heavyHere = !!entry && !entry.on_board && boardFor(entry) === "great"; // it belongs here by itself, so there is nothing to move back
   return (
     <dialog ref={dialog} className={css.view} aria-labelledby="board-title" onCancel={(e) => { e.preventDefault(); up(); }} onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); up(); } }} onClick={(e) => e.target === e.currentTarget && onClose()}>
@@ -200,7 +204,7 @@ export default function BoardView({ open, there, records, all, agents, topics, s
             <span role="group" aria-label="Rating">{RATINGS.map((r) => <button key={r.id} type="button" aria-pressed={entry.rating === r.id} onClick={() => onRate(entry.id, r.id)}>{r.name}</button>)}</span>
             {!heavyHere && <button type="button" onClick={move}>{entry.on_board ? "Put back into the orb" : "Move to the Great Board"}</button>}
             <button type="button" onClick={() => mark({ is_baseline: !entry.is_baseline }, entry.is_baseline ? "Baseline cleared." : "This is now the baseline.")}>{entry.is_baseline ? "Clear baseline" : "Set as baseline"}</button>
-            <button type="button" onClick={archive}>Archive</button><span role="status">{said}</span>
+            <button type="button" onClick={() => onAway(entry, "archive")}>Archive</button><button type="button" className={css.burn} onClick={() => onAway(entry, "trash")}>Delete</button><span role="status">{said}</span>
           </div>) : brief ? <><AskLine onAsk={news.ask} busy={!!news.said?.busy} hears={!!news.brief?.hears} /><div className={css.does}><button type="button" onClick={() => onOpen({ board: "needs", entry: null })}>What needs you</button></div></>
           : open.board !== "great" ? <div className={css.does}>{open.board === "needs" && <button type="button" onClick={() => onOpen({ board: "needs", entry: null, brief: true })}>Morning brief</button>}<button type="button" onClick={() => onOpen({ board: "great", entry: null })}>Go to the Great Board</button></div> : null}>
           {entry ? <EntryPage entry={entry} who={who} still={still} onAudit={!v!.audited || entry.audit_status === "UNVERIFIED" ? audit : null} auditing={running} trouble={run?.id === id ? run?.why ?? "" : ""} />

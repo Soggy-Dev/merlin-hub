@@ -8,6 +8,7 @@ import { useTopics } from "@/components/topics";
 import type { Agent } from "@/components/hall/HallCharacters";
 import GodsEye from "@/components/hall/GodsEye";
 import BoardView, { type Open } from "@/components/hall/BoardView";
+import Undo, { type Note } from "@/components/Undo";
 import OrbView from "@/components/hall/OrbView";
 import { EYE, EYE_ONLY, NO_NODES, type Layer } from "@/components/hall/useNodes";
 import type { Gate } from "@/components/hall/Portal";
@@ -121,7 +122,20 @@ export default function HallPage() {
   const { records, all, failed, rate, reload } = useRecords(!!agents, filed);
   const changed = useCallback(() => { void reload(); }, [reload]);
   const onEntry = useCallback((id: string) => { const e = all?.find((x) => x.id === id); if (e) show({ board: boardFor(e), entry: id }); }, [all, show]);
-  const burn = useCallback((way: "away" | "back") => { setTimeout(() => live.current.burns.push(way), 380); }, [live]);
+  // Archived or deleted: its scroll burns at once, and for a few seconds that can be undone. Nothing is asked first, since both can be restored.
+  const [note, setNote] = useState<Note | null>(null), noted = useRef(0);
+  const away = useCallback((e: Entry, how: "archive" | "trash") => {
+    const name = e.short_title || e.title, tell = (text: string, undo?: () => void) => setNote({ key: ++noted.current, text, undo });
+    const send = async (action: string) => { const r = await fetch(`${API_URL}/api/submissions/many`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids: [e.id], action }) }); if (!r.ok) throw new Error(String(r.status)); };
+    const burn = (way: "away" | "back", after = 0) => setTimeout(() => live.current.burns.push(way), after);
+    shut(); burn("away", 380);
+    const saved = send(how).then(() => true, () => { burn("back", 400); tell(`“${name}” is still here: the hub didn’t save that. Try again.`); return false; }).finally(reload);
+    tell(how === "archive" ? `“${name}” is archived.` : `“${name}” is in the trash. It stays there for 30 days.`, async () => {
+      setNote(null); if (!(await saved)) return;
+      try { await send(how === "archive" ? "unarchive" : "restore"); burn("back"); tell(`“${name}” is back.`); } catch { tell(`“${name}” couldn’t be brought back just now. You can restore it on the dashboard.`); }
+      void reload();
+    });
+  }, [live, reload, shut]);
   const onMember = useCallback((id: Agent) => { if (layer !== "hall" || open) return; live.current.poke[id] = now(); setCloseUp(null); setCard((c) => (c === id ? null : id)); }, [layer, open, live]);
   const onBoard = useCallback((id: string) => {
     if (id === "GEMMA") return onMember(id);
@@ -215,23 +229,24 @@ export default function HallPage() {
           </button>
         </div>
       )}
-      <p className={styles.status} role="status" data-shown={!!status && !focus && !open}>{status}</p>
-      <button type="button" className={styles.sound} aria-label={off ? "Turn sound on" : "Mute sound"} title={off ? "Turn sound on" : "Mute sound"} data-off={off} data-away={gate !== "shut" || !!open} onClick={toggle}>
+      <p className={styles.status} role="status" data-shown={!!status && !focus && !open && !note}>{status}</p>
+      <button type="button" className={styles.sound} aria-label={off ? "Turn sound on" : "Mute sound"} data-tip={off ? "Turn sound on" : "Mute sound"} data-off={off} data-away={gate !== "shut" || !!open} onClick={toggle}>
         <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
           <path d="M4 9.5v5h3.4L12 18.6V5.4L7.4 9.5z" />
           {off ? <path d="M16 9.6l4.8 4.8M20.8 9.6L16 14.4" /> : <path d="M15.4 9.2a4 4 0 0 1 0 5.6M18 6.8a7.4 7.4 0 0 1 0 10.4" />}
         </svg>
       </button>
-      <button type="button" className={`${styles.sound} ${styles.feather}`} aria-label="Light mode: close the 3D hall and keep receiving entries" title="Light mode: close the 3D hall and keep receiving entries" data-away={gate !== "shut" || !!open} onClick={() => lighten(false)}>
+      <button type="button" className={`${styles.sound} ${styles.feather}`} aria-label="Light mode: close the 3D hall and keep receiving entries" data-tip="Light mode: close the 3D hall and keep receiving entries" data-away={gate !== "shut" || !!open} onClick={() => lighten(false)}>
         <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M20 4c-7 0-13 4-14 12l-2 4M6 16c6 1 12-2 14-12M9 13l6-4" /></svg>
       </button>
-      <button type="button" className={`${styles.sound} ${styles.sun}`} aria-label="Morning brief, and questions for Merlin" title="Morning brief, and questions for Merlin" data-away={gate !== "shut" || !!open || !ready} onClick={() => { if (focus) go("hall"); show({ board: "needs", entry: null, brief: true }); }}>
+      <button type="button" className={`${styles.sound} ${styles.sun}`} aria-label="Morning brief, and questions for Merlin" data-tip="Morning brief, and questions for Merlin" data-away={gate !== "shut" || !!open || !ready} onClick={() => { if (focus) go("hall"); show({ board: "needs", entry: null, brief: true }); }}>
         <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M3 18h18M7 18a5 5 0 0 1 10 0M12 6.5v3M4.8 10.8l2 1.6M19.2 10.8l-2 1.6" /></svg>
       </button>
-      {music !== null && <button type="button" className={`${styles.sound} ${styles.note}`} aria-pressed={music} aria-label="The orb moves to the music on this computer" title={music ? "The orb is moving to your music. Click to stop." : "Let the orb move to the music on this computer"} data-off={!music} data-away={gate !== "shut" || !!open} onClick={toggleMusic}>
+      {music !== null && <button type="button" className={`${styles.sound} ${styles.note}`} aria-pressed={music} aria-label="The orb moves to the music on this computer" data-tip={music ? "The orb is moving to your music. Click to stop." : "Let the orb move to the music on this computer"} data-off={!music} data-away={gate !== "shut" || !!open} onClick={toggleMusic}>
         <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M9 17.5V6l10-2v11.5" /><circle cx="6.6" cy="17.5" r="2.4" /><circle cx="16.6" cy="15.5" r="2.4" />{!music && <path d="M4 4l16 16" />}</svg>
       </button>}
-      {open && <BoardView open={open} there={there === open.board} records={records ?? NONE} all={all} agents={agents} topics={topics} still={still} onOpen={show} onClose={shut} onRate={rate} onChanged={changed} onBurn={burn} />}
+      {open && <BoardView open={open} there={there === open.board} records={records ?? NONE} all={all} agents={agents} topics={topics} still={still} onOpen={show} onClose={shut} onRate={rate} onChanged={changed} onAway={away} />}
+      {!open && <Undo note={note} onGone={() => setNote(null)} />}
     </main>
   );
 }

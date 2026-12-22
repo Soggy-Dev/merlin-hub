@@ -164,6 +164,10 @@
 .sound:focus-visible { outline: 2px solid #ffc873; outline-offset: 2px; }
 .sound[data-off="true"] { color: #b59a78; }
 .sound[data-away="true"] { visibility: hidden; }
+/* What a button is for, on a slip of parchment. */
+.hall [data-tip]::after { content: attr(data-tip); position: absolute; right: 0; bottom: calc(100% + 10px); width: max-content; max-width: 260px; padding: 5px 12px 7px; background: #e9d7ad radial-gradient(circle at 50% 40%, #f1e2bd 0%, #dfc797 100%); box-shadow: 0 6px 18px #000a; color: #2c1a0c; font-family: var(--font-garamond), serif; font-size: 17px; line-height: 1.25; text-align: left; opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 160ms ease-out 260ms, visibility 0s 420ms; }
+.sound[data-tip]:is(:hover, :focus-visible)::after, .seal[data-tip]:is(:hover, :focus-visible)::after { opacity: 1; visibility: visible; transition-delay: 260ms; }
+.seal[data-tip]::after { right: auto; left: 0; top: calc(100% + 10px); bottom: auto; }
 .feather { right: 70px; }
 .sun { right: 122px; }
 .note { right: 174px; }

@@ -4,9 +4,12 @@ import * as THREE from "three";
  * Hands with fingers. The model says where they bend (`fingers` on HandL and HandR: one chain per finger from knuckle to tip,
  * the thumb last); the bones are made here, so a hand stays one mesh and costs one draw call.
  */
-export interface Hand { root: THREE.Object3D; bones: { bone: THREE.Bone; axis: THREE.Vector3; finger: number; joint: number }[]; bend: Float32Array; spread: number }
+export interface Hand { root: THREE.Object3D; bones: { bone: THREE.Bone; axis: THREE.Vector3; finger: number; joint: number }[]; bend: Float32Array; chains: THREE.Vector3[][]; thick: number; grips: Map<number, Grip>; pole: Grip | null; wrap: number }
+/** How this hand closes round a pole: where the pole lies, in the hand's own space, and how far every joint bends before it touches. */
+export interface Grip { at: THREE.Vector3; bend: number[] }
 type P = [number, number, number];
-const FLESH = new Set(["bone", "silver", "glove", "joint"]), UP = new THREE.Vector3(0, 1, 0);
+const FLESH = new Map([["bone", 0.0125], ["silver", 0.0125], ["glove", 0.0148], ["joint", 0.0148]]); // what fingers are made of, and half their thickness
+const UP = new THREE.Vector3(0, 1, 0);
 const step = (x: number) => { const v = Math.min(1, Math.max(0, x)); return v * v * (3 - 2 * v); };
 
 export function articulate(root: THREE.Object3D | undefined): Hand | null {
@@ -50,14 +53,40 @@ export function articulate(root: THREE.Object3D | undefined): Hand | null {
     if (mesh.children.length) for (const c of [...mesh.children]) skin.add(c);
     if (mesh === root) { root.add(skin); skin.position.set(0, 0, 0); skin.quaternion.identity(); skin.scale.set(1, 1, 1); (mesh as THREE.Mesh).geometry = new THREE.BufferGeometry(); } else mesh.removeFromParent();
   }
-  return { root, bones, bend: new Float32Array(chains.length), spread: 0 };
+  return { root, bones, bend: new Float32Array(chains.length), chains, thick: FLESH.get((meshes[0]?.material as THREE.Material)?.name) ?? 0.0125, grips: new Map(), pole: null, wrap: 0 };
 }
 
 const CURL = [0.75, 1.05, 0.8];
 /** Bends every finger by its own amount: 0 as modelled, 1 a closed grip, below 0 lifted off the table. */
 export function flex(h: Hand | null | undefined) {
   if (!h) return;
-  for (const { bone, axis, finger, joint } of h.bones) { const k = h.bend[finger], thumb = finger === h.bend.length - 1; bone.quaternion.setFromAxisAngle(axis, k < 0 ? (joint ? k * 0.12 : k) : k * CURL[Math.min(joint, 2)] * (thumb ? 0.6 : 1)); }
+  h.bones.forEach(({ bone, axis, finger, joint }, i) => {
+    const k = h.bend[finger], thumb = finger === h.bend.length - 1, free = k < 0 ? (joint ? k * 0.12 : k) : k * CURL[Math.min(joint, 2)] * (thumb ? 0.6 : 1);
+    bone.quaternion.setFromAxisAngle(axis, h.pole ? free + (h.pole.bend[i] - free) * h.wrap : free);
+  });
+}
+const LEAST = [0, 0, 0], MOST = [1.5, 1.7, 1.1], THUMB_LEAST = [0, -0.15, -0.25], THUMB_MOST = [1.1, 0.5, 0.4];
+/** The grip round a pole of this radius that runs across the palm: the fingers close over it and the thumb under it, joint by joint, each until it touches. */
+export function gripOf(h: Hand, radius: number): Grip {
+  const known = h.grips.get(radius); if (known) return known;
+  const fingers = h.chains.slice(0, -1), y = fingers.reduce((a, c) => a + c[0].y, 0) / fingers.length, z = fingers.reduce((a, c) => a + c[0].z, 0) / fingers.length, near = radius + h.thick;
+  const at = new THREE.Vector3(0, y - near - 0.001, z - 0.4 * radius - 0.004), bend: number[] = [], P = new THREE.Vector3(), Q = new THREE.Quaternion(), turn = new THREE.Quaternion(), seg = new THREE.Vector3();
+  const clear = () => { const l = seg.y * seg.y + seg.z * seg.z, s = l ? Math.min(1, Math.max(0, ((at.y - P.y) * seg.y + (at.z - P.z) * seg.z) / l)) : 0; return Math.hypot(P.y + seg.y * s - at.y, P.z + seg.z * s - at.z); }; // from the bone to the middle of the pole, which runs along x
+  h.chains.forEach((c, f) => {
+    const thumb = f === h.chains.length - 1; P.copy(c[0]); Q.identity();
+    for (let j = 0; j < c.length - 1; j++) {
+      const { axis } = h.bones.find((b) => b.finger === f && b.joint === j)!, lo = (thumb ? THUMB_LEAST : LEAST)[Math.min(j, 2)], hi = (thumb ? THUMB_MOST : MOST)[Math.min(j, 2)], steps = 80;
+      let best = thumb ? hi : lo;
+      for (let i = 0; i <= steps; i++) {
+        const k = thumb ? hi + ((lo - hi) * i) / steps : lo + ((hi - lo) * i) / steps;
+        seg.subVectors(c[j + 1], c[j]).applyQuaternion(turn.setFromAxisAngle(axis, k).premultiply(Q));
+        if (i && clear() < near) break;
+        best = k;
+      }
+      bend.push(best); Q.multiply(turn.setFromAxisAngle(axis, best)); P.add(seg.subVectors(c[j + 1], c[j]).applyQuaternion(Q));
+    }
+  });
+  const made = { at, bend }; h.grips.set(radius, made); return made;
 }
 export const grip = (h: Hand | null | undefined, k: number, soft = 1) => { if (h) for (let i = 0; i < h.bend.length; i++) h.bend[i] += (k - h.bend[i]) * soft; };
 

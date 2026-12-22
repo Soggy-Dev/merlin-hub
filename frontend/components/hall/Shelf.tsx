@@ -72,6 +72,7 @@ export default function Shelf({ live, still }: { live: React.RefObject<Live>; st
       if (!L.burns.length) { if (scroll.current!.visible) { scroll.current!.visible = fire.current!.visible = sparks.current!.visible = false; if (LAMP.spark) LAMP.spark.intensity = 0; } return; }
       r.back = L.burns.shift() === "back"; r.t = 0; r.step = 0; r.from.set(-0.26, 0.93, 0.2).applyAxisAngle(UP, TURN).add(AT);
     } else r.t += Math.min(dt, 0.05);
+    if (!r.back && L.burns[0] === "back") { L.burns.shift(); r.back = true; r.t = GONE - Math.min(r.t, GONE); r.step = r.t > GONE - FLY ? 2 : 1; } // undone while it still burns: it comes back from there
     // Wherever the viewer is, it burns in front of them.
     v.a.set(0, 0, -1).applyQuaternion(s.camera.quaternion); v.b.set(0, 1, 0).applyQuaternion(s.camera.quaternion);
     r.to.copy(s.camera.position).addScaledVector(v.a, 2.7).addScaledVector(v.b, -0.42);

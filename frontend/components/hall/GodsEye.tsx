@@ -60,7 +60,7 @@ export default function GodsEye({ gate, wanted, beyond, onLeave }: { gate: Gate;
           <button type="button" onClick={look}>Try again</button>
         </div>
       )}
-      <button ref={seal} type="button" className={styles.seal} onClick={onLeave} aria-label="Return to the orb" title="Return to the orb (press Esc twice)">
+      <button ref={seal} type="button" className={styles.seal} onClick={onLeave} aria-label="Return to the orb" data-tip="Return to the orb (press Esc twice)">
         <svg viewBox="0 0 64 64" aria-hidden="true">
           <path d="M32 3c6 0 8 4 13 6s10 2 12 8 0 9 2 15-1 10-5 14-4 9-10 11-8 4-14 4-9-3-15-5-8-5-9-11-5-8-4-14 4-8 6-13 5-8 11-10 7-5 13-5z" fill="#8d1216" />
           <circle cx="32" cy="32" r="19.5" fill="#6f0b10" stroke="#b8393a" strokeWidth="1.4" />

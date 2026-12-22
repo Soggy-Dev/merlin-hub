@@ -8,6 +8,7 @@ import { chance, hold } from "./acts";
 import { Flames } from "./HallModel";
 import TORCHES from "./flames.json";
 import { flicker } from "./Lights";
+import { LAMP_AT, STEAM } from "./pools";
 import Shader from "./Shader";
 import { GLOW_FRAG, GLOW_VERT, SMOKE_FRAG, SMOKE_VERT } from "./shaders";
 import { fireMean, mirrors, STAGE, withDraco } from "./stage";
@@ -34,8 +35,8 @@ function Smoke({ still }: { still: boolean }) {
   const u = useMemo(() => ({ uTime: { value: 5 }, uHall: STAGE.hall }), []);
   const geo = useMemo(() => {
     const at: number[] = [], more: number[] = [], add = (x: number, y: number, z: number, w: number, h: number, a: number) => { more.push(w, h, a, chance(at.length)); at.push(x, y, z); };
-    HALL.chandeliers.forEach(([x, y, z]) => { for (let i = 0; i < 8; i++) add(x + 0.85 * Math.cos((Math.PI / 4) * i), y + 0.44, -z + 0.85 * Math.sin((Math.PI / 4) * i), 0.24, 0.85, 0.62); });
-    add(CANDLE.x, CANDLE.y + 0.12, CANDLE.z, 0.24, 0.8, 0.75); add(FIRE.x, 0.5, FIRE.z, 1.1, 2.8, 0.42);
+    [...HALL.chandeliers, LAMP_AT].forEach(([x, y, z]) => { for (let i = 0; i < 8; i++) add(x + 0.85 * Math.cos((Math.PI / 4) * i), y + 0.44, -z + 0.85 * Math.sin((Math.PI / 4) * i), 0.24, 0.85, 0.62); });
+    add(CANDLE.x, CANDLE.y + 0.12, CANDLE.z, 0.24, 0.8, 0.75); add(FIRE.x, 0.5, FIRE.z, 1.1, 2.8, 0.42); for (const [x, y, z, w, h, a] of STEAM) add(x, y, z, w, h, a);
     const quad = new THREE.PlaneGeometry(1, 1, 1, 1).translate(0, 0.5, 0), g = new THREE.InstancedBufferGeometry(); g.index = quad.index; g.setAttribute("position", quad.getAttribute("position"));
     g.setAttribute("aAt", new THREE.InstancedBufferAttribute(new Float32Array(at), 3)); g.setAttribute("aMore", new THREE.InstancedBufferAttribute(new Float32Array(more), 4)); g.instanceCount = at.length / 3; return g;
   }, []);

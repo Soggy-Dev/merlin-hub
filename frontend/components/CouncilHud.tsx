@@ -110,7 +110,7 @@ export default function CouncilHud({
                         type="button"
                         onClick={() => onSelect(item.id)}
                         aria-label={`${item.title} (${style.label}${item.is_test ? ", test" : ""})`}
-                        title={`${item.title}\n${style.label}${item.is_test ? " • TEST" : ""}`}
+                        data-tip={`${item.title}\n${style.label}${item.is_test ? ", test" : ""}`}
                         className={`hud-node ${selected ? "hud-node-active" : ""} ${item.is_test ? "hud-node-test" : ""}`}
                         style={{ background: style.dot }}
                       />

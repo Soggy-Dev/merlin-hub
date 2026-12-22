@@ -232,3 +232,9 @@ body:not(.has-cursor) .relic-cursor-dot {
 :is(body[data-portal="open"], body[data-reading]) .relic-cursor-ring, :is(body[data-portal="open"], body[data-reading]) .relic-cursor-dot { display: none; }
 :is(body[data-portal="open"], body[data-reading]), :is(body[data-portal="open"], body[data-reading]) * { cursor: auto !important; }
 :is(body[data-portal="open"], body[data-reading]) :is(button, summary) { cursor: pointer !important; }
+
+/* What the pointer rests on, said on the page itself instead of in the browser's own box. */
+.tips [data-tip] { position: relative; }
+.tips [data-tip]::after { content: attr(data-tip); position: absolute; left: 50%; top: calc(100% + 8px); z-index: 40; width: max-content; max-width: 300px; padding: 5px 11px 6px; border: 1px solid #6b5330; border-radius: 6px; background: #1b1209; color: #f2dfb6; font-size: 13px; line-height: 1.35; text-align: left; white-space: pre-line; transform: translateX(-50%); opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 140ms ease-out 240ms; }
+.tips [data-tip]:is(:hover, :focus-visible)::after { opacity: 1; visibility: visible; }
+.tips .hud-node[data-tip] { position: absolute; }

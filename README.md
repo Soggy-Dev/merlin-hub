@@ -100,12 +100,14 @@ MIT Licensed. See [CONTRIBUTING.md](CONTRIBUTING.md) to help expand parsers, con
 ## The hall
 
 - `/hall?opening` plays the long opening again, `/hall?rehearse` (or `?rehearse=GEMINI`) plays the arrival of a letter; `&letters=3` sends several in a row. Nothing is saved.
-- Two boards behind the council show the newest results and what needs you. The Great Board on the back wall holds simulations, trends, calculations and whatever you move there. Click a board, or any entry, and the viewer goes to it; Esc goes back.
+- Two boards behind the council show the newest results and what needs you. The Great Board on the back wall holds simulations, trends, calculations and whatever you move there. Click a board, or any entry, and the viewer goes to it; Esc goes back. An entry opens with a short summary and what you need to do; the original text is folded away underneath. While nobody reads it, the Great Board shows a chart of the northern sky.
+- Archive and Delete burn the entry's scroll at once and offer Undo for eight seconds (Ctrl+Z works too). Nothing asks for confirmation except deleting for good, on the dashboard.
+- The far end is Merlin's workshop. Its light is worked out in its own paint (`pools.ts`), not by lamps, so it costs little.
 - Open the orb for the topics and their entries, or search all of them.
 - The feather button opens light mode: a plain page that keeps receiving entries without the 3D. The hall changes to it by itself when memory stays above `MERLIN_LIGHT_AT` percent (90 unless set, 0 for never); the local model is sent out of memory first.
 - The note button lets the orb move to the music this computer plays, from any app. The briefing program measures it: `local/briefenv/Scripts/pip install soundcard numpy`. Only three loudness numbers reach the hall; no sound is saved, the microphone is not used, and nothing listens while the switch is off or the hall is hidden.
 - An aircraft on the table: set `MERLIN_CAD` in `.env` to a pattern such as `C:\path\to\cad\**\*.step`, make an environment with `python -m venv local/cadenv` and `local/cadenv/Scripts/pip install -r tools/drone/requirements.txt`, then run `local/cadenv/Scripts/python tools/drone/update.py`. It takes the newest file, splits it into parts and keeps the result in `local/`, which Git ignores.
-- The raven, the scroll shelf, the hearth, the cat and the torch plates are made by `blender -b -P tools/blender/characters.py -- <folder for previews> raven nook hearth cat plaque`.
+- The raven, the scroll shelf, the hearth, the cat and the torch plates are made by `blender -b -P tools/blender/characters.py -- <folder for previews> raven nook hearth cat plaque workshop`. The workshop's furniture is in `tools/blender/workshop.py`.
 - After changing the hall's lighting or materials, `tools/blender/` bakes them again; `/hall?probe` saves the picture that metal reflects (`pack_textures.py --probe`). Stone and wood are `.ktx2` files, made with `tools/blender/textures_ktx2.mjs`.
 
 ## Topics
@@ -118,7 +120,7 @@ MIT Licensed. See [CONTRIBUTING.md](CONTRIBUTING.md) to help expand parsers, con
 
 ## Ratings, previews and optional details
 
-- The local model rates each new entry as **needs you**, **result** or **noise** and writes a short title and one plain sentence. Noise and tests stay out of the hall and are found by searching. Correct a rating with one click; the model learns from your corrections.
+- The local model rates each new entry as **needs you**, **result** or **noise** and writes a short title and one or two plain sentences. Noise and tests stay out of the hall and are found by searching. Correct a rating with one click; the model learns from your corrections. **Needs you** is hard to earn: the model must name what is open (a choice, an approval, money, an account, or a fault that customers see) and quote the words that say so. Code checks both, and a later entry that settles it, or work that simply went on, takes it off the board. Every rating shows its reason.
 - An entry may also carry `confidence`, `assumptions`, `next_steps`, `series` (data for a trendline), `equations` and `cfd`. All are optional. The hub works out fits, results and differences itself (`backend/details.py`); what was not sent is shown as "not provided", and a simulation without a real test as "unvalidated".
 - After changing `backend/details.py`, copy its schema to the local server: `docker compose exec -T backend python -c "import json,details; print(json.dumps(details.schema(), indent=1))" > mcp_server/details.schema.json`.
 
@@ -162,7 +164,7 @@ Every agent starts as the same blank figure, so that everyone can make their own
 - Shape: metres, facing +Z, origin on the floor under the chair. The seat is at 0.60, the table top at 0.80 with its edge at z = 0.55. Draco compression is fine; keep it under about 100,000 triangles.
 - Named parts, each with its origin at the joint. `Body` is required. `Head`, `Eyes`, `ArmL` and `ArmR` move if they are there. A full figure adds `Chest`, `Mark`, `ForeL`, `ForeR`, `HandL` and `HandR`, and may hold a `Scythe`, `Staff` or `Flag`. A hand whose object carries `fingers` (the joints of each finger) can move and grip; `joints()` in `tools/blender/characters.py` writes them. Without it the hand stays stiff.
 - Materials named `tint`, `tinttrim` and `tintglow` take the agent's color.
-- `<same name>.json` (optional): `move`, what it does all day and when clicked (`nod`; `hops`, reads a book; `hammer`, works at an anvil; `typing`, a keyboard and screen of light; `scythe`, an hourglass; `staff`, a map of stars; `float`, listens to the radio), `height` of the name in metres, `rim` light for dark cloth (0 to 0.4), `accent` and `rainbow` for the mark.
+- `<same name>.json` (optional): `move`, what it does all day and when clicked (`nod`; `hops`, reads a book; `hammer`, works at an anvil; `typing`, a keyboard and screen of light; `scythe`, an hourglass; `staff`, a map of stars; `float`, stays seated, taps the helmet, lights up a star map and salutes), `height` of the name in metres, `rim` light for dark cloth (0 to 0.4), `accent` and `rainbow` for the mark.
 - With Blender: `guest()` in `tools/blender/characters.py` is the example. Write your own functions in `local/characters.py`, list their names in `OWN`, and run `blender -b -P tools/blender/characters.py -- <folder for previews> <name>`.
 
 ## Remote agents (MCP through the tunnel)

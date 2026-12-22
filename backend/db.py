@@ -59,6 +59,7 @@ class SubmissionRow(Base):
     short_title = Column(String(80), nullable=False, default="", server_default="")
     preview = Column(Text, default="")
     asks = Column(Text, default="")  # what the entry waits for the owner to do
+    why = Column(Text, default="")  # the reason for the rating, in plain words
     on_board = Column(Boolean, nullable=False, default=False, server_default="false")  # moved from the orb to the Great Board
     doubts_json = Column(Text, default="[]")  # per discrepancy: what it rests on, and whether it could be intentional
     deleted_at = Column(DateTime(timezone=True))  # in the trash since then; removed for good after TRASH_DAYS
@@ -73,6 +74,7 @@ class SubmissionRow(Base):
             "short_title": self.short_title or rating.short_title("", self.title),
             "preview": self.preview or "",
             "asks": self.asks or "",
+            "why": self.why or "",
             "on_board": bool(self.on_board),
             "doubts": json.loads(self.doubts_json or "[]"),
             "deleted_at": self.deleted_at.isoformat() if self.deleted_at else None,
@@ -171,6 +173,7 @@ def init_db():
             ("short_title", "VARCHAR(80) NOT NULL DEFAULT ''"),
             ("preview", "TEXT DEFAULT ''"),
             ("asks", "TEXT DEFAULT ''"),
+            ("why", "TEXT DEFAULT ''"),
             ("deleted_at", "TIMESTAMPTZ"),
             ("on_board", "BOOLEAN NOT NULL DEFAULT FALSE"),
             ("doubts_json", "TEXT DEFAULT '[]'"),
@@ -262,6 +265,27 @@ def list_unrated(limit: int = 200) -> List[Dict[str, Any]]:
         db.close()
 
 
+def list_later(entry: Dict[str, Any], limit: int = 200) -> List[Dict[str, Any]]:
+    """Entries that came after this one, newest first, without tests. Archived ones count: what they settled stays settled."""
+    db = SessionLocal()
+    try:
+        q = db.query(SubmissionRow).filter(SubmissionRow.deleted_at.is_(None), SubmissionRow.is_test.is_(False), SubmissionRow.id != entry["id"])
+        q = q.filter(SubmissionRow.created_at > datetime.fromisoformat(entry["created_at"]))
+        return [r.to_dict() for r in q.order_by(SubmissionRow.created_at.desc()).limit(limit).all()]
+    finally:
+        db.close()
+
+
+def list_waiting(limit: int = 40) -> List[Dict[str, Any]]:
+    """Active entries that the local model found to wait for the owner."""
+    db = SessionLocal()
+    try:
+        q = db.query(SubmissionRow).filter(SubmissionRow.deleted_at.is_(None), SubmissionRow.archived.is_(False), SubmissionRow.rating == "needs_you", SubmissionRow.rated_by == "gemma")
+        return [r.to_dict() for r in q.order_by(SubmissionRow.created_at.desc()).limit(limit).all()]
+    finally:
+        db.close()
+
+
 def list_corrections(limit: int = 10) -> List[Dict[str, Any]]:
     """The owner's own ratings, newest entries first. They go to the local model as examples."""
     db = SessionLocal()
@@ -272,7 +296,7 @@ def list_corrections(limit: int = 10) -> List[Dict[str, Any]]:
         db.close()
 
 
-def set_rating(sub_id: str, value: str, by: str, short_title: str = "", preview: str = "", asks: str = "") -> Optional[Dict[str, Any]]:
+def set_rating(sub_id: str, value: str, by: str, short_title: str = "", preview: str = "", asks: str = "", why: str = "") -> Optional[Dict[str, Any]]:
     """Stores a rating, a title and a preview. The owner's choice is final: a rule or the model never replaces it."""
     if value not in rating.RATINGS and value != "":
         raise ValueError(f"Unknown rating: {value}")
@@ -287,8 +311,10 @@ def set_rating(sub_id: str, value: str, by: str, short_title: str = "", preview:
             row.short_title = short_title[:80]
         if preview:
             row.preview = preview
-        if by == "gemma":
-            row.asks = asks
+        if by == "you":
+            row.why = "You rated it so."
+        elif row.rated_by != "you":
+            row.asks, row.why = asks, why
         db.commit()
         db.refresh(row)
         return row.to_dict()
@@ -339,7 +365,7 @@ def save_submission(data: Dict[str, Any]) -> Dict[str, Any]:
         row.summary = data.get("summary", "")
         row.local_visual_notes = data.get("local_visual_notes", "")
         row.triage_warning = data.get("triage_warning", "")
-        row.audit_status = data.get("audit_status", "PENDING")
+        before, row.audit_status = row.audit_status, data.get("audit_status", "PENDING")
         row.executive_summary = data.get("executive_summary", "")
         row.metrics_json = json.dumps(data.get("metrics", []))
         row.discrepancies_json = json.dumps(data.get("discrepancies", []))
@@ -359,7 +385,9 @@ def save_submission(data: Dict[str, Any]) -> Dict[str, Any]:
         if sure and row.rated_by != "you":
             row.rating, row.rated_by = sure, "rule"
         elif not sure and row.rated_by == "rule":
-            row.rating, row.rated_by = "", ""  # the reason is gone, e.g. a new audit found nothing wrong
+            row.rating, row.rated_by = "", ""  # the reason is gone
+        elif row.rated_by == "gemma" and before != row.audit_status and {before, row.audit_status} & set(rating.BAD_AUDIT):
+            row.rating, row.rated_by = "", ""  # an audit found something, or no longer does: look at it again
 
         db.commit()
         db.refresh(row)
@@ -439,8 +467,8 @@ def _in_trash(row: "SubmissionRow", trashed: bool) -> None:
         row.is_baseline = False  # nothing may be compared with it any more
 
 
-def change_many(ids: List[str], action: str) -> int:
-    """Archives, restores or bins several entries at once, all or none. action: archive, unarchive, trash or restore."""
+def change_many(ids: List[str], action: str) -> List[str]:
+    """Archives, restores or bins several entries at once, all or none, and says which ones changed. action: archive, unarchive, trash or restore."""
     if action not in ("archive", "unarchive", "trash", "restore"):
         raise ValueError(f"Unknown action: {action}")
     db = SessionLocal()
@@ -453,20 +481,20 @@ def change_many(ids: List[str], action: str) -> int:
             else:
                 r.archived = action == "archive"
         db.commit()
-        return len(rows)
+        return [r.id for r in rows]
     finally:
         db.close()
 
 
-def trash_tests() -> int:
-    """Puts every test entry in the trash, archived ones too."""
+def trash_tests() -> List[str]:
+    """Puts every test entry in the trash, archived ones too, and says which ones."""
     db = SessionLocal()
     try:
         rows = db.query(SubmissionRow).filter(SubmissionRow.is_test.is_(True), SubmissionRow.deleted_at.is_(None)).all()
         for r in rows:
             _in_trash(r, True)
         db.commit()
-        return len(rows)
+        return [r.id for r in rows]
     finally:
         db.close()
 
@@ -582,7 +610,7 @@ def get_context(sub_id: str) -> Dict[str, Any]:
 _QUOTA_ERROR_TEXT = re.compile(r"Error code: (429|5\d\d)|RESOURCE_EXHAUSTED|exceeded your current quota", re.IGNORECASE)
 
 
-def archive_bulk(kind: str) -> int:
+def archive_bulk(kind: str) -> List[str]:
     """Quarantines rows in one step. kind: 'quota_errors' (provider 429/5xx text stored as findings) or 'tests'."""
     db = SessionLocal()
     try:
@@ -600,7 +628,7 @@ def archive_bulk(kind: str) -> int:
         for r in rows:
             r.archived = True
         db.commit()
-        return len(rows)
+        return [r.id for r in rows]
     finally:
         db.close()
 

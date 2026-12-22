@@ -29,12 +29,12 @@ class TrashTests(unittest.TestCase):
         for i in ("a", "b", "c"):
             self.add(i)
         self.db.set_flags("a", is_baseline=True)
-        self.assertEqual(self.db.change_many(["a", "b", "nope"], "trash"), 2)
+        self.assertEqual(sorted(self.db.change_many(["a", "b", "nope"], "trash")), ["a", "b"])
         self.assertEqual((self.ids(), self.ids(trashed=True)), (["c"], ["a", "b"]))
         self.assertEqual([h["id"] for h in self.db.get_recent_history_for_trends("ENGINEERING", "x", 5)], ["c"])  # out of every trend
         self.assertIsNone(self.db.find_duplicate("a", "x"))
-        self.assertEqual(self.db.change_many(["a"], "archive"), 0)  # nothing else happens to an entry in the trash
-        self.assertEqual(self.db.change_many(["a"], "restore"), 1)
+        self.assertEqual(self.db.change_many(["a"], "archive"), [])  # nothing else happens to an entry in the trash
+        self.assertEqual(self.db.change_many(["a"], "restore"), ["a"])
         self.assertEqual(self.ids(), ["a", "c"])
         self.assertFalse(self.db.get_submission("a")["is_baseline"])
         with self.assertRaises(ValueError):
@@ -49,12 +49,14 @@ class TrashTests(unittest.TestCase):
 
     def test_clear_tests(self):
         self.add("t1", is_test=True), self.add("t2", title="[TEST] x", archived=True), self.add("real")
-        self.assertEqual(self.db.trash_tests(), 2)
+        self.assertEqual(len(self.db.trash_tests()), 2)
         self.assertEqual((self.ids(), self.ids(trashed=True)), (["real"], ["t1", "t2"]))
 
     def test_the_owners_rating_is_final(self):
         self.assertEqual(self.add("t", is_test=True)["rating"], "noise")
-        self.assertEqual(self.add("p", audit_status="DISCREPANCY_FOUND")["rating"], "needs_you")
+        self.assertEqual(self.add("p", audit_status="DISCREPANCY_FOUND")["rating"], "")  # a remark by the auditor alone does not call the owner
+        self.db.set_rating("p", "needs_you", "gemma", asks="Pay the printer.", why="Because")
+        self.assertEqual([e["id"] for e in self.db.list_waiting()], ["p"])
         self.assertEqual(self.add("p", audit_status="VERIFIED")["rating"], "")  # a new audit found nothing: rate it again
         self.assertEqual([e["id"] for e in self.db.list_unrated()], ["p", "t"])
         self.db.set_rating("p", "noise", "you")

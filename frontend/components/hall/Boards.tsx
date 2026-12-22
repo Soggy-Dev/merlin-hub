@@ -7,7 +7,7 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { BLANK, nameIn, type AgentInfo, type Look } from "../agents";
 import { ago, toneOf, type Entry } from "./entry";
 import { useFrames } from "./BoardFrame";
-import { BOARDS, facing, waits, type BoardId } from "./board";
+import { BOARDS, facing, onGreat, waits, type BoardId } from "./board";
 import { chartOf, pretty } from "./figure";
 import { now, type Live } from "./live";
 import Shader from "./Shader";
@@ -32,6 +32,36 @@ function heading(p: Pen, s: string, note?: string) {
   if (note) { p.text(note, 50, y + 52, 42, DIM); y += 52; }
   p.stroke([[54, y + 20], [W - 54, y + 20]], INK.line, 2.5, 0.4);
   return y + 20;
+}
+
+/** While nothing is read from it, the Great Board keeps a chart of the northern sky, in chalk that somebody has half wiped off. Right ascension in hours, declination in degrees, as seen from below. */
+const SKY: [name: string, stars: [h: number, d: number, big?: number][], lines: string][] = [
+  ["Ursa Major", [[11.06, 61.8, 2], [11.03, 56.4, 1], [11.9, 53.7, 1], [12.26, 57], [12.9, 56, 2], [13.4, 54.9, 1], [13.79, 49.3, 2]], "0-1-2-3-0 3-4-5-6"],
+  ["Ursa Minor", [[2.53, 89.3, 2], [17.5, 86.6], [16.77, 82], [15.73, 77.8], [16.3, 75.8], [15.35, 71.8, 1], [14.85, 74.2, 1]], "0-1-2-3-4-5-6-3"],
+  ["Cassiopeia", [[0.15, 59.2, 1], [0.68, 56.5, 1], [0.95, 60.7, 2], [1.43, 60.2, 1], [1.9, 63.7]], "0-1-2-3-4"],
+  ["Cygnus", [[20.69, 45.3, 2], [20.37, 40.3, 1], [19.94, 35.1], [19.51, 28, 1], [20.77, 34, 1], [19.75, 45.1, 1], [19.28, 53.4]], "0-1-2-3 4-1-5-6"],
+  ["Lyra", [[18.62, 38.8, 2], [18.75, 37.6], [18.91, 36.9], [18.98, 32.7], [18.83, 33.4]], "0-1-2-3-4-1"],
+  ["Orion", [[5.92, 7.4, 2], [5.42, 6.3, 1], [5.53, -0.3, 1], [5.6, -1.2, 1], [5.68, -1.9, 1], [5.8, -9.7, 1], [5.24, -8.2, 2], [5.59, 9.9]], "0-4-5-6-2-1-0 2-3-4 0-7-1"],
+  ["Gemini", [[7.58, 31.9, 2], [7.76, 28, 2], [6.73, 25.1], [6.38, 22.5, 1], [6.63, 16.4, 1], [7.34, 22]], "0-2-3 0-1-5-4"],
+  ["Leo", [[10.14, 12, 2], [10.12, 16.8], [10.33, 19.8, 1], [10.28, 23.4], [9.76, 23.8], [11.24, 20.5, 1], [11.82, 14.6, 2], [11.24, 15.4]], "0-1-2-3-4 2-5-6-7-0"],
+  ["Boötes", [[14.26, 19.2, 2], [14.75, 27.1, 1], [15.26, 33.3], [15.03, 40.4], [14.53, 38.3], [14.53, 30.4]], "0-1-2-3-4-5-0"],
+  ["Pegasus", [[23.08, 15.2, 1], [23.06, 28.1, 1], [0.14, 29.1, 2], [0.22, 15.2, 1], [22.69, 10.8], [21.74, 9.9, 1]], "0-1-2-3-0-4-5"],
+];
+function stars(p: Pen) {
+  const X = W / 2, Y = H / 2 + 4, R = 335, wide = 1.36, INKS = { ring: "#cfc3a82e", fine: "#cfc3a81a", line: "#d8c9a440", star: "#fff2d660", name: "#e3cf9f58", path: "#e8b05a48" };
+  const at = (h: number, d: number): [number, number] => { const a = (h / 24) * Math.PI * 2 + 0.5, r = ((90 - d) / 102) * R; return [X - Math.sin(a) * r * wide, Y - Math.cos(a) * r]; };
+  const round = (d: number, color: string, w: number) => p.stroke(Array.from({ length: 73 }, (_, i) => at(i / 3, d)), color, w, 0.2);
+  for (const d of [60, 30]) round(d, INKS.fine, 2); round(0, INKS.ring, 2); round(-12, INKS.ring, 3); round(-15.5, INKS.ring, 2);
+  for (let h = 0; h < 24; h += 2) p.stroke([at(h, 78), at(h, -12)], INKS.fine, 1.6, 0.2);
+  for (let i = 0; i < 72; i++) p.stroke([at(i / 3, -12), at(i / 3, i % 3 ? -13.6 : -15.5)], INKS.ring, 2, 0.1);
+  p.stroke(Array.from({ length: 64 }, (_, i) => -2.2 + (i / 63) * 16.4).map((h) => at(h, 23.4 * Math.sin((h / 12) * Math.PI))).filter(([x, y]) => Math.hypot((x - X) / wide, y - Y) < R), INKS.path, 2.5, 0.2); // the way of the sun
+  for (let i = 0; i < 150; i++) { const q = (n: number) => { const s = Math.sin(i * 12.99 + n * 78.2) * 43758.5; return s - Math.floor(s); }, [x, y] = at(q(1) * 24, 88 - 98 * Math.sqrt(q(2))); p.ring(x, y, 0.8 + 1.1 * q(3), "#fff2d64a", 1, "#fff2d64a"); }
+  for (const [name, list, lines] of SKY) {
+    const pt = list.map(([h, d]) => at(h, d));
+    for (const l of lines.split(" ")) p.stroke(l.split("-").map((n) => pt[+n]), INKS.line, 2.2, 0.3);
+    pt.forEach(([x, y], i) => p.ring(x, y, 2.6 + 1.7 * (list[i][2] ?? 0), INKS.star, 1.5, INKS.star));
+    p.text(name, pt.reduce((a, q) => a + q[0], 0) / pt.length, Math.max(...pt.map((q) => q[1])) + 32, 27, INKS.name, "center");
+  }
 }
 
 function pagesOf(all: Entry[], agents: AgentInfo[] | null): Record<BoardId, Page[]> {
@@ -60,7 +90,7 @@ function pagesOf(all: Entry[], agents: AgentInfo[] | null): Record<BoardId, Page
     const pitch = Math.min(140, (H - y0 - 30) / few.length);
     few.forEach((e, i) => { const y = y0 + 70 + i * pitch, red = toneOf(e).tone === "red", f = fitted(p, name(e), 58, W - 170, 1); p.ring(76, y - 14, 10, red ? "#e8837a" : INK.series[0], 4, red ? "#e8837a" : undefined); p.text(f.lines.join(" "), 108, y, f.z, INK.text); p.text(`${who(e)}, ${ago(e.created_at)}${red ? ", problem found" : ""}`, 108, y + 45, 40, DIM); });
   } };
-  const great: Page = { key: "great", draw: (p) => { heading(p, "The Great Board"); } }; // from the table only its foot shows under the orb: what is on it is written when the viewer comes
+  const great: Page = { key: all.some(onGreat) ? "stars" : "stars only", draw: stars }; // what is on it is written when the viewer comes
   return { results, needs: [needs], great: [great] };
 }
 
@@ -122,13 +152,14 @@ export default function Boards({ look, records, agents, live, still, hot, readin
     let busy: string | null = null;
     for (const [id, d] of desks) if (d.pen) busy = id;
     // One board at a time. New entries first; otherwise a page has its time and then makes room for the next one.
+    const far = desks.get("great")!; // too far for Gemma to go each time: it is simply there
+    if (STAGE.boards.value > 0 && far.pages.length && far.shown !== far.pages[0].key) { far.shown = far.pages[0].key; far.ctx.clearRect(0, 0, W, H); const pen = new Pen(far.ctx, font.current); far.pages[0].draw(pen); pen.draw(far.ctx, 1); far.tex.needsUpdate = true; }
     if (!busy && STAGE.boards.value > 0.9 && !L.sorting && v.sort < 0.02 && !L.hands && now() - v.sorted > 1.2) for (const [id, d] of desks) {
-      if (!d.pages.length) continue;
+      if (id === "great" || !d.pages.length) continue;
       const page = d.pages[d.at], stale = d.shown !== "" && !d.pages.some((p) => p.key === d.shown), due = !still && d.pages.length > 1 && now() - d.since > 34 + 9 * [...desks.keys()].indexOf(id) && reading !== id;
       if (d.shown === page.key && !due && !stale) continue;
       if (due) d.at = (d.at + 1) % d.pages.length; else if (stale) d.at = 0;
       const next = d.pages[d.at];
-      if (id === "great") { d.shown = next.key; d.ctx.clearRect(0, 0, W, H); const pen = new Pen(d.ctx, font.current); next.draw(pen); pen.draw(d.ctx, 1); d.tex.needsUpdate = true; continue; } // too far for Gemma to go each time
       d.clearing = d.shown ? 0.45 : 0; d.shown = next.key; d.pen = new Pen(d.ctx, font.current); next.draw(d.pen); d.t = 0; d.long = still ? 0.001 : Math.min(7.5, Math.max(3.2, d.pen.length / 1500));
       busy = id; break;
     }
@@ -141,7 +172,7 @@ export default function Boards({ look, records, agents, live, still, hot, readin
         if (d.t === 1) { d.pen = null; d.since = now(); }
       }
     }
-    for (const b of BOARDS) { const x = u.get(b.id)!, order = BOARDS.indexOf(b) * 0.22; x.uShow.value = THREE.MathUtils.clamp((STAGE.boards.value - order) / 0.56, 0, 1); x.uAway.value += ((reading === b.id ? 1 : 0) - x.uAway.value) * ease(5); x.uHot.value += ((hot === b.id || reading === b.id ? 1 : 0) - x.uHot.value) * ease(9); }
+    for (const b of BOARDS) { const x = u.get(b.id)!, order = BOARDS.indexOf(b) * 0.22; x.uShow.value = THREE.MathUtils.clamp((STAGE.boards.value - order) / 0.56, 0, 1); x.uAway.value += ((reading === b.id ? (desks.get(b.id)!.shown === "stars only" ? 0.45 : 1) : 0) - x.uAway.value) * ease(5); x.uHot.value += ((hot === b.id || reading === b.id ? 1 : 0) - x.uHot.value) * ease(9); }
 
     /* Gemma */
     const g = body.current!, at = busy ? BOARDS.find((b) => b.id === busy)! : null, writing = !!at && !!desks.get(busy!)?.pen;

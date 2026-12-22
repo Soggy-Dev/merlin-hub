@@ -1,6 +1,6 @@
 import * as THREE from "three";
-import { armOf, flex, reach, turned, type Arm, type Hand } from "./hands";
-import { chime, clink, shimmer, thump, tick, whoosh } from "./sound";
+import { armOf, flex, gripOf, reach, turned, type Arm, type Hand } from "./hands";
+import { beep, chime, clink, shimmer, thump, tick, whoosh } from "./sound";
 import { WING } from "./mail";
 
 /**
@@ -8,7 +8,7 @@ import { WING } from "./mail";
  *   scythe  turns an hourglass; takes the scythe in hand, drums with the fingers, looks at a closing fist
  *   typing  types on a keyboard of light, with code running over a screen; drums, thinks with the fingertips together
  *   staff   turns a map of the stars above open hands; takes the staff in hand, thinks
- *   float   listens to the radio in the helmet, and reads what the raven brings; drums, thumb up
+ *   float   the astronaut: listens to the radio in the helmet, and reads what the raven brings; drums, thumb up, takes the flag in hand
  *   hops    reads a book and turns its pages; looks about, hops
  *   hammer  works glowing iron on an anvil; looks about
  *   nod     the blank figure: listens with its hands in its sleeves, and nods
@@ -25,17 +25,28 @@ export const chance = (n: number) => { const v = Math.sin(n * 127.1 + 11.7) * 43
 
 /* ---------- two arms, to which several wishes can be added ---------- */
 interface Side { arm: Arm; hand: Hand | null; to: THREE.Vector3; turn: THREE.Quaternion; bend: Float32Array }
-export interface Arms { L: Side; R: Side }
+/** `lean`: how far the upper body leans back in the chair, in radians. Hands are always aimed in the character's own space, however it leans. */
+export interface Arms { L: Side; R: Side; lean: number }
 export function armsOf(rig: Rig, rest: Map<THREE.Object3D, THREE.Vector3>, L: Hand | null, R: Hand | null): Arms | null {
   const l = armOf(rest, rig.ArmL, rig.ForeL, rig.HandL, -1), r = armOf(rest, rig.ArmR, rig.ForeR, rig.HandR, 1);
   const side = (arm: Arm, hand: Hand | null): Side => ({ arm, hand, to: arm.w.clone(), turn: new THREE.Quaternion(), bend: new Float32Array(5) });
-  return l && r ? { L: side(l, L), R: side(r, R) } : null;
+  return l && r ? { L: side(l, L), R: side(r, R), lean: 0 } : null;
 }
 const FLAT = new THREE.Quaternion(), p = new THREE.Vector3(), q = new THREE.Quaternion(), q2 = new THREE.Quaternion(), d = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0);
 /** Start again from hands flat on the table. */
-export function settle(a: Arms) { for (const s of [a.L, a.R]) { s.to.copy(s.arm.w); s.turn.copy(FLAT); s.bend.fill(0); } }
-export function apply(a: Arms) {
-  for (const s of [a.L, a.R]) { reach(s.arm, s.to, s.turn, Math.min(1, s.to.distanceTo(s.arm.w) / 0.2)); if (s.hand) { s.hand.bend.set(s.bend.subarray(0, s.hand.bend.length)); flex(s.hand); } }
+export function settle(a: Arms) { a.lean = 0; for (const s of [a.L, a.R]) { s.to.copy(s.arm.w); s.turn.copy(FLAT); s.bend.fill(0); if (s.hand) s.hand.wrap = 0; } }
+const BACK = new THREE.Vector3(0, 1, 0), tip = new THREE.Quaternion(), slid = new THREE.Vector3(), X = new THREE.Vector3(1, 0, 0);
+export function apply(a: Arms, { rig, rest }: Act) {
+  for (const n of ["ArmL", "ArmR"] as const) rig[n]!.position.copy(rest.get(rig[n]!)!);
+  if (a.lean) { // Everything above the seat tips back about the small of the back, and the seat slides forward a little, so that the helmet stays clear of the chair. The legs stay.
+    tip.setFromAxisAngle(X, -a.lean); slid.set(0, -0.10 * a.lean, 0.42 * a.lean);
+    for (const n of ["Body", "Chest", "Head", "ArmL", "ArmR"] as const) { const o = rig[n]!; o.position.sub(BACK).applyQuaternion(tip).add(BACK).add(slid); if (n !== "ArmL" && n !== "ArmR") o.quaternion.premultiply(tip); }
+    tip.invert(); for (const s of [a.L, a.R]) { s.to.sub(slid).sub(BACK).applyQuaternion(tip).add(BACK); s.turn.premultiply(tip); } tip.invert();
+  }
+  for (const s of [a.L, a.R]) {
+    reach(s.arm, s.to, s.turn, Math.min(1, s.to.distanceTo(s.arm.w) / 0.2)); if (a.lean) s.arm.arm.quaternion.premultiply(tip);
+    if (s.hand) { s.hand.bend.set(s.bend.subarray(0, s.hand.bend.length)); flex(s.hand); }
+  }
 }
 /** Brings a hand somewhere, by `k`. x counts outwards from the middle, so that the same numbers do for both sides. */
 function bring(a: Arms, side: "L" | "R", k: number, to: V3, f: V3, thumb: V3, bend = 0) {
@@ -49,16 +60,27 @@ const lift5 = (a: Arms, side: "L" | "R", k: number, f: (i: number) => number) =>
 /** Everything a job needs to know in a frame. */
 export interface Act { rig: Rig; rest: Map<THREE.Object3D, THREE.Vector3>; root: THREE.Object3D; mats: Mats; arms: Arms | null; t: number }
 const poles = new WeakMap<THREE.Object3D, [THREE.Vector3, THREE.Vector3]>();
-/** The scythe, staff or flag leaves the chair, stands upright beside the table and is held there. `k`: how far; `up`: metres off the floor; `spin`: turns about itself. */
-function wield(a: Act, name: "Scythe" | "Staff" | "Flag", k: number, up = 0, spin = 0) {
+/** Half the thickness of each where it is held, and where it stands when it is. */
+const GIRTH = { Scythe: 0.0262, Staff: 0.0200, Flag: 0.0160 }, HELD: V3 = [0.6, 1.12, 0.36], w = new THREE.Vector3();
+/** The scythe, staff or flag swings out from the chair and stands upright beside the table; the hand comes up behind it, slides on until the pole lies in the palm, and closes. `k`: how far; `up`: metres off the floor; `spin`: turns about itself. */
+function wield(a: Act, name: keyof typeof GIRTH, k: number, up = 0, spin = 0) {
   const o = a.rig[name]; if (!o || !a.arms || k <= 0) return;
   let ends = poles.get(o); if (!ends) { const e = o.userData.pole ? (JSON.parse(o.userData.pole) as V3[]).map((v) => new THREE.Vector3(...v)) : [new THREE.Vector3(), new THREE.Vector3(0, 1, 0)]; poles.set(o, (ends = [e[0], e[1]])); }
-  const at = a.rest.get(o)!, right = at.x > 0, m = right ? 1 : -1, go = ease(k);
+  const at = a.rest.get(o)!, right = at.x > 0, m = right ? 1 : -1, s = a.arms[right ? "R" : "L"], go = ease(k / 0.62);
   q.setFromUnitVectors(d.subVectors(ends[1], ends[0]).normalize(), UP); q2.setFromAxisAngle(UP, spin).multiply(q);
-  o.position.lerpVectors(at, p.set(m * 0.6, up, 0.33), go); o.quaternion.slerpQuaternions(FLAT, q2, go);
-  bring(a.arms, right ? "R" : "L", ease(k * 1.5), [0.561, 1.12 + up, 0.233], [0.62, 0, 0.78], [0, 1, 0], 0.15 + 0.85 * ease((k - 0.72) / 0.28));
+  o.position.lerpVectors(at, p.set(m * HELD[0], up, HELD[2]), go); o.position.x += m * 0.16 * Math.sin(Math.PI * go); o.quaternion.slerpQuaternions(FLAT, q2, go);
+  if (!s.hand) return;
+  // The wrist goes wherever it must for the pole to run through the closed fingers.
+  const grip = gripOf(s.hand, GIRTH[name]), on = ease((k - 0.5) / 0.28), come = ease(k / 0.5);
+  turned(m, [m * 0.62, 0, 0.78], [0, 1, 0], q); w.copy(grip.at); w.y -= 0.035 * (1 - on); w.z += 0.17 * (1 - on); w.applyQuaternion(q);
+  s.to.lerp(p.set(m * HELD[0], HELD[1] + up, HELD[2]).sub(w), come); s.turn.slerp(q, come);
+  for (let i = 0; i < 5; i++) s.bend[i] *= 1 - come;
+  s.hand.pole = grip; s.hand.wrap = ease((k - 0.74) / 0.26);
 }
 const drum = (a: Arms, side: "L" | "R", k: number, t: number) => lift5(a, side, k, (i) => (i === 4 ? -0.05 : -0.42 * Math.max(0, Math.sin(t * 7.5 + i * 0.95)) ** 2));
+
+/** Two fingers of the right hand against the side of the helmet; `off`: metres short of it. */
+function toEar(a: Arms, k: number, off: number) { bring(a, "R", k, [0.40 + off, 1.44, 0.10], [-0.25, 0.93, -0.12], [0, 0.1, -1], 0.6); lift5(a, "R", k, (i) => (i < 2 ? 0.12 : i === 4 ? 0.5 : 0.95)); }
 
 /* ---------- the jobs ---------- */
 /** `k`: how much of it, `t`: a clock. The things they work with are in Props.ts. */
@@ -82,7 +104,7 @@ export const JOBS: Record<string, (a: Act, k: number, t: number) => void> = {
   },
   float: (a, k, t) => { // two fingers to the side of the helmet, and a nod now and then
     a.rig.Head!.rotation.z -= 0.07 * k; a.rig.Head!.rotation.x += 0.09 * k * arc(t % 2.6, 1.4, 2.0); if (!a.arms) return;
-    bring(a.arms, "R", k, [0.40, 1.44, 0.10], [-0.25, 0.93, -0.12], [0, 0.1, -1], 0.6); lift5(a.arms, "R", k, (i) => (i < 2 ? 0.12 : i === 4 ? 0.5 : 0.95)); drum(a.arms, "L", k * 0.8, t);
+    toEar(a.arms, k, 0); drum(a.arms, "L", k * 0.8, t);
   },
   hops: (a, k, t) => { const u = t % PAGE; a.rig.Body!.rotation.x += 0.13 * k; if (a.rig.Eyes) a.rig.Eyes.position.x += 0.03 * k * Math.sin(((t % 2.6) / 2.6) * Math.PI * 2); a.rig.ArmR!.rotation.x -= 0.5 * k * arc(u, 0, 0.9); a.rig.ArmR!.rotation.y += 0.5 * k * arc(u, 0.1, 0.9); },
   hammer: (a, k, t) => { const [up, hit] = blows(t % BLOW, [0.55], 1.0); a.rig.ArmR!.rotation.x += k * (1.62 - 1.25 * up); a.rig.Body!.rotation.x += k * (0.10 - 0.08 * up + 0.05 * hit); if (a.rig.Eyes) a.rig.Eyes.position.y -= 0.02 * k; },
@@ -132,9 +154,9 @@ export function receive(a: Act, w: number) {
 export type Mover = { needs: (typeof PARTS)[number][]; seconds: number; wide?: number; cues: [number, (() => void) | null, V3?][]; move: (a: Act, t: number) => void };
 export const MOVES: Record<string, Mover> = {
   // The scythe comes to hand, is raised and turned once, and grounded with a thump.
-  scythe: { needs: ["Scythe", "ArmL", "ForeL", "HandL", "Head"], seconds: 2.9, wide: 1.2, cues: [[0.3, () => whoosh(0.8)], [1.55, () => thump(), [-0.35, 0.72, 0.42]]], move: (a, t) => {
-    const up = ease((t - 0.35) / 0.55) * (1 - Math.min(1, Math.max(0, (t - 1.32) / 0.23)) ** 2);
-    wield(a, "Scythe", hold(t, 0, 0.45, 2.2, 2.9), 0.30 * up, ease((t - 0.5) / 0.9) * Math.PI * 2); a.rig.Head!.rotation.x += -0.16 * up + 0.22 * arc(t, 1.5, 2.2); } },
+  scythe: { needs: ["Scythe", "ArmL", "ForeL", "HandL", "Head"], seconds: 3.5, wide: 1.2, cues: [[0.7, () => whoosh(0.8)], [2.0, () => thump(), [-0.35, 0.72, 0.42]]], move: (a, t) => {
+    const up = ease((t - 0.8) / 0.55) * (1 - Math.min(1, Math.max(0, (t - 1.77) / 0.23)) ** 2);
+    wield(a, "Scythe", hold(t, 0, 0.8, 2.6, 3.5), 0.30 * up, ease((t - 0.95) / 0.9) * Math.PI * 2); a.rig.Head!.rotation.x += -0.16 * up + 0.22 * arc(t, 1.95, 2.65); } },
   // A burst of typing, the last key struck hard, and the prompt on the face blinks.
   typing: { needs: ["ArmR", "ForeL", "ForeR", "HandL", "HandR", "Head"], seconds: 2.6, cues: [[0.3, tick], [0.4, tick], [0.5, tick], [0.62, tick], [0.74, tick], [0.85, tick], [0.97, tick], [1.1, tick], [1.22, tick], [1.75, () => { thump(); chime(); }, [0, 0.95, 0.75]]], move: (a, t) => {
     JOBS.typing(a, hold(t, 0, 0.3, 2.1, 2.6), t * 1.5); const k = arc(t, 1.3, 1.78); if (a.arms) { a.arms.R.to.y += 0.20 * k; for (let i = 0; i < 5; i++) a.arms.R.bend[i] = i === 0 ? 0 : Math.max(a.arms.R.bend[i], 0.8 * hold(t, 1.25, 1.4, 1.8, 2)); }
@@ -148,14 +170,19 @@ export const MOVES: Record<string, Mover> = {
   hammer: { needs: ["Body", "ArmL", "ArmR"], seconds: 2.4, wide: 0.7, cues: [[0.5, clink, SPARKS()], [1.0, clink, SPARKS()], [1.6, () => { clink(); thump(); }, SPARKS()]], move: ({ rig, rest }, t) => {
     const [up, hit] = blows(t, [0.5, 1.0, 1.6], 1.15), k = hold(t, 0, 0.22, 1.9, 2.4); rig.ArmR!.rotation.x += k * (1.62 - 1.35 * up); rig.Body!.rotation.x += k * (0.10 - 0.12 * up + 0.08 * hit); rig.Body!.position.y = rest.get(rig.Body!)!.y - 0.02 * hit; rig.ArmL!.rotation.z -= 0.25 * up; } },
   // The staff comes to hand, is raised, and its star flares.
-  staff: { needs: ["Staff", "ArmR", "ForeR", "HandR", "Head"], seconds: 2.9, wide: 1.1, cues: [[0.2, shimmer], [1.1, chime, [0.6, 2.42, 0.33]]], move: (a, t) => {
-    const up = ease((t - 0.4) / 0.6) * (1 - ease((t - 1.8) / 0.5)); wield(a, "Staff", hold(t, 0, 0.45, 2.3, 2.9), 0.24 * up, ease((t - 0.4) / 1.5) * Math.PI * 2);
-    a.rig.Head!.rotation.x -= 0.2 * up; for (const { m } of a.mats) if (m.name === "star" || m.name === "mark") m.emissiveIntensity *= 1 + 2.4 * arc(t, 0.8, 2.2); } },
-  // Low gravity: up from the chair with loose arms, a slow roll, and down again.
-  float: { needs: ["ArmL", "ForeL", "ArmR", "ForeR", "HandL", "HandR", "Head"], seconds: 3.6, wide: 0.8, cues: [[0.05, () => whoosh(1.4), [0, 0.6, 0.1]], [3.05, () => thump()]], move: (a, t) => {
-    const up = ease(t / 1.3) * (1 - ease((t - 2.1) / 1.0)); a.root.position.y = 0.46 * up; a.root.rotation.set(-0.09 * up, 0.18 * Math.sin(t * 1.7) * up, 0.10 * Math.sin(t * 2.1) * up);
-    if (a.arms) for (const [s, n] of [["L", 0], ["R", 1.4]] as const) { bring(a.arms, s, up, [0.52, 1.14 + 0.07 * Math.sin(t * 2.4 + n), 0.34], [0.55, 0.25, 0.75], [-0.6, 0.8, 0]); lift5(a.arms, s, up, (i) => 0.28 + 0.12 * Math.sin(t * 2 + i + n)); }
-    a.rig.Head!.rotation.x -= 0.14 * up; const o = a.rig.Flag; if (o) { o.position.y = a.rest.get(o)!.y - 0.46 * up; o.rotation.z = 0.05 * Math.sin(t * 5) * up; } } },
+  staff: { needs: ["Staff", "ArmR", "ForeR", "HandR", "Head"], seconds: 3.5, wide: 1.1, cues: [[0.5, shimmer], [1.5, chime, [0.6, 2.42, 0.36]]], move: (a, t) => {
+    const up = ease((t - 0.8) / 0.6) * (1 - ease((t - 2.15) / 0.45)); wield(a, "Staff", hold(t, 0, 0.8, 2.7, 3.5), 0.24 * up, ease((t - 0.85) / 1.4) * Math.PI * 2);
+    a.rig.Head!.rotation.x -= 0.2 * up; for (const { m } of a.mats) if (m.name === "star" || m.name === "mark") m.emissiveIntensity *= 1 + 2.4 * arc(t, 1.2, 2.6); } },
+  // A call from far away: leans back in the chair, taps the helmet twice, the visor lights up with a map of the stars and the waves coming in, a salute, and it powers down.
+  float: { needs: ["ArmL", "ForeL", "ArmR", "ForeR", "HandL", "HandR", "Head", "Body", "Chest"], seconds: 6.4, wide: 1, cues: [[0.92, tick], [1.22, tick], [1.32, shimmer, [0, 1.56, 0.02]], [3.42, () => beep(660)], [5.0, () => beep(330)]], move: (a, t) => {
+    const arms = a.arms; if (!arms) return; const head = a.rig.Head!, cut = ease((t - 4.1) / 0.2);
+    arms.lean = 0.17 * hold(t, 0, 0.8, 5.2, 6.2);
+    bring(arms, "L", hold(t, 0.05, 0.8, 5.2, 6.2), [0.385, 0.875, 0.30], [0.02, -0.10, 1], [-1, 0, 0], 0.30); // on the arm of the chair
+    toEar(arms, hold(t, 0.2, 0.75, 2.5, 3.1), 0.035 * (1 - arc(t, 0.80, 1.04) - arc(t, 1.10, 1.34)) * (1 - ease((t - 1.3) / 0.2)));
+    const s = hold(t, 2.75, 3.35, 4.15, 4.75); // up to the brow, held, and cut away
+    bring(arms, "R", s, [0.405 + 0.10 * cut, 1.555 + 0.04 * cut, 0.20 + 0.10 * cut], [-0.72, 0.58, 0.30], [-0.28, 0.09, -0.86], 0); lift5(arms, "R", s, (i) => (i === 4 ? 0.35 : 0.02));
+    head.rotation.x += -0.07 * hold(t, 0.2, 0.9, 5.1, 6) + 0.05 * (arc(t, 0.86, 1.08) + arc(t, 1.16, 1.38)) + 0.12 * arc(t, 4.1, 4.7); head.rotation.y *= 1 - 0.6 * hold(t, 2.7, 3.3, 4.3, 5); head.rotation.z -= 0.05 * hold(t, 0.6, 0.9, 1.4, 2.0);
+    for (const { m } of a.mats) if (m.userData.screen) { const u = m.userData.screen; u.uOn.value = t < 1.3 ? 0 : t < 4.95 ? Math.min(1, (t - 1.3) / 0.75) : Math.max(0, 1 - (t - 4.95) / 0.55); u.uOff.value = t > 4.95 ? 1 : 0; u.uSince.value = t - 1.3; } } },
   nod: { needs: [], seconds: 1.8, cues: [[0.3, chime, [0, 1.5, 0.35]]], move: ({ rig, mats }, t) => { const k = arc(t, 0, 1.8); if (rig.ArmR && !rig.HandR) rig.ArmR.rotation.x -= 1.0 * k; if (rig.Head) rig.Head.rotation.x += 0.3 * arc(t, 0.3, 1.2); for (const { m } of mats) if (m.name === "tintglow") m.emissiveIntensity *= 1 + 2 * k; } },
 };
 function SPARKS(): V3 { return [0.615, 0.93, 0.40]; }
@@ -167,7 +194,8 @@ export const REACTION = 1.9; // seconds
 export function pose({ rig, rest, mats, arms, t }: Act, st: { hot: number; work: number; look: THREE.Vector2; yaw: number; pitch: number }, since: number, still: boolean, side: 1 | -1) {
   const r = still || since > REACTION ? 9 : since / REACTION, raise = hold(r, 0, 0.24, 0.62, 1), nod = hold(r, 0.2, 0.34, 0.4, 0.56) + 0.55 * hold(r, 0.52, 0.62, 0.66, 0.8), flare = hold(r, 0, 0.12, 0.45, 1);
   const breath = still ? 0 : Math.sin(t * 1.25), { Body, Chest, Head } = rig, at = (o: THREE.Object3D) => rest.get(o)!;
-  Body!.rotation.z = 0;
+  for (const o of [Body!, Chest!, Head!]) o.position.copy(at(o));
+  Body!.rotation.set(0, 0, 0);
   Chest!.position.y = at(Chest!).y + breath * 0.008;
   Chest!.rotation.set(-breath * 0.012, THREE.MathUtils.clamp(st.yaw * 0.16, -0.16, 0.16), 0); // the shoulders follow the head a little
   Head!.position.y = at(Head!).y + breath * 0.011;

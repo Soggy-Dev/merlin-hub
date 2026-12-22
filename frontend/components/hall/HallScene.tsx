@@ -18,6 +18,7 @@ import { OWN, saveProbe } from "./probe";
 import Raven from "./Raven";
 import Hearth, { Plaques } from "./Hearth";
 import Shelf from "./Shelf";
+import Workshop from "./Workshop";
 import { Stage, STAGE, Warmer } from "./stage";
 import type { Live } from "./live";
 import Streams from "./Streams";
@@ -249,6 +250,7 @@ function HallScene(props: {
           <Shelf live={live} still={still} />
           <Hearth still={still} />
           <Plaques />
+          <Workshop still={still} />
           <Dust still={still} />
           <Raven live={live} still={still} />
         </Stage>

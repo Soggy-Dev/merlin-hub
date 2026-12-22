@@ -429,28 +429,29 @@ def studio():
     cam = bpy.data.objects.new("cam", bpy.data.cameras.new("cam")); cam.data.lens = 56; sc.collection.objects.link(cam); sc.camera = cam; return cam
 
 
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "workshop.py"), encoding="utf-8") as f: exec(compile(f.read(), "workshop.py", "exec"), globals())
 OWN, private = [], os.path.join(ROOT, "local", "characters.py")
 if os.path.isfile(private):  # characters of your own: one function each, named after its agent, and a list OWN of their names
     with open(private, encoding="utf-8") as f: exec(compile(f.read(), private, "exec"), globals())
-ROOM = {"nook": ((1.9, -4.6, 1.9), (0, 0, .62), 70), "plaque": ((.5, -2.0, .3), (0, 0, 0), 85), "hearth": ((.9, -2.6, 1.7), (0, 0, .1), 80), "cat": ((-.5, -1.7, 1.15), (0, 0, .07), 90)}  # furniture: where the preview is taken from, what it looks at, and the lens
+ROOM = {"nook": ((1.9, -4.6, 1.9), (0, 0, .62), 70), "plaque": ((.5, -2.0, .3), (0, 0, 0), 85), "hearth": ((.9, -2.6, 1.7), (0, 0, .1), 80), "cat": ((-.5, -1.7, 1.15), (0, 0, .07), 90), "workshop": ((9, -13, 8), (9, 6, .6), 42)}  # furniture: where the preview is taken from, what it looks at, and the lens
 for name in WANT or ["guest", "ledger", "raven", *ROOM, *OWN]:
     bpy.ops.wm.read_factory_settings(use_empty=True)
     if "svg" not in str(dir(bpy.ops.import_curve)):
         import addon_utils; addon_utils.enable("io_curve_svg")
-    FINE = 2 if name == "nook" else 5; globals()[name](); parts = [o for o in bpy.data.objects if o.type == "MESH"]; cam = studio()
+    FINE = {"nook": 2, "workshop": 1}.get(name, 5); globals()[name](); parts = [o for o in bpy.data.objects if o.type == "MESH"]; cam = studio()
     # soft contact shading, stored per vertex
     bpy.ops.object.select_all(action="DESELECT")
     for o in parts:
         for a in list(o.data.color_attributes): o.data.color_attributes.remove(a)
         a = o.data.color_attributes.new("ao", "FLOAT_COLOR", "POINT"); o.data.color_attributes.active_color = a; o.select_set(True)
-    bpy.context.view_layer.objects.active = parts[0]; sc = bpy.context.scene; sc.world.light_settings.distance = .35
+    bpy.context.view_layer.objects.active = parts[0]; sc = bpy.context.scene; sc.world.light_settings.distance = .5 if name == "workshop" else .35
     eyes = [o for o in parts if o.name == "Eyes"]  # eyes would leave smudges on the coarse mesh around them
     for o in eyes: o.hide_render = True; o.select_set(False); o.data.color_attributes.active_color.data.foreach_set("color", [1.0] * 4 * len(o.data.vertices))
     bpy.context.view_layer.objects.active = [o for o in parts if o not in eyes][0]
     if name in ROOM:
         for o in bpy.data.objects:
             if o.name.startswith("prop"): o.hide_render = True
-        bpy.ops.mesh.primitive_plane_add(size=8, location=(0, 0, 0 if name != "plaque" else -2)); floor = bpy.context.object; floor.data.materials.append(mat("floor", (.12, .10, .08), .9)); floor.select_set(False)  # it shades what stands on it
+        bpy.ops.mesh.primitive_plane_add(size=80 if name == "workshop" else 8, location=(0, 0, 0 if name != "plaque" else -2)); floor = bpy.context.object; floor.data.materials.append(mat("floor", (.12, .10, .08), .9)); floor.select_set(False)  # it shades what stands on it
         for o in parts: o.select_set(True)
         bpy.context.view_layer.objects.active = parts[0]
     sc.render.bake.target = "VERTEX_COLORS"; bpy.ops.object.bake(type="AO")
@@ -463,13 +464,17 @@ for name in WANT or ["guest", "ledger", "raven", *ROOM, *OWN]:
             of = {}
             for p in o.data.polygons:
                 for v in p.vertices: of[v] = p.material_index
+            if name == "workshop":  # how it shines and what it is made of, for its own shader
+                nodes = [s.material.node_tree.nodes["Principled BSDF"].inputs for s in o.material_slots]
+                for l in list(o.data.uv_layers): o.data.uv_layers.remove(l)
+                o.data.uv_layers.new(name="kind").data.foreach_set("uv", [v for p in o.data.polygons for v in (1 - nodes[p.material_index]["Roughness"].default_value, KIND.get(names[p.material_index].split("_")[0], 0)) * len(p.vertices)])
             hues = [tuple(s.material.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value)[:3] for s in o.material_slots]; at = o.data.color_attributes.active_color.data
             for v, k in of.items():
-                c = tabby(o.matrix_world @ o.data.vertices[v].co, hues[k]) if names[k] == "fur" else hues[k]; s = at[v].color[0]; s = min(1, .30 + 2.4 * max(0, o.data.vertices[v].co.xy.length - .06)) if names[k].startswith("wool") else s; at[v].color = (c[0] * s, c[1] * s, c[2] * s, 1)
+                c = tabby(o.matrix_world @ o.data.vertices[v].co, hues[k]) if names[k] == "fur" else hues[k]; s = at[v].color[0]; s = min(1, .30 + 2.4 * max(0, o.data.vertices[v].co.xy.length - .06)) if names[k].startswith("wool") else 1 if names[k].startswith("liquid") else s; at[v].color = (c[0] * s, c[1] * s, c[2] * s, 1)
             o.data.materials.clear(); o.data.materials.append(own)
         n = own.node_tree.nodes.new("ShaderNodeVertexColor"); n.layer_name = "ao"; own.node_tree.links.new(n.outputs[0], own.node_tree.nodes["Principled BSDF"].inputs["Base Color"])
     print(name, "tris", sum(len(p.vertices) - 2 for o in parts for p in o.data.polygons), [o.name for o in parts])
-    bpy.ops.export_scene.gltf(filepath=os.path.join(ROOT, f"frontend/public/models/{'mine/' if name in OWN else ''}{name}.glb"), use_selection=True, export_format="GLB", export_yup=True, export_vertex_color="ACTIVE", export_texcoords=False, export_extras=True,
+    bpy.ops.export_scene.gltf(filepath=os.path.join(ROOT, f"frontend/public/models/{'mine/' if name in OWN else ''}{name}.glb"), use_selection=True, export_format="GLB", export_yup=True, export_vertex_color="ACTIVE", export_texcoords=name == "workshop", export_extras=True,
         export_draco_mesh_compression_enable=True, export_draco_mesh_compression_level=6)
     if name in ROOM:
         loc, to, lens = ROOM[name]; cam.location = loc; cam.data.lens = lens; cam.rotation_euler = (Vector(to) - Vector(loc)).to_track_quat("-Z", "Y").to_euler(); sc.render.filepath = os.path.join(OUT, name + ".png"); bpy.ops.render.render(write_still=True); continue

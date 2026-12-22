@@ -33,12 +33,18 @@ playwright-report/
 # Your own characters: the repository ships one blank figure for every agent
 frontend/public/models/mine/*
 !frontend/public/models/mine/README.md
-# Any other model is refused too, wherever a tool may put it: only these four belong to the project
+# Any other model is refused too, wherever a tool may put it: only the files named here belong to the project
 frontend/public/models/*.glb
 !frontend/public/models/guest.glb
 !frontend/public/models/hall.glb
 !frontend/public/models/ledger.glb
 !frontend/public/models/letter.glb
+!frontend/public/models/raven.glb
+!frontend/public/models/nook.glb
+!frontend/public/models/hearth.glb
+!frontend/public/models/cat.glb
+!frontend/public/models/plaque.glb
+!frontend/public/models/workshop.glb
 *.blend
 *.blend1
 *.gltf

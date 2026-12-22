@@ -287,12 +287,12 @@ export const BURST_VERT = /* glsl */ `
     else if(uKind==3){ life=1.3+0.9*aSeed.w; float r=(0.35+0.9*aSeed.z)*slow; o=vec3(cos(a)*r+0.05*sin(t*7.0+a*3.0),(1.5+0.9*aSeed.y)*slow*0.85-0.55*t*t,sin(a)*r); size=0.045+0.03*aSeed.z; vTurn=t*(aSeed.w*9.0-4.5)+a; }
     else if(uKind==4){ life=0.5+0.9*aSeed.w*aSeed.w; float r=(0.4+2.0*aSeed.z)*(1.0-exp(-t*1.6)); float y=(0.6+2.6*aSeed.y)*t-4.6*t*t, floor_=-uFrom.y+0.02; float over=max(0.0,floor_-y); y=max(y,floor_+0.22*abs(sin(over*3.4))*exp(-over*1.4)); o=vec3(cos(a)*r,y,sin(a)*r); size=0.018+0.026*aSeed.z; }
     else if(uKind==5){ life=1.6+0.7*aSeed.w; float ringed=step(0.35,aSeed.z), r=mix(aSeed.y*0.5,0.95,ringed)*uWide*(1.0-exp(-t*2.8)); float s=a+t*0.5*ringed; o=vec3(cos(s)*r,sin(s)*r*0.42+0.12*sin(a*2.0),sin(s)*r*0.8); size=0.05+0.06*aSeed.w*aSeed.w; }
-    else if(uKind==6){ life=1.9+0.7*aSeed.w; float r=(0.25+0.75*aSeed.z)*(1.0-exp(-t*1.5)); o=vec3(cos(a)*r,(aSeed.y-0.15)*1.3*(1.0-exp(-t*1.2))+0.03*sin(t*3.0+a),sin(a)*r); size=0.03+0.06*aSeed.y*aSeed.w; }
+    else if(uKind==6){ life=1.5; float n=float(gl_VertexID); vPick=mod(n,2.0); t-=0.42*floor(mod(n,10.0)*0.5); o=vec3(0.0); size=n<10.0?0.62+1.15*max(t,0.0):0.0; }
     else if(uKind==7){ life=1.5+0.9*aSeed.w; float s=a+t*(6.0*exp(-t*1.2)+1.0), r=(0.45+0.45*aSeed.z)*(1.0-exp(-t*4.0)); o=vec3(cos(s)*r,(aSeed.y-0.35)*0.9+0.5*t-0.75*t*t*step(0.5,t),sin(s)*r); size=0.07+0.08*aSeed.z; vTurn=t*(5.0*aSeed.w-2.5)+a; }
     else if(uKind==8){ life=1.7+0.8*aSeed.w; float r=(0.15+0.5*aSeed.z)*slow; o=vec3(cos(a)*r+0.10*sin(t*3.0+a),(0.9+0.7*aSeed.y)*slow-0.32*t*t,sin(a)*r); size=0.05+0.02*aSeed.z; vTurn=sin(t*3.0+a)*1.1; }
     else { float r=(0.25+0.9*aSeed.z)*uWide; o=vec3(cos(a)*r*slow,(0.5+1.7*aSeed.y)*t-1.55*t*t,sin(a)*r*slow); }
     float k=t/life; vec3 p=uFrom+o; p.y=max(p.y,0.02); vA=(k<1.0?1.0-k*k:0.0)*step(0.0,t)*(uKind==1||uKind==6?min(1.0,t*4.0):0.6+0.4*sin(t*30.0*aSeed.w+a));
-    if(uKind==2) vA*=step(aSeed.z,0.62); if(uKind==3||uKind==7||uKind==8) vA*=step(aSeed.x,0.55); if(uKind==6) vA*=step(aSeed.x,0.4); if(uKind==1) vA*=0.6;
+    if(uKind==2) vA*=step(aSeed.z,0.62); if(uKind==3||uKind==7||uKind==8) vA*=step(aSeed.x,0.55); if(uKind==1) vA*=0.6;
     vec4 mv=modelViewMatrix*vec4(p,1.0); gl_Position=projectionMatrix*mv; gl_PointSize=vA>0.0?uPx*size/-mv.z:0.0; }`;
 export const BURST_FRAG = /* glsl */ `uniform vec3 uHue; uniform int uKind; varying float vA; varying float vTurn; varying float vPick;
   void main(){ vec2 q=(gl_PointCoord-0.5)*2.0; float r=length(q), c=cos(vTurn), s=sin(vTurn); vec2 z=vec2(q.x*c-q.y*s,q.x*s+q.y*c); float a; vec3 hue=uHue, core=vec3(1.0,0.96,0.88);
@@ -301,7 +301,7 @@ export const BURST_FRAG = /* glsl */ `uniform vec3 uHue; uniform int uKind; vary
     else if(uKind==3){ float w=atan(z.y,z.x); a=smoothstep(0.06,0.0,r-(0.34+0.40*pow(abs(cos(w*4.0)),3.0))); r=0.25+r; }
     else if(uKind==4){ a=exp(-r*r*5.0); hue=mix(vec3(1.0,0.32,0.05),vec3(1.0,0.75,0.35),vA); core=vec3(1.0,0.95,0.8); a*=1.6; }
     else if(uKind==5){ a=exp(-r*r*16.0)+0.75*exp(-abs(q.x*q.y)*90.0)*smoothstep(1.0,0.05,r); core=vec3(0.95,0.97,1.0); }
-    else if(uKind==6){ a=0.85*smoothstep(0.16,0.0,abs(r-0.78))+0.10*smoothstep(0.8,0.2,r)+0.8*exp(-dot(q-vec2(-0.32,-0.36),q-vec2(-0.32,-0.36))*50.0); core=vec3(0.9,0.96,1.0); r=1.0; }
+    else if(uKind==6){ float side=vPick>0.5?1.0:-1.0, turn=atan(q.y,q.x*side); a=smoothstep(0.05,0.0,abs(r-0.93))*smoothstep(0.62,0.40,abs(turn))*0.75; core=vec3(0.75,0.92,1.0); hue=vec3(0.30,0.66,1.0); }
     else if(uKind==7){ float d=abs(z.x)*2.1+abs(z.y); a=smoothstep(1.0,0.92,d)*(0.35+0.65*step(z.x,0.0)*(0.6+0.4*step(z.y,0.0))); hue=mix(uHue,vec3(0.25,0.55,1.0),0.6); core=vec3(0.80,0.92,1.0); r=0.15+d*0.5; }
     else if(uKind==8){ vec2 b=abs(z)-vec2(0.52,0.72); float d=max(b.x,b.y); a=smoothstep(0.04,0.0,d)*(0.55-0.35*step(abs(fract(z.y*3.2)-0.5),0.16)*step(abs(z.x),0.38)); hue=vec3(0.95,0.80,0.55); core=hue; }
     else a=exp(-r*r*5.0)*smoothstep(1.0,0.7,r);
@@ -355,3 +355,17 @@ export const SMOKE_FRAG = /* glsl */ `uniform float uTime, uHall; varying vec2 v
     float d=abs(vQ.x-bend), a=exp(-d*d/(w*w)), twin=exp(-pow(abs(vQ.x-bend*0.4)/(w*0.7),2.0))*0.5*smoothstep(0.3,0.9,y);
     a=(a+twin)*smoothstep(0.0,0.08,y)*pow(1.0-y,1.4)*(0.45+0.75*n1(y*3.0-t*2.0+s+9.0))*smoothstep(0.5,0.38,abs(vQ.x));
     gl_FragColor=vec4(vec3(0.62,0.55,0.50)*0.55,a*vMore.x*uHall); }`;
+
+/** What boils in the alchemist's flasks: it glows, and bubbles climb through it. */
+export const BREW_VERT = /* glsl */ `varying vec3 vP, vN, vE, vHue; void main(){ vP=position; vHue=color.rgb; vec4 w=modelMatrix*vec4(position,1.0); vN=normalize(mat3(modelMatrix)*normal); vE=cameraPosition-w.xyz; gl_Position=projectionMatrix*viewMatrix*w; }`;
+export const BREW_FRAG = /* glsl */ `uniform float uTime, uHall; varying vec3 vP, vN, vE, vHue;
+  float h(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
+  float rise(vec2 p, float k, float v){ vec2 q=vec2(p.x*k,p.y*k-uTime*v), i=floor(q), f=fract(q)-0.5; float r=h(i); vec2 c=vec2(0.28*sin(uTime*2.0+r*30.0),0.0); float d=length(f-c), s=0.10+0.22*r; return step(0.52,r)*(smoothstep(s,s*0.72,d)*0.35+smoothstep(0.06,0.0,abs(d-s*0.8))*0.8); }
+  void main(){ vec3 N=normalize(vN); float face=max(dot(N,normalize(vE)),0.0); vec3 hue=vHue/max(max(vHue.r,max(vHue.g,vHue.b)),0.05);
+    float b=rise(vec2(vP.x+vP.z*0.6,vP.y),46.0,2.3)+0.6*rise(vec2(vP.x-vP.z*0.8+3.0,vP.y),78.0,3.1), foam=smoothstep(0.7,0.95,N.y)*(0.5+0.5*h(floor(vP.xz*160.0)+floor(uTime*7.0)));
+    gl_FragColor=vec4((hue*(0.16+0.42*pow(face,1.6))+mix(hue,vec3(1.0),0.45)*(b*0.42+foam*0.35))*uHall,1.0);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+  }`;
+/** Glass: only its edges and a glint are seen. */
+export const GLASS_WARE_FRAG = /* glsl */ `uniform float uHall; varying vec3 vP, vN, vE, vHue; void main(){ vec3 N=normalize(vN), E=normalize(vE); float f=1.0-abs(dot(N,E)); float glint=pow(max(dot(N,normalize(E+vec3(-0.45,0.75,0.35))),0.0),60.0); gl_FragColor=vec4((vec3(0.42,0.50,0.46)*pow(f,2.4)*0.42+vec3(1.0,0.72,0.42)*glint*0.8)*uHall,1.0); }`;

@@ -8,6 +8,7 @@ import type { AgentInfo } from "../agents";
 import { now, type Live } from "./live";
 import { apply, armsOf, chance, hold, JOBS, moveOf, MOVES, PARTS, pastime, pose, receive, settle, type Act, type Mats, type Rig } from "./acts";
 import { articulate } from "./hands";
+import { fly, flutter, screen } from "./Astronaut";
 import { WING } from "./mail";
 import { propOf } from "./Props";
 import { awakeOf, fireMean, mirrors, placeTag, SEATS, withDraco } from "./stage";
@@ -74,6 +75,8 @@ function Member({ place, places, index, hot, still, live, onHover, onPick }: { p
       if (mats.some((x) => x.m === m)) return; // pieces that share a material share its shader too
       if (rig.Chest) clothe(m, who.look.rim ?? 0);
       if (m.name === "mark" && who.look.rainbow) starlight(m, mesh.geometry);
+      if (m.name === "visor") screen(m);
+      if (m.name === "banner" && rig.Flag?.userData.cloth) fly(m, mesh, JSON.parse(rig.Flag.userData.cloth));
       mirrors(m, 2.1);
       appear(m, awake); mats.push({ m, glow: m.emissive.clone(), power: m.emissiveIntensity });
     });
@@ -115,9 +118,10 @@ function Member({ place, places, index, hot, still, live, onHover, onPick }: { p
       st.pitch += (THREE.MathUtils.clamp(-Math.atan2(tmp.y, Math.hypot(tmp.x, tmp.z)), -0.5, 0.3) - st.pitch) * k;
     }
     // Their job while an entry of theirs is on the table, and now and then without one; in between, a small thing or nothing.
-    const wing = still ? null : live.current.wing?.who === who.id ? live.current.wing : null, own = still || st.hot > 0.5 || poke < 5 || live.current.gaze ? null : pastime(does, index, s.clock.elapsedTime);
+    const wing = still ? null : live.current.wing?.who === who.id ? live.current.wing : null, own = still || st.hot > 0.5 || poke < Math.max(5, MOVES[does].seconds + 0.6) || live.current.gaze ? null : pastime(does, index, s.clock.elapsedTime);
     const job = still ? st.work : wing ? 0 : Math.max(st.work, own?.job ?? 0); st.job += (job - st.job) * (still ? 1 : 1 - Math.exp(-dt * 7));
     const act: Act = { rig, rest, root, mats, arms, t };
+    if (rig.Flag) flutter.value = t;
     if (prop) { prop.group.visible = true; prop.tick(st.job, poke, s.clock.elapsedTime); prop.group.visible &&= awake.value > 0.6; }
     if (arms) settle(arms);
     for (const o of [rig.Scythe, rig.Staff, rig.Flag]) if (o) { o.position.copy(rest.get(o)!); o.quaternion.identity(); }
@@ -126,7 +130,7 @@ function Member({ place, places, index, hot, still, live, onHover, onPick }: { p
       if (st.job > 0.002) JOBS[does](act, st.job, s.clock.elapsedTime);
       if (own?.idle) own.idle(act, own.u, t);
       if (wing && wing.t < WING.end) receive(act, wing.t);
-      perform(act, poke); if (arms) apply(arms); placeLabel(); return;
+      perform(act, poke); if (arms) apply(arms, act); placeLabel(); return;
     }
     const { Body, Head, Eyes, ArmL, ArmR } = rig;
     const at = (o: THREE.Object3D) => rest.get(o)!, eyeAt = Eyes ? at(Eyes) : tmp;
@@ -224,7 +228,7 @@ function starlight(m: THREE.MeshStandardMaterial, g: THREE.BufferGeometry) {
 }
 
 /** Parts that must stay white (or steel) under orange firelight carry a little cool light of their own. */
-const COOL: Record<string, number> = { trim: 0.20, edge: 0.34, steel: 0.16, bone: 0.05, raised: 0.05, robe: 0.055, shell: 0.06, glove: 0.05 };
+const COOL: Record<string, number> = { trim: 0.20, edge: 0.34, steel: 0.16, bone: 0.05, raised: 0.05, robe: 0.055, shell: 0.06, glove: 0.05, banner: 0.09 };
 /** Woven cloth, painted in the shader so it stays sharp up close: a fine twill, plus the rim light. Wooden parts get the rim light only. */
 function clothe(m: THREE.MeshStandardMaterial, edge: number) {
   if (m.name !== "robe" && m.name !== "wood") return;

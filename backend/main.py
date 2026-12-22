@@ -390,23 +390,25 @@ async def api_run_audit(sub_id: str):
 @app.post("/api/submissions/many")
 async def api_change_many(req: ManyRequest):
     """Archives, restores or puts in the trash several entries at once. For the dashboard only: no agent tool can reach it."""
-    return {"action": req.action, "count": change_many(req.ids, req.action)}
+    ids = change_many(req.ids, req.action)
+    return {"action": req.action, "count": len(ids), "ids": ids}
 
 
 @app.post("/api/submissions/trash-tests")
 async def api_trash_tests():
     """Puts every test entry in the trash, where it can be restored for 30 days."""
-    return {"action": "trash", "count": trash_tests()}
+    ids = trash_tests()
+    return {"action": "trash", "count": len(ids), "ids": ids}
 
 
 @app.post("/api/submissions/bulk-archive")
 async def api_bulk_archive(req: BulkArchiveRequest):
     """Quarantine many rows at once: kind 'quota_errors' (stored 429/5xx text) or 'tests'. Archived rows can be restored."""
     try:
-        count = archive_bulk(req.kind)
+        ids = archive_bulk(req.kind)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
-    return {"status": "archived", "kind": req.kind, "count": count}
+    return {"status": "archived", "kind": req.kind, "count": len(ids), "ids": ids}
 
 
 @app.post("/api/handoffs", status_code=201)

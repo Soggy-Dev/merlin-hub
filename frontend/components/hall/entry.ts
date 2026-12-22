@@ -13,7 +13,7 @@ export interface WorkedOut {
   cfd?: { finest: number | null; mesh_change_percent: number | null; mass_imbalance_percent: number | null; from_hand_percent: number | null; from_test_percent: number | null; validated: boolean };
 }
 export interface Entry {
-  rating: Rating | ""; rated_by: string; short_title: string; preview: string; asks: string; details: Details; worked_out: WorkedOut; on_board: boolean; doubts: { assumption: string; intentional: boolean }[];
+  rating: Rating | ""; rated_by: string; short_title: string; preview: string; asks: string; why: string; details: Details; worked_out: WorkedOut; on_board: boolean; doubts: { assumption: string; intentional: boolean }[];
   id: string; created_at: string | null; source_agent: string; domain: string; title: string; summary: string; audit_status: string; executive_summary: string;
   metrics: Metric[]; discrepancies: string[]; trends: string[]; next_steps: string[]; python_verification_output: string; plotly_chart: unknown; files: string[];
   triage_warning?: string; source_notice?: string; archived: boolean; is_test: boolean; is_baseline: boolean;
@@ -38,7 +38,7 @@ export function stepsOf(e: Entry): string[] {
   if (verdictOf(e.audit_status).audited && e.next_steps.length) return e.next_steps;
   return e.details?.next_steps ?? [];
 }
-export const askOf = (e: Entry): string => { const s = stepsOf(e); return s.length ? `Next: ${s[0]}` : e.asks ? `Waits for you: ${e.asks}` : ""; };
+export const askOf = (e: Entry): string => { const s = stepsOf(e); return e.asks ? `Waits for you: ${e.asks}` : s.length ? `Next: ${s[0]}` : ""; };
 /** Entries that need room: a simulation, data, equations, a chart or many figures. They go on the Great Board. */
 export const isHeavy = (e: Entry) => !!(e.details?.cfd || e.details?.series?.length || e.details?.equations?.length || e.plotly_chart || e.metrics.length > 6);
 export function ago(at: string | null): string {

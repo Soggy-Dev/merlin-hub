@@ -7,6 +7,7 @@ import Shader from "./Shader";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import FLAMES from "./flames.json";
 import { FLAME_FRAG, FLAME_VERT, GLASS_FRAG, SHAFT_FRAG, SHAFT_VERT, WINDOW_VERT } from "./shaders";
+import { LAMP_AT, POOL_GLSL, POOLS } from "./pools";
 import Post from "./Post";
 import { flicker } from "./Lights";
 import { fireMean, LightMapLoader, STAGE, StoneLoader, withDraco, withGl } from "./stage";
@@ -94,10 +95,10 @@ const FIRELIGHT = /* glsl */ `
     return c*mix(1.0,v,warm)*mix(1.0,have,clamp((c.r-c.b)/max(c.r,0.001)*1.8+0.15,0.0,1.0))*uHall; }`;
 function warm(m: THREE.MeshStandardMaterial, polished: boolean) {
   m.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, FIRE);
+    Object.assign(sh.uniforms, FIRE, POOLS);
     sh.vertexShader = "varying vec3 vHall;\n" + sh.vertexShader.replace("#include <begin_vertex>", "#include <begin_vertex>\n vHall=(modelMatrix*vec4(position,1.0)).xyz;");
-    sh.fragmentShader = `${FIRELIGHT}\nuniform float uOrbGlow;\n` + sh.fragmentShader
-      .replace("#include <lights_fragment_maps>", THREE.ShaderChunk.lights_fragment_maps.replace("irradiance += lightMapIrradiance;", "irradiance += firelight(lightMapIrradiance);"));
+    sh.fragmentShader = `${FIRELIGHT}\n${POOL_GLSL}\nuniform float uOrbGlow;\n` + sh.fragmentShader
+      .replace("#include <lights_fragment_maps>", THREE.ShaderChunk.lights_fragment_maps.replace("irradiance += lightMapIrradiance;", "irradiance += firelight(lightMapIrradiance); if(vHall.z<-14.0){ vec3 none; irradiance += 4.6*uHall*pools(vHall,inverseTransformDirection(normal,viewMatrix),vec3(0.0),0.0,none); }"));
     if (polished) sh.fragmentShader = sh.fragmentShader.replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
       { // the orb mirrored in the waxed top, drawn out towards the viewer as a glossy surface does
         vec3 up=normalize(mix(vec3(0.0,1.0,0.0),inverseTransformDirection(normal,viewMatrix),0.42)), eye=normalize(vHall-cameraPosition), ray=reflect(eye,up);
@@ -319,7 +320,7 @@ export default function HallModel({ still, live }: { still: boolean; live: React
     <>
       <primitive object={hall} />
       <primitive object={furniture} />
-      {HALL.chandeliers.map((c, i) => <Chandelier key={i} node={chandelier} at={c} seed={i * 2.4} still={still} />)}
+      {[...HALL.chandeliers, LAMP_AT].map((c, i) => <Chandelier key={i} node={chandelier} at={c} seed={i * 2.4} still={still} />)}
       <Banners still={still} />
       <Post door={door} live={live} still={still} />
       <Windows still={still} />
