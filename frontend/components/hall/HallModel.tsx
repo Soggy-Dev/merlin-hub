@@ -271,7 +271,7 @@ function Windows({ still }: { still: boolean }) {
   );
 }
 
-export default function HallModel({ still, live }: { still: boolean; live: React.RefObject<Live> }) {
+export default function HallModel({ still, live, hot, onHover, onPick }: { still: boolean; live: React.RefObject<Live>; hot: boolean; onHover: (id: string, over: boolean) => void; onPick: (id: string) => void }) {
   const gltf = useLoader(GLTFLoader, "/models/hall.glb", withDraco);
   const mats = useMaterials();
 
@@ -322,7 +322,7 @@ export default function HallModel({ still, live }: { still: boolean; live: React
       <primitive object={furniture} />
       {[...HALL.chandeliers, LAMP_AT].map((c, i) => <Chandelier key={i} node={chandelier} at={c} seed={i * 2.4} still={still} />)}
       <Banners still={still} />
-      <Post door={door} live={live} still={still} />
+      <Post door={door} live={live} still={still} hot={hot} onHover={onHover} onPick={onPick} />
       <Windows still={still} />
     </>
   );

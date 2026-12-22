@@ -11,7 +11,7 @@ import { CATCH, DOOR, DOORWAY, FROM, OPEN_AT, ravenAt, READ, RHYTHM, soft, span,
 import Shader from "./Shader";
 import { BLOOM_FRAG, BLOOM_VERT, GLASS_VERT, HAZE_FRAG, HAZE_VERT, SHOCK_FRAG, SPILL_FRAG, TRAIL_FRAG, TRAIL_VERT, WHITE_FRAG } from "./shaders";
 import { chime, shimmer, slap, thump, whoosh } from "./sound";
-import { mirrors, SEATS } from "./stage";
+import { mirrors, placeTag, SEATS } from "./stage";
 import { ORB } from "./view";
 
 /** The doorway, in the middle of the wall's thickness, and the leaf, which hangs on the hall's side of the wall: an arched door cannot turn inside its own arch. */
@@ -24,7 +24,7 @@ const along = (f: number) => 0.62 * f + 0.38 * f ** 3.2;
 interface Run { t: number; who: string; raven: boolean; step: number; ink: Letter; path: THREE.CatmullRomCurve3 | null }
 
 /** The post: every letter on one unbroken line, from the doorway (or the raven) by way of a hand to the orb. The times are in mail.ts. */
-export default function Post({ door, live, still }: { door: THREE.Object3D; live: React.RefObject<Live>; still: boolean }) {
+export default function Post({ door, live, still, hot, onHover, onPick }: { door: THREE.Object3D; live: React.RefObject<Live>; still: boolean; hot: boolean; onHover: (id: string, over: boolean) => void; onPick: (id: string) => void }) {
   const { gl, camera } = useThree();
   const leaf = useRef<THREE.Group>(null), outside = useRef<THREE.Group>(null), light = useRef<THREE.Mesh>(null), wake = useRef<THREE.Mesh>(null), bloom = useRef<THREE.Mesh>(null), shock = useRef<THREE.Mesh>(null), motes = useRef<THREE.Points>(null);
   const pool = useMemo(() => [0, 1, 2, 3].map(() => makeLetter(mirrors)), []);
@@ -70,6 +70,7 @@ export default function Post({ door, live, still }: { door: THREE.Object3D; live
 
   useFrame((s, dt) => {
     const S = state.current, L = live.current, step = Math.min(dt, 0.05);
+    if (hot) placeTag("name", v.b.set(LEAF + 0.5, 2.3, Z - 0.35), s.camera, s.size);
     if (still) { while (L.letters.length) L.thanks[L.letters.shift()!.who] = now(); return; } // reduced motion: the written line says it
     // The next letter leaves the door in rhythm, while the last one is still in the air; the raven carries one at a time.
     const next = L.letters.findIndex((l) => (l.raven ? !S.runs.some((r) => r.raven) : S.runs.every((r) => r.raven || r.t >= RHYTHM)));
@@ -143,7 +144,7 @@ export default function Post({ door, live, still }: { door: THREE.Object3D; live
 
   return (
     <>
-      <group ref={leaf} position={[LEAF, 0, Z - 0.93]} rotation={[0, Math.PI / 2, 0]}>
+      <group ref={leaf} position={[LEAF, 0, Z - 0.93]} rotation={[0, Math.PI / 2, 0]} onPointerOver={(e) => { e.stopPropagation(); onHover("VAULT", true); }} onPointerOut={() => onHover("VAULT", false)} onClick={(e) => { e.stopPropagation(); if (e.delta < 6) onPick("VAULT"); }}>
         <primitive object={door} />
       </group>
       <group ref={outside} visible={false}>

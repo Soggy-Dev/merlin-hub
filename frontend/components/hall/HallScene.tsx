@@ -246,7 +246,7 @@ function HallScene(props: {
       <Pace />
       <Suspense fallback={null}>
         <Stage name="hall">
-          <HallModel still={still} live={live} />
+          <HallModel still={still} live={live} hot={props.agent === "VAULT"} onHover={props.onAgent} onPick={props.onBoard} />
           <Shelf live={live} still={still} />
           <Hearth still={still} />
           <Plaques />

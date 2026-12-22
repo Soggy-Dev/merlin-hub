@@ -300,7 +300,7 @@ def missing(shelf, env: str, now: Optional[float] = None) -> List[str]:
     what = {"moves": "transactions", "balances": "balances", "debts": "card and loan details", "holdings": "holdings", "trades": "trades"}
     for i in items:
         if i["state"] == "repair":
-            out.append(f"{i['bank']} needs you to sign in again, so its figures have stopped. Press Repair in Settings.")
+            out.append(f"{i['bank']} needs you to sign in again, so its figures have stopped. Press Repair under Accounts.")
             continue
         if i["history"] in ("", "NOT_READY", "INITIAL_UPDATE_COMPLETE") and parts.get((i["id"], "moves"), {}).get("error") != "none":
             out.append(f"{i['bank']} is still sending older transactions, so earlier months are not complete.")
@@ -335,6 +335,8 @@ def overview(shelf, env: str, today: Optional[date] = None) -> Dict[str, Any]:
     again = repeating(moves, today)
     subs = [r for r in again if not r["bill"]]
     debts = {d["account"]: json.loads(d["body"]) for d in shelf.all("SELECT * FROM debts")}
+    whole = lambda v: None if v is None else round(v * 100)  # noqa: E731
+    debts = {k: {"due": b.get("next_payment_due_date"), "least": whole(b.get("next_monthly_payment") or b.get("minimum_payment_amount")), "statement": whole(b.get("last_statement_balance")), "overdue": bool(b.get("is_overdue"))} for k, b in debts.items()}
     held = accounts(shelf)
     return {"env": env, "today": today.isoformat(), "first": min((t["day"] for t in moves), default=""), "worth": worth(shelf), "by_day": worth_by_day(shelf), "months": months(moves, today),
             "accounts": [{k: a[k] for k in ("id", "name", "bank", "mask", "type", "subtype", "current", "available", "most", "currency", "at", "live", "gone")} | {"debt": debts.get(i)} for i, a in held.items()],

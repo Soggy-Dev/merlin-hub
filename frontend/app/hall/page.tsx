@@ -28,6 +28,7 @@ import { useRoom } from "./room";
 import styles from "./hall.module.css";
 
 const HallScene = dynamic(() => import("@/components/hall/HallScene"), { ssr: false });
+const Vault = dynamic(() => import("@/components/hall/vault/Vault"), { ssr: false }); // fetched when the heavy door is opened, not before
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 const NONE: Entry[] = [];
 const tag = (id: string) => (el: HTMLElement | null) => { if (el) TAGS.set(id, el); else TAGS.delete(id); };
@@ -65,6 +66,7 @@ export default function HallPage() {
   const [open, setOpen] = useState<Open | null>(null), [there, setThere] = useState<string | null>(null); // a board being read, and the one the viewer has reached
   const show = useCallback((to: Open | null) => { setOpen(to); setHotNode(null); setAgent(null); if (to) setCard(null); setThere((was) => (to && was === to.board ? was : null)); }, []);
   const shut = useCallback(() => show(null), [show]);
+  const [vault, setVault] = useState(false), lock = useCallback(() => setVault(false), []);
   const buttons = useRef(new Map<string, HTMLElement>());
   const nodeButton = useCallback((id: string) => buttons.current.get(id), []);
   const go = useCallback((to: Layer) => { setHotNode(null); setAsk(""); setLayer(to); }, []);
@@ -144,6 +146,7 @@ export default function HallPage() {
     if (id === "GEMMA") return onMember(id);
     if (layer !== "hall" || open) return;
     setCard(null);
+    if (id === "VAULT") { setCloseUp(null); setAgent(null); setVault(true); return; }
     if (isBoard(id)) { setCloseUp(null); show({ board: id, entry: null }); } else setCloseUp((c) => (c === id ? null : id));
   });
   const onThrough = useCallback(() => setGate("open"), []), onBack = useCallback(() => setGate("shut"), []);
@@ -162,8 +165,8 @@ export default function HallPage() {
     turn.current.yaw = MathUtils.clamp(turn.current.yaw + dir * step, -max, max);
   };
 
-  const nameOf = (id: string | null) => (id === "GEMMA" ? "Gemma" : id === "DRONE" ? "Your newest aircraft" : BOARDS.find((b) => b.id === id)?.label ?? agents?.find((c) => c.id === id)?.name);
-  const spots = [...(agents ?? []).filter((a) => a.model !== "none").map((a) => a.id), "GEMMA", ...(drone ? ["DRONE"] : []), ...BOARDS.map((b) => b.id)];
+  const nameOf = (id: string | null) => (id === "GEMMA" ? "Gemma" : id === "DRONE" ? "Your newest aircraft" : id === "VAULT" ? "The vault" : BOARDS.find((b) => b.id === id)?.label ?? agents?.find((c) => c.id === id)?.name);
+  const spots = [...(agents ?? []).filter((a) => a.model !== "none").map((a) => a.id), "GEMMA", ...(drone ? ["DRONE"] : []), "VAULT", ...BOARDS.map((b) => b.id)];
   const theirs = card ? (records ?? []).filter((e) => e.source_agent === card) : [];
 
   return (
@@ -207,7 +210,7 @@ export default function HallPage() {
         </div>
       )}
       <nav aria-label="In the hall" className={styles.spots} inert={!ready || focus || gate !== "shut" || !!open}>
-        {spots.map((id) => <button key={id} type="button" onFocus={(e) => e.currentTarget.matches(":focus-visible") && setAgent(id)} onBlur={() => setAgent((a) => (a === id ? null : a))} onClick={() => (isBoard(id) || id === "DRONE" ? onBoard(id) : onMember(id))}>{nameOf(id)}</button>)}
+        {spots.map((id) => <button key={id} type="button" onFocus={(e) => e.currentTarget.matches(":focus-visible") && setAgent(id)} onBlur={() => setAgent((a) => (a === id ? null : a))} onClick={() => (isBoard(id) || id === "DRONE" || id === "VAULT" ? onBoard(id) : onMember(id))}>{nameOf(id)}</button>)}
       </nav>
       <button
         type="button"
@@ -250,6 +253,7 @@ export default function HallPage() {
         <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M9 17.5V6l10-2v11.5" /><circle cx="6.6" cy="17.5" r="2.4" /><circle cx="16.6" cy="15.5" r="2.4" />{!music && <path d="M4 4l16 16" />}</svg>
       </button>}
       {open && <BoardView open={open} there={there === open.board} records={records ?? NONE} all={all} agents={agents} topics={topics} still={still} onOpen={show} onClose={shut} onRate={rate} onChanged={changed} onAway={away} />}
+      {vault && <Vault onLeave={lock} />}
       {!open && <Undo note={note} onGone={() => setNote(null)} />}
     </main>
   );

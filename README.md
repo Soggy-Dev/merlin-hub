@@ -147,6 +147,18 @@ Only on the dashboard, never through a connector. Deleted entries leave the hall
 - Talking instead of typing: `python -m venv local/briefenv`, then `local/briefenv/Scripts/pip install faster-whisper`. The microphone is on only while the button is held, and the sound stays on this computer.
 - `python -m briefing now` reads every source and says how it went. Tests: `python -m unittest briefing.tests.test_briefing`.
 
+## The vault: your money
+
+The heavy door on the left of the hall opens the vault. It shows balances, card debt, bills, subscriptions, every transaction, and reports by day, week and month. It only reads: the program has no way to ask Plaid for a transfer, and no trading.
+
+- **Keys** go into the vault's Settings, never into a file or a chat: the Plaid client ID with its Sandbox and Production secrets, and free Finnhub and Tiingo keys. Practice (Sandbox) and real accounts are kept in separate files.
+- **Connecting** happens in a window of its own, with nothing else in it. A Plaid Trial has ten real connections and removing one doesn't give it back, so a broken one is repaired, and accounts that are already connected are recognised before one is used up.
+- **Where it is kept**: `local/vault/`, encrypted with a key that Windows ties to your account. With `backup_password` (a file) and `vault_copies` (folders) in `local/briefing.json`, encrypted copies go into your backups; on a new computer, put that copy in `local/vault/` and run `python -m briefing recover`.
+- **Who can read it**: only the hall's own page on this computer. The dashboard, other sites, the tunnel, the connector and containers are refused. "Check now" in Settings tries all of these from the public address, and a real account can only be connected right after that passes. A program you run yourself on this computer could still pretend to be the hall.
+- **Figures** are worked out in code (`briefing/sums.py`). Transfers and card payments are not spending, and a pending charge is replaced by the posted one. Gemma may write a sentence about them on this computer; one with a figure she wasn't given is thrown away. Correct a category once and it is remembered.
+
+It needs `pip install cryptography` in `local/briefenv`. Tests: `python -m unittest briefing.tests.test_private`.
+
 ## Backing up the database
 
 `python tools/database.py backup` copies it to `local/backups` and proves the copy by restoring it into a throwaway database and comparing every row. `restore <file> --yes` puts a copy back, after backing up the present one. Both work wherever Docker does.

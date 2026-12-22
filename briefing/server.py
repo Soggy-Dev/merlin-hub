@@ -80,7 +80,14 @@ def handler(cfg, store, brain, worker, private=None):
                 return False
             return True
 
+        def take(self, size: int) -> bytes:
+            self.taken = True
+            return self.rfile.read(size)
+
         def reply(self, code: int, body: Dict[str, Any]) -> None:
+            if self.command == "POST" and not getattr(self, "taken", False):  # refused before it was read: Windows would cut the line before the answer arrives
+                size = self.headers.get("Content-Length") or "0"
+                self.drop(int(size) if size.isdigit() else 0)
             data = json.dumps(body).encode()
             self.send_response(code)
             origin = self.headers.get("Origin")
@@ -114,7 +121,7 @@ def handler(cfg, store, brain, worker, private=None):
                 self.drop(size)
                 return None
             try:
-                b = json.loads(self.rfile.read(size))
+                b = json.loads(self.take(size))
                 return b if isinstance(b, dict) else None
             except ValueError:
                 return None
@@ -133,7 +140,7 @@ def handler(cfg, store, brain, worker, private=None):
 
         def drop(self, size: int) -> None:
             """Takes in what is refused, up to a point: closing the line on it would lose the answer on its way."""
-            left = min(size, 8_000_000)
+            self.taken, left = True, min(size, 8_000_000)
             while left > 0 and (got := len(self.rfile.read(min(left, 65_536)))):
                 left -= got
 
@@ -206,7 +213,7 @@ def handler(cfg, store, brain, worker, private=None):
                     self.drop(size)
                     return self.reply(400, {"error": "not a recording of up to a minute"})
                 try:
-                    return self.reply(200, {"text": worker.ears.hear(self.rfile.read(size))})
+                    return self.reply(200, {"text": worker.ears.hear(self.take(size))})
                 except Exception as e:
                     print(f"[briefing] hear: {type(e).__name__}: {e}", flush=True)
                     return self.reply(500, {"error": "I couldn’t make that out. Type the question instead."})
@@ -214,7 +221,7 @@ def handler(cfg, store, brain, worker, private=None):
                 self.drop(size)
                 return self.reply(404 if self.path != "/ask" else 400, {"error": "not a question"})
             try:
-                question = " ".join(str(json.loads(self.rfile.read(size))["question"]).split())
+                question = " ".join(str(json.loads(self.take(size))["question"]).split())
             except (ValueError, KeyError, TypeError):
                 question = ""
             if not 2 <= len(question) <= LONGEST:
