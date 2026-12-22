@@ -81,10 +81,10 @@ MIT Licensed. See [CONTRIBUTING.md](CONTRIBUTING.md) to help expand parsers, con
 
 - `MERLIN_AUTO_AUDIT` (default `false`): while off, new submissions are stored as `AUDIT_DEFERRED` and **not audited**. Only the local model sorts them by topic, at no cost. Use **Run audit** on one entry, or set it to `true`.
 - Test/smoke entries (`is_test: true`, or a `[TEST]` / `[SMOKE]` / "smoke test" title) and duplicate re-submissions are stored as `AUDIT_SKIPPED` and never audited automatically. Duplicates are archived.
-- HTTP 429 / `RESOURCE_EXHAUSTED` and provider 5xx outages become `AUDIT_DEFERRED`, never `DISCREPANCY_FOUND`. At most one short Retry-After wait per model, then the next model in `GEMINI_FALLBACK_MODELS` is tried. `MODEL_DAILY_CAPS` stops a model before its daily limit.
+- HTTP 429 / `RESOURCE_EXHAUSTED` and provider 5xx outages become `AUDIT_DEFERRED`, never `DISCREPANCY_FOUND`. At most one short Retry-After wait per model, then the next model in `GEMINI_FALLBACK_MODELS` is tried. `MODEL_DAILY_CAPS` stops a model before its daily limit (default: 20 requests for each of the four models). Failed requests and retries count too. The count is kept in the database, so a restart does not reset it, and it starts again at midnight Pacific time, when Google resets its own.
 - Fallback models get text-only prompts; images stay stored as artifacts and are listed by name/URL.
 - Audit context is the active baseline (**Set as baseline**) plus the immediately preceding run, not the full history.
-- `GET /api/audit/status` shows gating and per-model usage. `POST /api/submissions/{id}/audit` runs one audit on demand.
+- `GET /api/audit/status` shows gating and per-model usage. `POST /api/submissions/{id}/audit` runs one audit on demand, within the same caps: it says when a cap is reached and which model is used instead, and starts nothing (HTTP 429) when none is left.
 - Backend tests: `docker compose exec backend python -m unittest discover -s tests -v`
 
 ## Desktop icon (Windows)

@@ -1,17 +1,22 @@
 """Quota awareness for the Chief Auditor: 429 detection, per-model daily caps, cooldowns, fallback routing.
 
-All state is in memory. A backend restart forgets the counters, but a real 429 from the provider
-puts the model straight back into cooldown, so the worst case is one extra rejected call per model.
+The daily counts are in the database (usage.py), so a restart does not reset them. Every request counts before it is
+sent, also one that fails and every retry. Cooldowns are in memory: after a restart a model that Google refused may be
+tried once more, and that request counts too.
 """
 import os
 import re
 import time
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
-from typing import Dict, List, Optional
+from datetime import datetime, time as clock, timedelta, timezone
+from typing import Dict, List, Optional, Tuple
+from zoneinfo import ZoneInfo
 
 import httpx
 import openai
+from sqlalchemy.exc import SQLAlchemyError
+
+import usage
 
 
 def env_flag(name: str, default: bool = False) -> bool:
@@ -43,8 +48,10 @@ AUTO_AUDIT_ENABLED = env_flag("MERLIN_AUTO_AUDIT", False)
 FALLBACK_MODELS = _csv("GEMINI_FALLBACK_MODELS")
 # Models allowed to receive image attachments. Everything else gets a text-only prompt.
 VISION_MODELS = set(_csv("GEMINI_VISION_MODELS"))
-# "model=requests_per_day" pairs, counted per Pacific calendar day. Unlisted models have no local cap.
-DAILY_CAPS = _caps(os.getenv("MODEL_DAILY_CAPS", "gemini-helium=20"))
+# "model=requests_per_day" pairs, counted from midnight to midnight Pacific time, when Google resets its own count.
+DAILY_CAPS = _caps(os.getenv("MODEL_DAILY_CAPS", "gemini-helium=20,gemini-3.1-flash-lite=20,gemma-4-26b-it=20,gemma-4-31b-it=20"))
+# For a Gemini model that is not in the list, so none is ever without a cap.
+DEFAULT_DAILY_CAP = int(os.getenv("MODEL_DAILY_CAP_DEFAULT", "20"))
 # One short wait-and-retry on a per-minute 429; anything longer moves on to the next model.
 MAX_429_WAIT_SECONDS = float(os.getenv("AUDIT_429_MAX_WAIT_SECONDS", "20"))
 MAX_429_RETRIES_PER_MODEL = int(os.getenv("AUDIT_429_RETRIES_PER_MODEL", "1"))
@@ -53,7 +60,7 @@ DEFAULT_COOLDOWN_SECONDS = float(os.getenv("AUDIT_COOLDOWN_SECONDS", "900"))
 DEFERRED_RETRY_SECONDS = int(os.getenv("AUDIT_DEFERRED_RETRY_SECONDS", "1800"))
 DEFERRED_MAX_PER_TICK = int(os.getenv("AUDIT_DEFERRED_MAX_PER_TICK", "2"))
 
-_PACIFIC = timezone(timedelta(hours=-8))  # fixed offset: close enough for a conservative daily reset
+_PACIFIC = ZoneInfo("America/Los_Angeles")  # with summer time, as Google counts
 
 
 class QuotaDeferred(Exception):
@@ -118,60 +125,15 @@ def _pacific_day(now: Optional[datetime] = None) -> str:
     return (now or datetime.now(timezone.utc)).astimezone(_PACIFIC).strftime("%Y-%m-%d")
 
 
-def seconds_until_daily_reset() -> float:
-    now = datetime.now(timezone.utc).astimezone(_PACIFIC)
-    tomorrow = (now + timedelta(days=1)).replace(hour=0, minute=0, second=5, microsecond=0)
-    return (tomorrow - now).total_seconds()
+def next_daily_reset(now: Optional[datetime] = None) -> datetime:
+    """The next midnight in Pacific time, in UTC. Also right on the days the clocks change."""
+    today = (now or datetime.now(timezone.utc)).astimezone(_PACIFIC).date()
+    return datetime.combine(today + timedelta(days=1), clock.min, tzinfo=_PACIFIC).astimezone(timezone.utc)
 
 
-class ModelBudget:
-    def __init__(self) -> None:
-        self._calls: Dict[str, Dict[str, int]] = {}  # model -> {pacific day: calls}
-        self._cooldown_until: Dict[str, float] = {}  # model -> monotonic deadline
-
-    def record_call(self, model: str) -> None:
-        today = _pacific_day()
-        # Keep only today's counter so the dict never grows.
-        self._calls[model] = {today: self._calls.get(model, {}).get(today, 0) + 1}
-
-    def calls_today(self, model: str) -> int:
-        return self._calls.get(model, {}).get(_pacific_day(), 0)
-
-    def cooldown_remaining(self, model: str) -> float:
-        return max(0.0, self._cooldown_until.get(model, 0.0) - time.monotonic())
-
-    def available(self, model: str) -> bool:
-        cap = DAILY_CAPS.get(model)
-        if cap is not None and self.calls_today(model) >= cap:
-            return False
-        return self.cooldown_remaining(model) <= 0
-
-    def cooldown(self, model: str, seconds: float) -> None:
-        self._cooldown_until[model] = time.monotonic() + seconds
-
-    def next_available_in(self, models: List[str]) -> float:
-        """Seconds until at least one of these models can be tried again."""
-        waits = []
-        for model in models:
-            cap = DAILY_CAPS.get(model)
-            capped = cap is not None and self.calls_today(model) >= cap
-            waits.append(max(self.cooldown_remaining(model), seconds_until_daily_reset() if capped else 0.0))
-        return min(waits) if waits else 0.0
-
-    def snapshot(self, models: List[str]) -> List[dict]:
-        return [
-            {
-                "model": m,
-                "calls_today": self.calls_today(m),
-                "daily_cap": DAILY_CAPS.get(m),
-                "cooldown_seconds": round(self.cooldown_remaining(m)),
-                "available": self.available(m),
-            }
-            for m in models
-        ]
-
-
-budget = ModelBudget()
+def seconds_until_daily_reset(now: Optional[datetime] = None) -> float:
+    now = now or datetime.now(timezone.utc)
+    return (next_daily_reset(now) - now).total_seconds()
 
 
 @dataclass
@@ -179,6 +141,85 @@ class ModelChoice:
     name: str
     vision: bool  # may receive image attachments
     local: bool = False  # Ollama: no quota accounting
+
+
+def cap_of(model: ModelChoice) -> Optional[int]:
+    """Requests per day. Every Gemini model has a cap, also one that is not listed; the local model has none."""
+    return None if model.local else DAILY_CAPS.get(model.name, DEFAULT_DAILY_CAP)
+
+
+class ModelBudget:
+    """Daily caps and cooldowns. The counts are in the database; when it cannot be reached, nothing may be sent."""
+
+    def __init__(self, counts: Optional[usage.Counts] = None) -> None:
+        self._counts = counts or usage.Counts()
+        self._cooldown_until: Dict[str, float] = {}  # model -> monotonic deadline
+
+    def _ask(self, what, *args):
+        try:
+            return what(*args)
+        except SQLAlchemyError as exc:
+            print(f"[quota] the daily count is not available: {type(exc).__name__}", flush=True)
+            raise QuotaDeferred("the daily request count could not be read, so nothing was sent") from exc
+
+    def take(self, model: ModelChoice) -> Optional[str]:
+        """Counts one request, before it is sent. Returns the day it counts for, or None when the cap is reached."""
+        day = _pacific_day()
+        return day if self._ask(self._counts.take, day, model.name, cap_of(model)) else None
+
+    def record_failure(self, model: ModelChoice, day: str) -> None:
+        self._ask(self._counts.failed, day, model.name)
+
+    def _today(self) -> Dict[str, Tuple[int, int]]:
+        return self._ask(self._counts.on, _pacific_day())
+
+    def cooldown_remaining(self, model: str) -> float:
+        return max(0.0, self._cooldown_until.get(model, 0.0) - time.monotonic())
+
+    def cooldown(self, model: str, seconds: float) -> None:
+        self._cooldown_until[model] = time.monotonic() + seconds
+
+    def capped(self, chain: List[ModelChoice]) -> List[ModelChoice]:
+        """The models that have used all their requests for today."""
+        today = self._today()
+        return [m for m in chain if cap_of(m) is not None and today.get(m.name, (0, 0))[0] >= cap_of(m)]
+
+    def usable(self, chain: List[ModelChoice]) -> List[ModelChoice]:
+        full = self.capped(chain)
+        return [m for m in chain if m not in full and self.cooldown_remaining(m.name) <= 0]
+
+    def next_available_in(self, chain: List[ModelChoice]) -> float:
+        """Seconds until at least one of these models can be tried again."""
+        full = self.capped(chain)
+        waits = [max(self.cooldown_remaining(m.name), seconds_until_daily_reset() if m in full else 0.0) for m in chain]
+        return min(waits) if waits else 0.0
+
+    def limits(self, chain: List[ModelChoice]) -> str:
+        """Which daily caps are reached, in plain words. Empty when none is."""
+        return " ".join(f"{m.name} has reached its daily cap of {cap_of(m)}." for m in self.capped(chain))
+
+    def why_not(self, chain: List[ModelChoice]) -> str:
+        """Why each model that cannot be used now is out."""
+        full, usable = self.capped(chain), self.usable(chain)
+        resting = [f"{m.name} is resting after a refused or failed request." for m in chain if m not in full and m not in usable]
+        return " ".join(filter(None, [self.limits(chain), *resting]))
+
+    def snapshot(self, chain: List[ModelChoice]) -> List[dict]:
+        today, usable = self._today(), self.usable(chain)
+        return [
+            {
+                "model": m.name,
+                "calls_today": today.get(m.name, (0, 0))[0],
+                "failed_today": today.get(m.name, (0, 0))[1],
+                "daily_cap": cap_of(m),
+                "cooldown_seconds": round(self.cooldown_remaining(m.name)),
+                "available": m in usable,
+            }
+            for m in chain
+        ]
+
+
+budget = ModelBudget()
 
 
 def build_chain(primary: str, has_gemini_key: bool, local_model: str) -> List[ModelChoice]:

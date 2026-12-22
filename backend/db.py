@@ -4,7 +4,7 @@ import re
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy import Boolean, Column, DateTime, String, Text, create_engine, text
+from sqlalchemy import Boolean, Column, DateTime, Integer, String, Text, create_engine, text
 from sqlalchemy.orm import declarative_base, sessionmaker
 
 import agents
@@ -153,6 +153,17 @@ class HandoffRow(Base):
             "is_test": self.is_test,
             "is_active": self.is_active,
         }
+
+
+class ModelCallRow(Base):
+    """Requests sent to one model on one Google day (midnight to midnight, Pacific time), see usage.py."""
+
+    __tablename__ = "model_calls"
+
+    day = Column(String(10), primary_key=True)
+    model = Column(String(128), primary_key=True)
+    calls = Column(Integer, nullable=False, default=0, server_default="0")  # every request, also failed ones and retries
+    failed = Column(Integer, nullable=False, default=0, server_default="0")  # how many of them failed
 
 
 def init_db():

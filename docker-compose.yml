@@ -35,7 +35,7 @@ services:
       # Gemma sorts new entries by topic on this computer, also while audits are paused.
       - MERLIN_LOCAL_SORT=${MERLIN_LOCAL_SORT:-true}
       - GEMINI_FALLBACK_MODELS=${GEMINI_FALLBACK_MODELS:-gemini-3.1-flash-lite,gemma-4-26b-it,gemma-4-31b-it}
-      - MODEL_DAILY_CAPS=${MODEL_DAILY_CAPS:-gemini-helium=20}
+      - MODEL_DAILY_CAPS=${MODEL_DAILY_CAPS:-gemini-helium=20,gemini-3.1-flash-lite=20,gemma-4-26b-it=20,gemma-4-31b-it=20}
     volumes:
       - ./uploads:/app/uploads
       - ./inbox:/app/inbox

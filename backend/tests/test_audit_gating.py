@@ -13,9 +13,13 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import httpx  # noqa: E402
 import openai  # noqa: E402
+from sqlalchemy import create_engine  # noqa: E402
+from sqlalchemy.pool import StaticPool  # noqa: E402
 
 import auditor  # noqa: E402
+import db  # noqa: E402
 import quota  # noqa: E402
+import usage  # noqa: E402
 
 
 class FakeAPIError(Exception):
@@ -49,6 +53,13 @@ class FakeCompletions:
 def fake_client(script):
     completions = FakeCompletions(script)
     return SimpleNamespace(chat=SimpleNamespace(completions=completions)), completions
+
+
+def counts():
+    """An empty count in memory: the tests never touch the real one, also when they run inside the live container."""
+    engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    db.ModelCallRow.__table__.create(engine)
+    return usage.Counts(engine)
 
 
 def run(coro):
@@ -91,7 +102,7 @@ class ClassificationTests(unittest.TestCase):
 
 class ChainTests(unittest.TestCase):
     def setUp(self):
-        quota.budget = quota.ModelBudget()
+        quota.budget = quota.ModelBudget(counts())
         auditor.quota.budget = quota.budget
         self.chain = [quota.ModelChoice("primary", vision=True), quota.ModelChoice("fb-text", vision=False)]
 
@@ -149,7 +160,7 @@ class ChainTests(unittest.TestCase):
 
     def test_daily_cap_skips_model_without_calling_it(self):
         with mock.patch.dict(quota.DAILY_CAPS, {"primary": 1}):
-            quota.budget.record_call("primary")
+            quota.budget.take(self.chain[0])
             (_, model), p_calls, f_calls = self.call([], [GOOD_REPLY])
         self.assertEqual(model.name, "fb-text")
         self.assertEqual(len(p_calls.calls), 0)
@@ -175,7 +186,7 @@ class ProcessSubmissionTests(unittest.TestCase):
     """Drives process_submission end to end with a recording save_submission."""
 
     def setUp(self):
-        quota.budget = quota.ModelBudget()
+        quota.budget = quota.ModelBudget(counts())
         auditor.quota.budget = quota.budget
         self.saved = []
         self.llm_calls = []

@@ -269,15 +269,15 @@ async def _call_audit_chain(
     Tries each model once its quota allows. A 429 never loops: at most AUDIT_429_RETRIES_PER_MODEL short waits,
     then the model goes into cooldown and the next fallback is used. Raises QuotaDeferred when none can run.
     """
-    last_reason = "no model is currently within its quota"
     for model in chain:
-        if not quota.budget.available(model.name):
-            last_reason = f"{model.name} is at its daily cap or cooling down"
+        if model not in quota.budget.usable([model]):
             continue
         client = ollama_client if model.local else gemini_client
         waits = 0
         while True:
-            quota.budget.record_call(model.name)
+            day = quota.budget.take(model)  # counted before it is sent, and again for a retry
+            if day is None:  # the cap was reached just now, by this audit's retry or by another audit
+                break
             kwargs: Dict[str, Any] = {}
             if not model.name.lower().startswith("gemma"):
                 kwargs["response_format"] = {"type": "json_object"}
@@ -291,6 +291,7 @@ async def _call_audit_chain(
                 )
                 return resp, model
             except Exception as exc:
+                quota.budget.record_failure(model, day)
                 if quota.is_quota_error(exc):
                     wait = quota.retry_after_seconds(exc)
                     if quota.is_daily_quota(exc):
@@ -302,21 +303,18 @@ async def _call_audit_chain(
                         continue
                     else:
                         quota.budget.cooldown(model.name, wait or quota.DEFAULT_COOLDOWN_SECONDS)
-                    last_reason = f"{model.name} quota exhausted (HTTP 429)"
-                    print(f"[auditor] {sub_id}: {last_reason}; trying next model", flush=True)
+                    print(f"[auditor] {sub_id}: {model.name} quota exhausted (HTTP 429); trying next model", flush=True)
                     break
                 if quota.is_model_unavailable(exc):
                     quota.budget.cooldown(model.name, quota.seconds_until_daily_reset())
-                    last_reason = f"{model.name} was not found by the provider (check the model ID)"
-                    print(f"[auditor] {sub_id}: {last_reason}; trying next model", flush=True)
+                    print(f"[auditor] {sub_id}: {model.name} was not found by the provider (check the model ID); trying next model", flush=True)
                     break
                 if quota.is_transient_provider_error(exc):
                     quota.budget.cooldown(model.name, 60)
-                    last_reason = f"{model.name} temporarily unavailable"
-                    print(f"[auditor] {sub_id}: {last_reason}; trying next model", flush=True)
+                    print(f"[auditor] {sub_id}: {model.name} temporarily unavailable; trying next model", flush=True)
                     break
                 raise
-    raise quota.QuotaDeferred(last_reason, quota.budget.next_available_in([m.name for m in chain]))
+    raise quota.QuotaDeferred(quota.budget.why_not(chain).rstrip(".") or "no model could be used", quota.budget.next_available_in(chain))
 
 
 
@@ -536,7 +534,7 @@ async def process_submission(
                 parsed["executive_summary"] += f" Partial reply: {partial}"
         parsed.setdefault("executive_summary", "")
         if used_model.name != chain[0].name:
-            parsed["executive_summary"] += f" (Audited by fallback model {used_model.name}.)"
+            parsed["executive_summary"] += f" (Audited by fallback model {used_model.name}. {quota.budget.why_not(chain)}".rstrip() + ")"
     except quota.QuotaDeferred as exc:
         deferred_reason = exc.reason
         minutes = int((exc.retry_after_seconds or 0) // 60) + 1
@@ -606,7 +604,7 @@ async def process_submission(
         auditor_label,
         domain,
         "AUDIT_DEFERRED" if deferred_reason else "AUDIT_COMPLETE",
-        f"{'Audit deferred' if deferred_reason else 'Audit finished'} ({status}): {title}",
+        f"Audit put off: {title}. {deferred_reason}." if deferred_reason else f"Audit finished ({status}): {title}",
         record,
     )
     return record
@@ -753,7 +751,7 @@ async def deferred_retry_loop(event_cb: EventCallback = None):
         await asyncio.sleep(quota.DEFERRED_RETRY_SECONDS)
         try:
             chain = quota.build_chain(GEMINI_MODEL, gemini_client is not None, LOCAL_VISION_MODEL)
-            if not any(quota.budget.available(m.name) for m in chain):
+            if not quota.budget.usable(chain):
                 continue
             for record in list_deferred(quota.DEFERRED_MAX_PER_TICK):
                 result = await process_submission(

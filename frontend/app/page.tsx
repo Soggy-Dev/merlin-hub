@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import MerlinChart from "@/components/MerlinChart";
 import { useAgents } from "@/components/agents";
+import { startAudit } from "@/components/audit";
 import { topicName, useTopics } from "@/components/topics";
 import CouncilStage from "@/components/CouncilStage";
 import { statusStyle } from "@/components/status";
@@ -56,7 +57,8 @@ interface Submission {
 interface AuditInfo {
   auto_audit_enabled: boolean;
   gemini_configured: boolean;
-  models: { model: string; calls_today: number; daily_cap: number | null; cooldown_seconds: number; available: boolean }[];
+  resets_at: string;
+  models: { model: string; calls_today: number; failed_today: number; daily_cap: number | null; cooldown_seconds: number; available: boolean }[];
 }
 
 type TestView = "hide" | "show" | "only";
@@ -168,12 +170,10 @@ export default function MerlinDashboard() {
 
   async function runAudit(id: string) {
     setLiveStatus(`Manual audit requested for #${id}...`);
-    try {
-      const res = await fetch(`${API_URL}/api/submissions/${id}/audit`, { method: "POST" });
-      if (!res.ok) setLiveStatus(`Audit request for #${id} failed (HTTP ${res.status})`);
-    } catch {
-      setLiveStatus(`Audit request for #${id} failed: backend unreachable`);
-    }
+    const { started, say } = await startAudit(id);
+    if (!started) setLiveStatus(`No audit for #${id}`);
+    if (say) tell(say);
+    refreshAuditInfo();
   }
 
   // Several entries at once, without asking first: everything here can be taken back, right away or from the archive or the trash.
@@ -335,7 +335,7 @@ export default function MerlinDashboard() {
           {auditInfo && (
             <span
               tabIndex={0}
-              data-tip={auditInfo.models.map((m) => `${m.model}: ${m.calls_today}${m.daily_cap ? `/${m.daily_cap}` : ""} today${m.available ? "" : " (unavailable)"}`).join("\n")}
+              data-tip={auditInfo.models.map((m) => `${m.model}: ${m.calls_today}${m.daily_cap === null ? "" : ` of ${m.daily_cap}`} requests today${m.failed_today ? `, ${m.failed_today} failed` : ""}${m.available ? "" : " (unavailable)"}`).join("\n")}
               className={`px-3 py-1.5 rounded-full border flex items-center gap-1.5 ${
                 auditInfo.auto_audit_enabled ? "border-emerald-500/40 text-emerald-300" : "border-sky-500/40 text-sky-300"
               }`}

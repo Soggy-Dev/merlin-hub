@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { nameIn, type AgentInfo } from "../agents";
+import { startAudit } from "../audit";
 import { topicName, type Topic } from "../topics";
 import { BOARDS, boardFor, onGreat, slateOn, waits, type BoardId } from "./board";
 import { AskLine, BriefPage, useBriefing } from "./Briefing";
@@ -176,8 +177,8 @@ export default function BoardView({ open, there, records, all, agents, topics, s
     return () => { gone = true; clearTimeout(timer); };
   }, [run, onChanged]);
   const audit = async () => {
-    try { const r = await fetch(`${API_URL}/api/submissions/${id}/audit`, { method: "POST" }); setRun({ id: id!, why: r.ok || r.status === 409 ? "" : `The audit didn’t start (error ${r.status}).` }); }
-    catch { setRun({ id: id!, why: "The audit didn’t start: can’t reach the hub." }); }
+    const { started, say } = await startAudit(id!);
+    setRun({ id: id!, why: started ? "" : say }); if (started) setSaid(say);
   };
   const mark = async (body: Partial<Pick<Entry, "is_baseline" | "on_board">>, done: string) => {
     try { const r = await fetch(`${API_URL}/api/submissions/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }); if (!r.ok) throw new Error(); setSaid(done); onChanged(); return true; }

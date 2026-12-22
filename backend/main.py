@@ -7,6 +7,7 @@ import os
 import shutil
 import uuid
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Literal, Optional, Set, Tuple
 from urllib.parse import urlparse
 
@@ -354,6 +355,12 @@ async def api_update_submission(sub_id: str, req: FlagsRequest):
 AUDITS_IN_FLIGHT: Set[str] = set()
 
 
+def _audit_chain() -> List[quota.ModelChoice]:
+    from auditor import GEMINI_MODEL, LOCAL_VISION_MODEL, gemini_client
+
+    return quota.build_chain(GEMINI_MODEL, gemini_client is not None, LOCAL_VISION_MODEL)
+
+
 async def _run_manual_audit(item: dict):
     try:
         await process_submission(
@@ -374,7 +381,7 @@ async def _run_manual_audit(item: dict):
 
 @app.post("/api/submissions/{sub_id}/audit", status_code=202)
 async def api_run_audit(sub_id: str):
-    """Explicit, per-submission audit. This is the only path that bypasses the test/duplicate/pause gates."""
+    """Explicit, per-submission audit. This is the only path that bypasses the test/duplicate/pause gates. The daily caps hold here too."""
     item = get_submission(sub_id)
     if not item:
         raise HTTPException(status_code=404, detail="Submission not found")
@@ -382,9 +389,19 @@ async def api_run_audit(sub_id: str):
         raise HTTPException(status_code=409, detail="It is in the trash. Restore it first")
     if sub_id in AUDITS_IN_FLIGHT:
         raise HTTPException(status_code=409, detail="An audit is already running for this submission")
+    chain = _audit_chain()
+    try:
+        usable, limits = quota.budget.usable(chain), quota.budget.limits(chain)
+        if not usable:  # the entry keeps what it says now
+            wait = quota.budget.next_available_in(chain)
+            again = datetime.now(timezone.utc) + timedelta(seconds=wait)  # after the wait is known, so never a moment too early
+            raise HTTPException(status_code=429, detail={"message": quota.budget.why_not(chain), "again_at": again.isoformat()})
+    except quota.QuotaDeferred as exc:
+        raise HTTPException(status_code=503, detail=f"The audit did not start: {exc.reason}")
     AUDITS_IN_FLIGHT.add(sub_id)
     asyncio.create_task(_run_manual_audit(item))
-    return {"status": "audit_started", "submission_id": sub_id}
+    notice = f"{limits} This audit uses {usable[0].name}." if limits else ""
+    return {"status": "audit_started", "submission_id": sub_id, "notice": notice, "resets_at": quota.next_daily_reset().isoformat()}
 
 
 @app.post("/api/submissions/many")
@@ -464,13 +481,16 @@ async def api_set_handoff_active(handoff_id: str, req: HandoffActiveRequest, x_m
 @app.get("/api/audit/status")
 async def api_audit_status():
     """Current audit gating and per-model quota usage (no secrets)."""
-    from auditor import GEMINI_MODEL, LOCAL_VISION_MODEL, gemini_client
-
-    chain = quota.build_chain(GEMINI_MODEL, gemini_client is not None, LOCAL_VISION_MODEL)
+    chain = _audit_chain()
+    try:
+        models = quota.budget.snapshot(chain)
+    except quota.QuotaDeferred as exc:
+        raise HTTPException(status_code=503, detail=exc.reason)
     return {
         "auto_audit_enabled": quota.AUTO_AUDIT_ENABLED,
-        "gemini_configured": gemini_client is not None,
-        "models": quota.budget.snapshot([m.name for m in chain]),
+        "gemini_configured": not chain[0].local,
+        "models": models,
+        "resets_at": quota.next_daily_reset().isoformat(),
         "vision_models": [m.name for m in chain if m.vision],
         "audits_in_flight": sorted(AUDITS_IN_FLIGHT),
     }
