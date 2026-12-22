@@ -1,14 +1,20 @@
 """Answers the hall on this computer only, and reads the sources on their schedule."""
 import json
+import secrets as chance
+import socket
+import sys
 import threading
 import time
+import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Dict
 
+from . import caller
 from . import ears as speech
 from . import music, write
 from .catalog import SOURCES
 from .net import Reader
+from .private import Private, Refusal
 
 LONGEST = 600  # letters in a question
 LISTENERS = threading.BoundedSemaphore(3)  # open halls that may follow the music at once
@@ -37,8 +43,9 @@ def refresh(cfg, store, only=None, force=False) -> Dict[str, str]:
 
 
 class Worker(threading.Thread):
-    def __init__(self, cfg, store, brain):
+    def __init__(self, cfg, store, brain, private=None):
         super().__init__(daemon=True)
+        self.private = private
         self.cfg, self.store, self.brain, self.busy, self.ears = cfg, store, brain, threading.Lock(), speech.Ears(cfg)
 
     def run(self):
@@ -51,10 +58,15 @@ class Worker(threading.Thread):
                         write.morning(self.cfg, self.store, self.brain)
             except Exception as e:
                 print(f"[briefing] {type(e).__name__}: {e}", flush=True)
+            try:
+                if self.private:
+                    self.private.read_all(brain=self.brain)
+            except Exception as e:  # only its kind: what it says could hold something private
+                print(f"[briefing] private: {type(e).__name__}", flush=True)
             time.sleep(30)
 
 
-def handler(cfg, store, brain, worker):
+def handler(cfg, store, brain, worker, private=None):
     names = {f"127.0.0.1:{cfg['port']}", f"localhost:{cfg['port']}"}
 
     class Handler(BaseHTTPRequestHandler):
@@ -72,10 +84,49 @@ def handler(cfg, store, brain, worker):
             data = json.dumps(body).encode()
             self.send_response(code)
             origin = self.headers.get("Origin")
-            if origin in cfg["pages"]:
+            if origin in (cfg["hall"] if self.path.startswith("/private/") else cfg["pages"]):
                 self.send_header("Access-Control-Allow-Origin", origin)
                 self.send_header("Access-Control-Allow-Headers", "Content-Type")
             for k, v in (("Vary", "Origin"), ("Content-Type", "application/json; charset=utf-8"), ("Content-Length", str(len(data))), ("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff")):
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(data)
+
+        def of_the_hall(self) -> bool:
+            """Money, calendar and place are for the hall's own page. The dashboard, other programs' pages and anything without an origin get nothing."""
+            if private and self.headers.get("Origin") in cfg["hall"] and caller.from_here(self.client_address[1], self.server.server_address[1]):
+                return True
+            self.reply(403, {"error": "only the hall may ask this"})
+            return False
+
+        def told(self, how, given) -> None:
+            try:
+                self.reply(200, how(given))
+            except Refusal as e:
+                self.reply(400, {"error": str(e)})
+            except Exception as e:
+                print(f"[briefing] private: {type(e).__name__}", flush=True)
+                self.reply(500, {"error": "That went wrong on this computer. Nothing was changed."})
+
+        def body(self, most: int = 64_000):
+            size = int(self.headers.get("Content-Length") or 0) if (self.headers.get("Content-Length") or "0").isdigit() else 0
+            if not 0 < size <= most or "application/json" not in (self.headers.get("Content-Type") or ""):
+                self.drop(size)
+                return None
+            try:
+                b = json.loads(self.rfile.read(size))
+                return b if isinstance(b, dict) else None
+            except ValueError:
+                return None
+
+        def connect(self, one: str) -> None:
+            """The window in which Plaid runs. It has an address of its own, apart from the hall, so that Plaid's program can't see the hall, and it may only talk to Plaid and back to here."""
+            nonce = chance.token_urlsafe(16)
+            page = private.page(one, nonce) if private else None
+            data = (page or "<!doctype html><title>Too old</title><p>This window is too old. Close it and press the button in the hall again.").encode()
+            self.send_response(200 if page else 404)
+            rules = f"default-src 'none'; script-src 'nonce-{nonce}' https://cdn.plaid.com/link/v2/stable/link-initialize.js; frame-src https://cdn.plaid.com/; connect-src 'self' https://production.plaid.com https://sandbox.plaid.com; style-src 'unsafe-inline'; img-src data: https://cdn.plaid.com; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+            for k, v in (("Content-Type", "text/html; charset=utf-8"), ("Content-Length", str(len(data))), ("Cache-Control", "no-store"), ("Referrer-Policy", "no-referrer"), ("X-Content-Type-Options", "nosniff"), ("Content-Security-Policy", rules)):
                 self.send_header(k, v)
             self.end_headers()
             self.wfile.write(data)
@@ -113,7 +164,15 @@ def handler(cfg, store, brain, worker):
                 self.reply(200, {})
 
         def do_GET(self):
+            if self.path.startswith("/connect/") and self.client_address[0] == "127.0.0.1" and self.headers.get("Host") in names and caller.from_here(self.client_address[1], self.server.server_address[1]):
+                return self.connect(self.path[9:])  # opened from the hall as a window; the address itself is the ticket, and it is good for one connection
             if not self.allowed():
+                return
+            if self.path.startswith("/private/"):
+                if self.of_the_hall():
+                    path, _, query = self.path[9:].partition("?")
+                    how = private.gets.get(path)
+                    self.told(how, dict(urllib.parse.parse_qsl(query))) if how else self.reply(404, {"error": "not found"})
                 return
             if self.path == "/health":
                 self.reply(200, {"status": "ok", "music": music.here()})
@@ -129,8 +188,18 @@ def handler(cfg, store, brain, worker):
                 self.reply(404, {"error": "not found"})
 
         def do_POST(self):
+            if self.path.startswith("/connect/"):
+                if not private or self.client_address[0] != "127.0.0.1" or not caller.from_here(self.client_address[1], self.server.server_address[1]) or self.headers.get("Host") not in names or self.headers.get("Origin") != f"http://{self.headers.get('Host')}":
+                    return self.reply(403, {"error": "not allowed"})
+                given = self.body()
+                return self.told(lambda b: private.finished(self.path[9:], b), given) if given else self.reply(400, {"error": "not an answer"})
             if not self.allowed():
                 return
+            if self.path.startswith("/private/"):
+                if not self.of_the_hall():
+                    return
+                how, given = private.posts.get(self.path[9:]), self.body()
+                return self.told(how, given) if how and given is not None else self.reply(400 if how else 404, {"error": "not something I can do"})
             size = int(self.headers.get("Content-Length") or 0) if (self.headers.get("Content-Length") or "0").isdigit() else 0
             if self.path == "/hear":
                 if not worker.ears.here or size % 2 or not speech.RATE // 2 < size <= speech.RATE * 2 * speech.LONGEST or self.headers.get("Content-Type") != "application/octet-stream":
@@ -163,8 +232,19 @@ def handler(cfg, store, brain, worker):
     return Handler
 
 
-def serve(cfg, store, brain) -> ThreadingHTTPServer:
-    worker = Worker(cfg, store, brain)
-    server = ThreadingHTTPServer(("127.0.0.1", cfg["port"]), handler(cfg, store, brain, worker))
+class Alone(ThreadingHTTPServer):
+    """Windows would let a second program share the port and answer in this one's place. Here the port has one owner."""
+    allow_reuse_address = sys.platform != "win32"
+    daemon_threads = True
+
+    def server_bind(self):
+        if sys.platform == "win32":
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
+def serve(cfg, store, brain, private=None) -> ThreadingHTTPServer:
+    worker = Worker(cfg, store, brain, private)
+    server = Alone(("127.0.0.1", cfg["port"]), handler(cfg, store, brain, worker, private))
     server.worker = worker
     return server

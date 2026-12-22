@@ -1,0 +1,161 @@
+"""What only the hall may ask for: settings, money, and later stocks, calendar and place. server.py lets nothing else reach these."""
+import json
+import re
+import secrets as chance
+import threading
+import time
+from datetime import date, datetime
+from pathlib import Path
+from typing import Any, Dict, Optional
+from urllib.parse import urlsplit
+
+from . import config, proof, sums, wording
+from .bank import LIMIT, Banks, say
+from .net import BankError
+from .vault import Keys, Shelf, Vault
+
+NOTES = "CREATE TABLE IF NOT EXISTS notes (key TEXT PRIMARY KEY, value TEXT);"
+# Every key that can be entered: its name on the page, and what it looks like. A key is checked, locked away and never shown again.
+KEYS = {"plaid_client": ("Plaid client ID", r"[0-9a-f]{24}"), "plaid_sandbox": ("Plaid Sandbox secret", r"[0-9a-f]{30}"), "plaid_production": ("Plaid Production secret", r"[0-9a-f]{30}"),
+        "finnhub": ("Finnhub key", r"[A-Za-z0-9]{15,60}"), "tiingo": ("Tiingo key", r"[A-Za-z0-9]{30,60}")}
+DEFAULTS = {"mode": "sandbox", "money_at": "06:00"}
+
+
+class Refusal(Exception):
+    """An answer to the owner that says what to do."""
+
+
+class Private:
+    def __init__(self, cfg: Dict[str, Any], ask=None):
+        self.cfg = cfg
+        password = cfg.get("backup_password")
+        self.vault = Vault(config.path(cfg["vault"]), config.path(password) if password else None, [config.path(c) for c in cfg.get("vault_copies", [])])
+        self.keys, self.home = Keys(self.vault), Shelf(self.vault, "home", NOTES)
+        self.banks = {env: Banks(self.vault, self.keys, env, ask) for env in ("sandbox", "production")}
+        self.reading, self.told = threading.Lock(), ""
+        self.gets = {"settings": self.settings, "money": self.money, "report": self.report}
+        self.posts = {"key": self.key, "settings": self.change, "connect": self.connect, "read": self.read_now, "category": self.category, "prove": self.prove}
+
+    # ---------------------------------------------------------------- settings
+
+    def set(self, name: str) -> Any:
+        v = self.home.note(f"set:{name}")
+        return DEFAULTS.get(name) if v is None else v
+
+    def canary(self) -> str:
+        """A word that exists nowhere else. If it ever turns up outside, something leaked."""
+        return self.home.note("canary") or self.home.note("canary", "merlin-private-" + chance.token_hex(12))
+
+    @property
+    def bank(self) -> Banks:
+        return self.banks[self.set("mode")]
+
+    def settings(self, q: Dict[str, str]) -> Dict[str, Any]:
+        real = self.banks["production"]
+        return {"canary": self.canary(), "keys": [{"id": k, "name": n, "set": self.keys.has(k)} for k, (n, _) in KEYS.items()], "mode": self.set("mode"), "money_at": self.set("money_at"),
+                "used": real.used(), "limit": LIMIT, "ready": self.bank.ready(), "connections": self.bank.connections(), "reading": self.reading.locked(), "proof": self.home.note("proof")}
+
+    def key(self, b: Dict[str, Any]) -> Dict[str, Any]:
+        name, value = str(b.get("name")), "".join(str(b.get("value") or "").split())
+        if name not in KEYS:
+            raise Refusal("There is no such key.")
+        if not value:
+            self.keys.drop(name)
+            return {"said": f"{KEYS[name][0]} removed."}
+        if not re.fullmatch(KEYS[name][1], value):
+            raise Refusal(f"That doesn’t look like a {KEYS[name][0]}. Copy it again; nothing was saved.")
+        self.keys.put(name, value)
+        return {"said": f"{KEYS[name][0]} saved and locked."}
+
+    def change(self, b: Dict[str, Any]) -> Dict[str, Any]:
+        for name, value in b.items():
+            if name == "mode" and value in ("sandbox", "production") or name == "money_at" and re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", str(value)):
+                self.home.note(f"set:{name}", value)
+            else:
+                raise Refusal("That setting can’t have this value.")
+        return {"said": "Saved."}
+
+    def prove(self, b: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        r = proof.run(self.cfg, self, self.cfg["port"], deep=bool((b or {}).get("deep")))
+        self.home.note("proof", {"at": time.time(), **r})
+        return r
+
+    # ---------------------------------------------------------------- money
+
+    def connect(self, b: Dict[str, Any]) -> Dict[str, Any]:
+        bank, item = self.bank, str(b.get("item") or "")
+        if not bank.ready():
+            raise Refusal(f"Enter your Plaid client ID and {'Sandbox' if bank.env == 'sandbox' else 'Production'} secret first.")
+        if bank.env == "production" and not item:
+            r = self.prove()
+            if not r["passed"]:
+                raise Refusal("The privacy check did not pass, so I won’t connect a real account yet. " + " ".join(f"{x['what']}: {x['detail']}." for x in r["rows"] if not x["ok"]))
+        try:
+            one = bank.begin("broker" if b.get("kind") == "broker" else "bank", item)
+        except BankError as e:
+            raise Refusal("All ten real connections of the Trial plan are used. Repair one of them, or ask Plaid for a larger plan." if e.code == "ALL_TEN_USED" else say(e.code))
+        return {"url": f"http://localhost:{self.cfg['port']}/connect/{one}"}
+
+    def session(self, one: str):
+        return next(((b, b.sessions[one]) for b in self.banks.values() if one in b.sessions and b.sessions[one]["at"] > time.time() - 3600), None)
+
+    def page(self, one: str, nonce: str) -> Optional[str]:
+        found = self.session(one)
+        if not found:
+            return None
+        link = found[1]["link"]
+        if not re.fullmatch(r"[A-Za-z0-9-]+", link) or not re.fullmatch(r"[A-Za-z0-9_-]+", one):
+            return None
+        return Path(__file__).with_name("connect.html").read_text(encoding="utf-8").replace("{{NONCE}}", nonce).replace("{{LINK}}", link).replace("{{ONE}}", one)
+
+    def finished(self, one: str, b: Dict[str, Any]) -> Dict[str, Any]:
+        found = self.session(one)
+        public = str(b.get("public_token") or "")
+        if not found or not re.fullmatch(r"[A-Za-z0-9-]{10,200}", public):
+            return {"error": "This window is too old. Close it and press the button again."}
+        r = found[0].finish(one, public, {"institution": b.get("institution"), "accounts": b.get("accounts")})
+        if r.get("done"):
+            threading.Thread(target=self.read_all, daemon=True).start()
+        return r
+
+    def read_all(self, force: bool = False, brain=None) -> None:
+        """Reads what is due. One at a time, whoever asks."""
+        if not self.reading.acquire(blocking=False):
+            return
+        try:
+            for b in self.banks.values():
+                if b.ready() and (b is self.bank or b.env == "production"):  # practice data isn't kept up to date while the real is shown
+                    if b.refresh(force and b is self.bank, self.set("money_at")) and brain:
+                        try:
+                            wording.all_due(b.shelf, brain)
+                        except Exception as e:  # without sentences the figures still stand
+                            print(f"[briefing] wording: {type(e).__name__}", flush=True)
+        finally:
+            self.reading.release()
+
+    def read_now(self, b: Dict[str, Any]) -> Dict[str, Any]:
+        last = self.home.note("asked") or 0
+        if time.time() - last < 120:
+            raise Refusal("I read them moments ago. Give the banks two minutes.")
+        self.home.note("asked", time.time())
+        threading.Thread(target=self.read_all, args=(True,), daemon=True).start()
+        return {"said": "Reading your accounts now."}
+
+    def money(self, q: Dict[str, str]) -> Dict[str, Any]:
+        return {**sums.overview(self.bank.shelf, self.bank.env), "reading": self.reading.locked(), "ready": self.bank.ready(), "connections": self.bank.connections()}
+
+    def report(self, q: Dict[str, str]) -> Dict[str, Any]:
+        kind = q.get("kind", "day")
+        try:
+            day = date.fromisoformat(q["day"]) if q.get("day") else date.today()
+        except ValueError:
+            raise Refusal("That is not a day.")
+        if kind not in ("day", "week", "month"):
+            raise Refusal("That is not a report.")
+        r = sums.report(self.bank.shelf, kind, day)
+        return {**r, "words": wording.kept(self.bank.shelf, kind, r)}
+
+    def category(self, b: Dict[str, Any]) -> Dict[str, Any]:
+        if not sums.fix(self.bank.shelf, str(b.get("move")), str(b.get("category") or ""), b.get("always") is not False):
+            raise Refusal("That charge or category doesn’t exist any more.")
+        return {"said": "Saved. I’ll remember it."}

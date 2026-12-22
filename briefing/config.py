@@ -9,6 +9,11 @@ DEFAULTS: Dict[str, Any] = {
     "port": 8787,
     "data": "local/briefing",  # the cache lives here; Git ignores the folder
     "pages": ["http://localhost:3100", "http://127.0.0.1:3100", "http://localhost:3000", "http://127.0.0.1:3000"],  # the only pages that may ask
+    "hall": ["http://localhost:3100", "http://127.0.0.1:3100"],  # the only page that may see money, calendar and place; the dashboard may not
+    "vault": "local/vault",  # everything private, encrypted
+    "backup_password": "",  # a file with the password of your backups; a second copy of the key is locked with it, so that a backup opens on another computer
+    "vault_copies": [],  # folders that get a locked copy of the keys and bank connections at each change
+    "public": "",  # the connector's public address, for the privacy check; empty: MERLIN_MCP_HOST from .env
     "home": None,  # [latitude, longitude]; without it there is no weather, airspace, bus or trail
     "state": "",  # two letters, for flight restrictions
     "brief_at": "07:00",
@@ -48,6 +53,17 @@ def merge(base: Dict[str, Any], over: Dict[str, Any]) -> Dict[str, Any]:
 def path(value: str) -> Path:
     p = Path(os.path.expanduser(value))
     return p if p.is_absolute() else ROOT / p
+
+
+def from_env(name: str, file: str = ".env") -> str:
+    """One value of the project's .env, which only this program's checks need."""
+    if os.getenv(name):
+        return os.environ[name]
+    f = ROOT / file
+    for line in f.read_text(encoding="utf-8", errors="replace").splitlines() if f.exists() else []:
+        if line.split("=", 1)[0].strip() == name and "=" in line:
+            return line.split("=", 1)[1].strip().strip("\"'")
+    return ""
 
 
 def load() -> Dict[str, Any]:
