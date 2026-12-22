@@ -9,7 +9,7 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import FLAMES from "./flames.json";
 import { FLAME_FRAG, FLAME_VERT, GLASS_FRAG, GLASS_VERT, SHAFT_FRAG, SHAFT_VERT } from "./shaders";
 import Post from "./Post";
-import type { Live } from "./live";
+import { now, type Live } from "./live";
 import { HALL } from "./view";
 
 const LIGHT_SCALE = 2; // same as tools/blender/hall.py
@@ -70,6 +70,7 @@ function useMaterials() {
       leather: make(light, { color: "#4a1410", roughness: 0.62, envMapIntensity: 0.25 }),
     });
     const hall = forObject(hallLight), furniture = forObject(furnitureLight);
+    for (const set of [hall, furniture]) for (const [name, m] of Object.entries(set)) warm(m, name === "oak_top");
     const hanging = {
       iron: new THREE.MeshStandardMaterial({ color: "#3a3532", metalness: 0.85, roughness: 0.5, envMapIntensity: 1.5 }),
       wax: new THREE.MeshStandardMaterial({ color: "#d9bf8c", roughness: 0.6, emissive: "#8a4a16", emissiveIntensity: 0.55 }),
@@ -81,6 +82,35 @@ function useMaterials() {
     return { Hall: hall, Furniture: furniture, Chandelier: hanging, Door: door };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [maps, hallLight, furnitureLight, aniso]);
+}
+
+/** Shared by every surface the hall's fire falls on. */
+const FIRE = { uFire: { value: 0 }, uOrbGlow: { value: 1 } };
+/** Each torch wavers in its own time, and the wall around it with it. Only the warm part of the baked light moves: moonlight stands still. */
+const FIRELIGHT = /* glsl */ `
+  varying vec3 vHall; uniform float uFire;
+  float fh(float n){ return fract(sin(n*12.9898)*43758.5453); }
+  float fn(float t,float s){ float i=floor(t),f=fract(t); f=f*f*(3.0-2.0*f); return mix(fh(i+s*31.7),fh(i+1.0+s*31.7),f); }
+  float torch(float s){ return 0.70+0.38*fn(uFire*3.3,s)+0.22*fn(uFire*8.1,s+40.0); }
+  vec3 firelight(vec3 c){ float b=clamp((-vHall.z-(${HALL.firstPier.toFixed(1)}))/${HALL.bay.toFixed(1)},1.0,${HALL.bays.toFixed(1)}), i=floor(b), f=smoothstep(0.2,0.8,fract(b));
+    float l=mix(torch(i*2.0),torch(i*2.0+2.0),f), r=mix(torch(i*2.0+1.0),torch(i*2.0+3.0),f);
+    float v=mix(l,r,smoothstep(-2.5,2.5,vHall.x)); float warm=clamp((c.r-c.b)/max(c.r,0.001),0.0,1.0)*(0.35+0.65*smoothstep(1.0,5.0,abs(vHall.x)));
+    return c*mix(1.0,v,warm); }`;
+function warm(m: THREE.MeshStandardMaterial, polished: boolean) {
+  m.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, FIRE);
+    sh.vertexShader = "varying vec3 vHall;\n" + sh.vertexShader.replace("#include <begin_vertex>", "#include <begin_vertex>\n vHall=(modelMatrix*vec4(position,1.0)).xyz;");
+    sh.fragmentShader = `${FIRELIGHT}\nuniform float uOrbGlow;\n` + sh.fragmentShader
+      .replace("#include <lights_fragment_maps>", THREE.ShaderChunk.lights_fragment_maps.replace("irradiance += lightMapIrradiance;", "irradiance += firelight(lightMapIrradiance);"));
+    if (polished) sh.fragmentShader = sh.fragmentShader.replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
+      { // the orb mirrored in the waxed top, drawn out towards the viewer as a glossy surface does
+        vec3 up=normalize(mix(vec3(0.0,1.0,0.0),inverseTransformDirection(normal,viewMatrix),0.42)), eye=normalize(vHall-cameraPosition), ray=reflect(eye,up);
+        vec3 to=vec3(0.0,${HALL.orbHeight.toFixed(2)},${(-HALL.tableDistance).toFixed(2)})-vHall, off=to-ray*dot(to,ray); off.y*=0.50; off.z*=0.60;
+        float d=length(off), shine=0.10+0.9*pow(1.0-max(dot(-eye,up),0.0),3.0);
+        totalEmissiveRadiance+=vec3(1.0,0.46,0.13)*(exp(-d*d*0.8)*1.25+exp(-d*d*5.0)*1.2)*shine*(1.25-roughnessFactor)*uOrbGlow*step(0.7,up.y);
+      }`);
+  };
+  m.customProgramCacheKey = () => `hall-${polished}`;
 }
 
 /** Many flames in one draw call. */
@@ -180,8 +210,8 @@ function Banners({ still }: { still: boolean }) {
         const wave = `float drop=(1.45-position.y)/2.9; float ph=modelMatrix[3].z*1.7+modelMatrix[3].x;
           float a=position.x*4.2+position.y*1.6+uTime*1.05+ph, b=position.y*2.7-uTime*0.8+ph*1.3;`;
         sh.vertexShader = "uniform float uTime;\n" + sh.vertexShader
-          .replace("#include <beginnormal_vertex>", `${wave} vec3 objectNormal=normalize(vec3(-cos(a)*4.2*0.07*drop-cos(position.x*13.0)*0.22,-cos(b)*2.7*0.10*drop,1.0));`)
-          .replace("#include <begin_vertex>", `vec3 transformed=position; transformed.z+=(sin(a)*0.07+sin(b)*0.10)*drop+sin(position.x*13.0)*0.018;`);
+          .replace("#include <beginnormal_vertex>", `${wave} vec3 objectNormal=normalize(vec3(-cos(a)*4.2*0.10*drop-cos(position.x*13.0)*0.22,-cos(b)*2.7*0.15*drop,1.0));`)
+          .replace("#include <begin_vertex>", `vec3 transformed=position; transformed.z+=(sin(a)*0.10+sin(b)*0.15)*drop+sin(position.x*13.0)*0.018;`);
       };
       return m;
     });
@@ -299,10 +329,12 @@ export default function HallModel({ still, live, onReady }: { still: boolean; li
   useFrame((s) => {
     if (still) return;
     const t = s.clock.elapsedTime;
-    const all = LIGHT_SCALE * Math.PI * (0.94 + 0.12 * (flicker(t * 0.6, 1) - 0.86) / 0.28);
+    const all = LIGHT_SCALE * Math.PI * (0.97 + 0.06 * (flicker(t * 0.6, 1) - 0.86) / 0.28);
     for (const m of lit) m.lightMapIntensity = all;
+    FIRE.uFire.value = t;
+    FIRE.uOrbGlow.value = 1 + 0.1 * Math.sin(t * 0.8) + 0.5 * Math.min(1, live.current.busy ? 1 : 0) + 2.6 * Math.exp(-Math.max(0, now() - live.current.gulpAt) * 1.8);
     fires.current.forEach((l, i) => l && (l.intensity = 9 * flicker(t, i * 3 + 2) ** 2));
-    if (orbLight.current) orbLight.current.intensity = 19 + 1.2 * Math.sin(t * 0.8);
+    if (orbLight.current) orbLight.current.intensity = 19 + 1.6 * Math.sin(t * 0.8) + 26 * Math.exp(-Math.max(0, now() - live.current.gulpAt) * 2.2);
   });
 
   const torches = useMemo(() => FLAMES.map((p) => ({ p: [p[0], p[1] - 0.1, p[2]] as [number, number, number], size: 0.36 })), []);

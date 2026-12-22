@@ -10,8 +10,10 @@ export interface AgentInfo {
   /** File in public/models without .glb. "guest" is the hooded stand-in, tinted with the agent's color; "none" keeps them out of the hall. */
   model: string;
   access: "full" | "submit" | "read" | "local";
-  /** Which of the hall's five chairs is theirs. Without one they stand between the chairs. */
+  /** Which of the hall's six chairs is theirs, from the viewer's left; 0 and 1, 2 and 3, 4 and 5 sit together. Without one they stand between the chairs. */
   chair?: number;
+  /** "table": an object on the table (GitHub's ledger) rather than a member with a seat. */
+  place?: "table";
 }
 
 let list: Promise<AgentInfo[]> | null = null;

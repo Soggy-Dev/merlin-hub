@@ -93,6 +93,7 @@ export const FLAME_FRAG = /* glsl */ `
     float w=0.34*pow(1.0-up,0.65)*smoothstep(-0.03,0.20,y)*(0.80+0.45*fb(vec2(x*2.2+vSeed,y*2.0-t*1.8)));
     float tongue=fb(vec2(x*3.2+vSeed*5.0,y*2.3-t*2.1));
     float d=1.0-abs(x)/max(w,0.001); float body=smoothstep(0.0,0.55,d-(tongue-0.35)*up*1.7);
+    body*=smoothstep(0.0,max(0.03,fwidth(vQ.x)*1.5),w); // where the flame has no width there is no flame: without this its axis shows as a hairline above and below it
     vec3 c=mix(vec3(1.0,0.28,0.04),vec3(1.0,0.66,0.20),smoothstep(0.05,0.6,body)); c=mix(c,vec3(1.0,0.93,0.70),smoothstep(0.55,1.0,body)*(1.0-up*0.75));
     float r=length(vec2(vQ.x,y-0.45)); float glow=exp(-r*r*0.9)*0.16+exp(-r*r*5.0)*0.20; glow*=(0.9+0.14*vGust)*smoothstep(3.0,2.0,r);
     gl_FragColor=vec4(c*body*1.05+vec3(1.0,0.45,0.14)*glow,1.0); }`;
@@ -115,7 +116,7 @@ export const SHAFT_FRAG = /* glsl */ `
   float n2(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix(h2(i),h2(i+vec2(1,0)),f.x),mix(h2(i+vec2(0,1)),h2(i+vec2(1,1)),f.x),f.y); }
   void main(){ float e=smoothstep(0.0,0.24,vUv.y)*smoothstep(1.0,0.76,vUv.y); float along=pow(1.0-vUv.x,1.5)*smoothstep(0.0,0.05,vUv.x);
     float s=n2(vec2(vUv.x*5.0-uTime*0.035,vUv.y*4.0+uTime*0.05+uSeed))*0.6+n2(vec2(vUv.x*13.0+uTime*0.05,vUv.y*9.0-uTime*0.03+uSeed*2.0))*0.4;
-    gl_FragColor=vec4(vec3(0.34,0.50,0.82)*e*along*(0.35+s*0.9)*0.036,1.0); }`;
+    gl_FragColor=vec4(vec3(0.34,0.50,0.82)*e*along*(0.25+s*1.1)*0.054,1.0); }`;
 
 export const DUST_VERT = /* glsl */ `
   attribute vec4 aSeed; uniform float uTime; uniform float uPx; varying float vA; varying float vNear;
@@ -124,7 +125,7 @@ export const DUST_VERT = /* glsl */ `
     vec4 mv=modelViewMatrix*vec4(p,1.0); gl_Position=projectionMatrix*mv;
     float tw=0.55+0.45*sin(uTime*(0.25+aSeed.z*0.4)+aSeed.w*6.28);
     vNear=smoothstep(3.0,1.3,distance(p,vec3(0.0,3.4,-6.0)));
-    vA=tw*(0.14+0.46*aSeed.x*aSeed.x); gl_PointSize=uPx*(0.006+0.011*aSeed.y)/-mv.z; }`;
+    vA=tw*(0.18+0.55*aSeed.x*aSeed.x); gl_PointSize=uPx*(0.007+0.013*aSeed.y)/-mv.z; }`;
 export const DUST_FRAG = /* glsl */ `varying float vA; varying float vNear;
   void main(){ float r=length(gl_PointCoord-0.5)*2.0; float a=exp(-r*r*3.5)*smoothstep(1.0,0.7,r); gl_FragColor=vec4(mix(vec3(1.0,0.70,0.42),vec3(1.0,0.60,0.24),vNear)*a*vA,1.0); }`;
 
@@ -214,3 +215,50 @@ export const WIPE_FRAG = /* glsl */ `
     vec3 c=(mix(vec3(0.16,0.42,1.0),vec3(0.86,0.96,1.0),edge)*edge*1.5+vec3(1.0,0.42,0.10)*ember*0.42+vec3(1.0,0.7,0.3)*spark*1.4)*keep*on;
     float left=keep;
     gl_FragColor=vec4(c,uT>=1.0?0.0:left); }`;
+
+/** Runes burnt into the table: dark in the wood, with an ember that wanders round the ring and gathers in front of whoever is being read. */
+export const RUNE_VERT = RING_VERT;
+export const RUNE_FRAG = /* glsl */ `
+  uniform sampler2D uRunes; uniform float uTime; uniform float uBusy; uniform float uBurst; uniform float uWork; uniform float uAngle; uniform float uMid; uniform float uHalf; varying vec2 vP;
+  float turn(float a){ return abs(mod(a+3.14159265,6.2831853)-3.14159265); }
+  void main(){ float a=atan(vP.x,vP.y), r=length(vP), k=(a/6.2831853+0.5)*36.0, id=floor(k);
+    vec2 uv=vec2((mod(id*7.0,24.0)+clamp((0.5-fract(k))*1.45+0.5,0.0,1.0))/24.0,(uMid+uHalf-r)/(2.0*uHalf));
+    vec2 run=vec2(-k*1.45/24.0,uv.y); vec2 g=textureGrad(uRunes,uv,dFdx(run)*0.7,dFdy(run)*0.7).rg; // slopes taken from the unbroken ring, so cell edges leave no seams
+    float at=(id+0.5)/36.0*6.2831853-3.14159265;
+    float d1=turn(at-uTime*0.21), d2=turn(at+uTime*0.13+2.0), d3=turn(at-uAngle);
+    float lit=0.42+0.12*sin(uTime*0.9+id*2.4)+0.75*exp(-d1*d1*5.0)+0.55*exp(-d2*d2*7.0)+uBusy*(0.25+0.25*sin(uTime*4.0-id*0.7))+uWork*1.1*exp(-d3*d3*9.0)+1.5*exp(-uBurst*1.7)*smoothstep(0.0,0.12,uBurst);
+    vec3 c=mix(vec3(1.0,0.34,0.05),vec3(1.0,0.80,0.46),clamp(lit*0.62,0.0,1.0))*g.r*lit+vec3(1.0,0.38,0.08)*g.g*lit*0.42;
+    gl_FragColor=vec4(c,g.r*0.55); }`;
+
+/** Behind the door: nothing but light. */
+export const WHITE_FRAG = /* glsl */ `uniform float uOpen; varying vec2 vUv; void main(){ gl_FragColor=vec4(vec3(0.94,0.97,1.0)*min(uOpen*1.6,1.0)+0.06*uOpen,1.0); }`;
+/** That light on the floor, fanning out from the doorway. x runs into the hall, y across. */
+export const SPILL_FRAG = /* glsl */ `
+  uniform float uOpen; uniform float uTime; varying vec2 vUv;
+  void main(){ float x=vUv.x*8.6, y=(vUv.y-0.5)*9.0; float w=0.92+x*0.40; float soft=0.05+x*0.16; float e=smoothstep(w+soft,w-soft,abs(y));
+    float far=exp(-x*0.36)*smoothstep(8.6,5.0,x); float ray=0.86+0.14*sin(y/w*11.0+uTime*0.7)*smoothstep(0.4,2.5,x);
+    gl_FragColor=vec4(vec3(0.90,0.95,1.0)*e*far*ray*uOpen*0.95,1.0); }`;
+/** The same light in the air: slices of the arch, wider and fainter with distance. */
+export const HAZE_VERT = /* glsl */ `attribute float aK; varying vec2 vUv; varying float vK; void main(){ vUv=uv; vK=aK; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }`;
+export const HAZE_FRAG = /* glsl */ `
+  uniform float uOpen; uniform float uTime; varying vec2 vUv; varying float vK;
+  void main(){ vec2 p=vec2(abs(vUv.x-0.5)*2.0,vUv.y); float s=0.06+0.30*vK; float top=1.0-0.42*p.x*p.x-0.12*p.x;
+    float m=smoothstep(1.0,1.0-s-0.10,p.x)*smoothstep(top,top-s-0.08,p.y)*smoothstep(0.0,0.03+0.1*vK,p.y);
+    float n=0.75+0.25*sin(p.x*7.0+vK*5.0+uTime*0.6)*sin(p.y*5.0-uTime*0.5);
+    gl_FragColor=vec4(vec3(0.88,0.94,1.0)*m*n*uOpen*0.040*pow(1.0-vK,1.4),1.0); }`;
+export const BLOOM_VERT = /* glsl */ `varying vec2 vQ; uniform float uSize; void main(){ vQ=position.xy; vec4 mv=modelViewMatrix*vec4(0.0,0.0,0.0,1.0); mv.xy+=position.xy*uSize; gl_Position=projectionMatrix*mv; }`;
+export const BLOOM_FRAG = /* glsl */ `uniform float uPower; uniform vec3 uColor; varying vec2 vQ; void main(){ float r=length(vQ); float a=(exp(-r*r*5.0)*0.55+exp(-r*r*26.0)*0.7)*smoothstep(1.0,0.6,r); gl_FragColor=vec4(uColor*a*uPower,1.0); }`;
+/** A ring that leaves the orb when a letter goes in. */
+export const SHOCK_FRAG = /* glsl */ `uniform float uAge; varying vec2 vQ; void main(){ float r=length(vQ), at=0.36+0.60*(1.0-exp(-uAge*2.6)); float d=(r-at)/(0.012+0.05*uAge); float a=exp(-d*d)*exp(-uAge*2.9)+exp(-uAge*7.0)*exp(-r*r*9.0)*0.8; gl_FragColor=vec4(mix(vec3(1.0,0.62,0.24),vec3(1.0,0.95,0.84),exp(-uAge*3.0))*a,1.0); }`;
+
+/** The letter's wake: a ribbon laid along its whole path, lit only just behind it. */
+export const TRAIL_VERT = /* glsl */ `
+  attribute vec3 aNext; attribute vec2 aInfo; uniform float uHead; uniform float uLen; uniform vec2 uRes; varying float vBack; varying float vSide;
+  void main(){ vec4 a=projectionMatrix*modelViewMatrix*vec4(position,1.0), b=projectionMatrix*modelViewMatrix*vec4(aNext,1.0);
+    vec2 d=normalize((b.xy/b.w-a.xy/a.w)*uRes+vec2(1e-5)); vBack=(uHead-aInfo.x)/uLen; vSide=aInfo.y;
+    float w=0.20*(1.0-0.75*clamp(vBack,0.0,1.0)); a.xy+=vec2(-d.y,d.x)*aInfo.y*w*projectionMatrix[1][1]*vec2(uRes.y/uRes.x,1.0); gl_Position=a; }`;
+export const TRAIL_FRAG = /* glsl */ `
+  uniform float uFade; uniform float uTime; varying float vBack; varying float vSide;
+  void main(){ if(vBack<0.0||vBack>1.0) discard; float t=1.0-vBack, s=abs(vSide); float core=exp(-s*s*26.0), glow=pow(1.0-s,2.2)*0.45;
+    float shimmer=0.86+0.14*sin(vBack*42.0+uTime*16.0);
+    vec3 c=mix(vec3(1.0,0.48,0.12),vec3(1.0,0.96,0.88),core*t); gl_FragColor=vec4(c*(core*1.3+glow*1.3)*pow(t,1.5)*shimmer*smoothstep(0.0,0.02,vBack)*uFade,1.0); }`;

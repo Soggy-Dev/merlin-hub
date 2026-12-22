@@ -8,7 +8,7 @@ import * as THREE from "three";
 import { statusStyle } from "../status";
 import type { AgentInfo } from "../agents";
 import { seatFor, seatsOf, type HudItem, type HudSeat } from "../RoundTableHud";
-import { CHARACTERS, Guest } from "./characters";
+import { CHARACTERS, Figure, Guest } from "./characters";
 import { noiseTexture, radialGlowTexture } from "./textures";
 
 // Read-only scene: renders the items it is given and reports clicks. It never fetches or audits.
@@ -590,7 +590,7 @@ function Seat({ seat, angle, items, total, activeId, onSelect }: {
             document.body.classList.remove("cursor-hot");
           }}
         >
-          {Comp ? <Comp /> : <Guest color={glow} />}
+          {Comp ? <Comp /> : seat.model && seat.model !== "guest" ? <Figure model={seat.model} /> : <Guest color={glow} />}
         </group>
         <pointLight position={[0, 2.2, -0.8]} color={glow} intensity={7} distance={5} decay={2} />
         <group position={[0, 4.6, 0.55]}>

@@ -1,8 +1,8 @@
 {
   "comment": "Metres. Shared by tools/blender/hall.py and the live scene. Three.js axes: x right, y up, -z into the hall (Blender: x, z, +y).",
-  "tableDistance": 6.0, "tableRadius": 2.5, "tableTop": 0.8,
+  "tableDistance": 6.0, "tableRadius": 2.75, "tableTop": 0.8,
   "orbRadius": 1.26, "orbHeight": 3.72, "eyeHeight": 2.7,
-  "seatAngles": [-72, -36, 0, 36, 72], "seatRadius": 3.05,
+  "seatAngles": [-70.5, -46, -12.5, 12.5, 46, 70.5], "seatRadius": 3.3,
   "halfWidth": 6.6, "bay": 5.2, "firstPier": -3.2, "bays": 6, "spring": 6.2, "doorBay": 2,
   "sconceHeight": 4.3,
   "chandeliers": [[-3.4, 6.6, 13.5], [3.4, 6.6, 13.5]]

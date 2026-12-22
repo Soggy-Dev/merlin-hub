@@ -147,3 +147,25 @@
 .hall[data-reading="true"] canvas { filter: blur(9px) brightness(0.45); }
 .hall[data-reading="true"] .orbName, .hall[data-reading="true"] .agentName, .hall[data-reading="true"] .status { opacity: 0; }
 @media (prefers-reduced-motion: reduce) { .hall canvas { transition: none; } }
+
+/* Sound on or off. Quiet in the corner until it is wanted. */
+.sound {
+  position: absolute;
+  right: 18px;
+  bottom: 18px;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgb(20 9 4 / 0.45);
+  color: #ffe0ad;
+  opacity: 0.62;
+  transition: opacity 180ms ease-out, background-color 180ms ease-out;
+}
+.sound:hover, .sound:focus-visible { opacity: 1; background: rgb(48 22 9 / 0.75); }
+.sound:focus-visible { outline: 2px solid #ffc873; outline-offset: 2px; }
+.sound[data-off="true"] { color: #b59a78; }
+.sound[data-away="true"] { visibility: hidden; }

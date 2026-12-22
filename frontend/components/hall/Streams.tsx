@@ -8,7 +8,7 @@ import { placesOf } from "./HallCharacters";
 import type { AgentInfo } from "../agents";
 import type { Live } from "./live";
 import { RING_FRAG, RING_VERT, STREAM_FRAG, STREAM_VERT } from "./shaders";
-import { HALL, ORB } from "./view";
+import { HALL, LEDGER, ORB } from "./view";
 
 const COUNT = 420;
 
@@ -16,6 +16,7 @@ const COUNT = 420;
 export default function Streams({ agents, live, still }: { agents: AgentInfo[] | null; live: React.RefObject<Live>; still: boolean }) {
   const gl = useThree((s) => s.gl);
   const places = useMemo(() => placesOf(agents ?? []), [agents]);
+  const warm = useRef(0);
   const rings = useRef<(THREE.Mesh | null)[]>([]);
   const uniforms = useMemo(() => ({ uTime: { value: 0 }, uBusy: { value: 0 }, uWork: { value: 0 }, uPx: { value: 1000 }, uFrom: { value: new THREE.Vector3() }, uOrb: { value: ORB.clone() }, uTop: { value: HALL.tableTop }, uR: { value: HALL.orbRadius } }), []);
   const seeds = useMemo(() => {
@@ -37,10 +38,12 @@ export default function Streams({ agents, live, still }: { agents: AgentInfo[] |
       const a = THREE.MathUtils.degToRad(from.degrees), r = from.radius - 0.1;
       u.uFrom.value.set(r * Math.sin(a), 1.75, -HALL.tableDistance - r * Math.cos(a));
     }
+    else if (L.worker) u.uFrom.value.set(LEDGER.x, LEDGER.y + 0.2, LEDGER.z);
+    warm.current++;
     const t = u.uTime.value, open = 0.9 + 0.1 * u.uBusy.value;
     rings.current.forEach((m, i) => {
       if (!m) return;
-      m.visible = u.uBusy.value > 0.01;
+      m.visible = u.uBusy.value > 0.01 || warm.current < 4; // drawn dark for the first frames, so it is ready when it is needed
       m.scale.setScalar(open);
       m.rotation.set(1.25 + i * 0.75 + Math.sin(t * (0.5 + i * 0.13)) * 0.35, t * (0.55 - i * 0.42), i * 0.6);
     });

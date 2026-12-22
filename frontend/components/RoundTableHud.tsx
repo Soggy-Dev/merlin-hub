@@ -20,11 +20,11 @@ const RADIUS = 230; // table radius in px, before the tilt flattens it
 const NODES_PER_SEAT = 4;
 const TILT_DEG = 62;
 
-export interface HudSeat { id: string; name: string; color: string }
+export interface HudSeat { id: string; name: string; color: string; model?: string }
 
-/** One seat per agent that can send something in, and the viewer's own, which also collects entries from unknown senders. */
+/** One seat per member of the council, and the viewer's own, which also collects entries from everywhere else. */
 export const seatsOf = (agents: AgentInfo[]): HudSeat[] => {
-  const seats: HudSeat[] = agents.filter((a) => a.id !== "USER" && a.access !== "read");
+  const seats: HudSeat[] = agents.filter((a) => a.model !== "none" && a.place !== "table");
   return [...seats, agents.find((a) => a.id === "USER") ?? { id: "USER", name: "You", color: "#d9a441" }];
 };
 export const seatFor = (seats: HudSeat[], agent: string) => (seats.some((s) => s.id === agent) ? agent : "USER");

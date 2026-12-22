@@ -62,6 +62,7 @@ venv/
 # Node / Next.js
 frontend/node_modules/
 frontend/.next/
+frontend/.next-hall/
 frontend/out/
 frontend/next-env.d.ts
 *.tsbuildinfo

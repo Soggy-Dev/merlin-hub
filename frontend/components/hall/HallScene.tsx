@@ -1,7 +1,7 @@
 "use client";
 
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
-import { Suspense, useMemo, useRef } from "react";
+import { memo, Suspense, useMemo, useRef } from "react";
 import * as THREE from "three";
 import type { AgentInfo } from "../agents";
 import Orb from "./Orb";
@@ -13,6 +13,8 @@ import Shader from "./Shader";
 import { DUST_FRAG, DUST_VERT } from "./shaders";
 import Nodes from "./Nodes";
 import type { OrbNode } from "./useNodes";
+import Ledger from "./Ledger";
+import Runes from "./Runes";
 import Portal, { diveOf, type Gate, type Passage } from "./Portal";
 import { FOV, fovFor, HALL, HOME, ORB, ORB_POSE } from "./view";
 
@@ -57,7 +59,7 @@ function Viewer({ focus, still, passage, eye, labels }: { focus: boolean; still:
 function Dust({ still }: { still: boolean }) {
   const { size, gl } = useThree();
   const [pos, seed] = useMemo(() => {
-    const n = 260, p = new Float32Array(n * 3), s = new Float32Array(n * 4);
+    const n = 420, p = new Float32Array(n * 3), s = new Float32Array(n * 4);
     for (let i = 0; i < n; i++) {
       p.set([(Math.random() - 0.5) * 11, 0.9 + Math.random() * 5.2, -2.2 - Math.random() * 9], i * 3);
       s.set([Math.random(), Math.random(), Math.random(), Math.random()], i * 4);
@@ -80,7 +82,21 @@ function Dust({ still }: { still: boolean }) {
   );
 }
 
-export default function HallScene(props: {
+/** Keeps the picture smooth on a slower graphics chip: when frames take too long for a second or two, it draws fewer pixels. */
+function Pace() {
+  const { setDpr, gl } = useThree(), seen = useRef({ n: 0, sum: 0, skip: 120 });
+  useFrame((_, dt) => {
+    const s = seen.current;
+    if (dt > 0.2 || s.skip-- > 0) return; // starting up, or coming back from another tab
+    s.n++; s.sum += dt;
+    if (s.n < 90) return;
+    if (s.sum / s.n > 0.0185 && gl.getPixelRatio() > 0.72) { setDpr(Math.max(0.7, gl.getPixelRatio() * 0.86)); s.skip = 30; }
+    s.n = s.sum = 0;
+  });
+  return null;
+}
+
+function HallScene(props: {
   hover: boolean;
   focus: boolean;
   turn: React.MutableRefObject<{ yaw: number; pitch: number }>;
@@ -117,9 +133,12 @@ export default function HallScene(props: {
       <Suspense fallback={null}>
         <Viewer focus={props.focus} still={props.still} passage={passage} eye={eye} labels={props.labels} />
         {props.agents && <HallCharacters agents={props.agents} hot={props.agent} still={props.still} live={props.live} onHover={props.onAgent} labels={props.labels} />}
+        {props.agents?.filter((a) => a.place === "table").map((a) => <Ledger key={a.id} who={a} hot={props.agent === a.id} still={props.still} live={props.live} onHover={props.onAgent} labels={props.labels} />)}
+        <Runes agents={props.agents} live={props.live} still={props.still} />
         <HallModel still={props.still} live={props.live} onReady={props.onReady} />
         <Orb hover={props.hover} focus={props.focus} turn={props.turn} still={props.still} live={props.live} onHover={props.onHover} onPick={props.onPick} />
         <Streams agents={props.agents} live={props.live} still={props.still} />
+        <Pace />
         <Dust still={props.still} />
         <Nodes nodes={props.nodes} hot={props.hotNode} still={props.still} turn={props.turn} button={props.nodeButton} eye={eye} />
         <Portal gate={props.gate} passage={passage} eye={eye} still={props.still} onThrough={props.onThrough} onBack={props.onBack} />
@@ -127,3 +146,6 @@ export default function HallScene(props: {
     </Canvas>
   );
 }
+
+/** A line of text changing on the page must not make the scene go through all its parts again. */
+export default memo(HallScene);

@@ -64,6 +64,8 @@ function buildNetwork(R: number) {
   };
 }
 
+const gulpAge = (live: React.RefObject<Live>, still: boolean) => (still ? 99 : now() - live.current.gulpAt);
+
 export default function Orb({
   hover,
   focus,
@@ -107,8 +109,9 @@ export default function Orb({
     if (!still) uniforms.uTime.value += Math.min(dt, 0.05) * (1 + 2.4 * b.value); // thinking runs the network faster
     if (!still) beam.uTime.value = state.clock.elapsedTime;
     beam.uPower.value = 1 + 1.6 * b.value;
-    halo.uPower.value = 1 + 0.9 * b.value + 2.2 * Math.exp(-uniforms.uBurst.value * 2.6);
-    root.current?.scale.setScalar(1 + 0.05 * Math.exp(-uniforms.uBurst.value * 5) + b.value * 0.012 * Math.sin(uniforms.uTime.value * 2.2));
+    halo.uPower.value = 1 + 0.9 * b.value + 2.2 * Math.exp(-uniforms.uBurst.value * 2.6) + 2.4 * Math.exp(-Math.max(gulpAge(live, still), 0) * 1.8);
+    const gulp = still ? 9 : now() - live.current.gulpAt; // swells as a letter goes in, then rings down
+    root.current?.scale.setScalar(1 + 0.05 * Math.exp(-uniforms.uBurst.value * 5) + 0.09 * Math.exp(-gulp * 2.6) * Math.cos(gulp * 9) + b.value * 0.012 * Math.sin(uniforms.uTime.value * 2.2));
     body.current.rotation.set(e.pitch, e.yaw + uniforms.uTime.value * 0.05, 0);
     state.gl.getDrawingBufferSize(uniforms.uRes.value);
     // Let one node fade before the next lights up.

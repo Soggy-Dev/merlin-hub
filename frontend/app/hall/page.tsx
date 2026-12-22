@@ -10,6 +10,7 @@ import Results from "@/components/hall/Results";
 import { useNodes, type Layer, type OrbNode } from "@/components/hall/useNodes";
 import type { Gate } from "@/components/hall/Portal";
 import { useLive } from "@/components/hall/live";
+import { useSound } from "@/components/hall/sound";
 import styles from "./hall.module.css";
 
 const HallScene = dynamic(() => import("@/components/hall/HallScene"), { ssr: false });
@@ -64,6 +65,7 @@ export default function HallPage() {
   }, [hover, agent]);
 
   const onAgent = useCallback((id: Agent, over: boolean) => setAgent((now) => (over ? id : now === id ? null : now)), []);
+  const { off, toggle } = useSound();
   const { live, status, news } = useLive(ready, agents);
   useEffect(() => { if (news && focus) void reload(); }, [news]); // eslint-disable-line react-hooks/exhaustive-deps
   const onThrough = useCallback(() => setGate("open"), []), onBack = useCallback(() => setGate("shut"), []);
@@ -73,6 +75,8 @@ export default function HallPage() {
     came.current = gate !== "shut";
   }, [gate]);
   const onReady = useCallback(() => setReady(true), []);
+  const onPick = useCallback(() => { if (layer === "hall") go("divisions"); }, [layer, go]);
+  const onAway = useCallback(() => { if (gate === "shut") back(); }, [gate, back]);
   const turnBy = (e: React.KeyboardEvent) => {
     const step = MathUtils.degToRad(10), max = MathUtils.degToRad(40);
     const dir = e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : 0;
@@ -84,7 +88,7 @@ export default function HallPage() {
   return (
     <main ref={root} className={styles.hall} data-ready={ready && !!agents} data-gate={gate} data-reading={!!reading}>
       <GodsEye gate={gate} onLeave={back} />
-      <HallScene hover={hover} focus={focus} turn={turn} still={still} live={live} agents={agents} agent={agent} onAgent={onAgent} onHover={setHover} onPick={() => layer === "hall" && go("divisions")} onAway={() => gate === "shut" && back()} nodes={nodes} hotNode={hotNode} nodeButton={nodeButton} gate={gate} onThrough={onThrough} onBack={onBack} onReady={onReady} labels={root} />
+      <HallScene hover={hover} focus={focus} turn={turn} still={still} live={live} agents={agents} agent={agent} onAgent={onAgent} onHover={setHover} onPick={onPick} onAway={onAway} nodes={nodes} hotNode={hotNode} nodeButton={nodeButton} gate={gate} onThrough={onThrough} onBack={onBack} onReady={onReady} labels={root} />
       <h1 className={styles.title}>Merlin</h1>
       <span className={styles.agentName} data-shown={!!agent}>{agents?.find((c) => c.id === agent)?.name}</span>
       <button
@@ -123,6 +127,12 @@ export default function HallPage() {
       </nav>
       {failed && focus && gate === "shut" && <p className={styles.status} data-shown role="alert">Can’t reach the MERLIN hub, so its entries aren’t shown</p>}
       <p className={styles.status} role="status" data-shown={!!status && !(failed && focus)}>{status}</p>
+      <button type="button" className={styles.sound} aria-label={off ? "Turn sound on" : "Mute sound"} title={off ? "Turn sound on" : "Mute sound"} data-off={off} data-away={gate !== "shut" || !!reading} onClick={toggle}>
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+          <path d="M4 9.5v5h3.4L12 18.6V5.4L7.4 9.5z" />
+          {off ? <path d="M16 9.6l4.8 4.8M20.8 9.6L16 14.4" /> : <path d="M15.4 9.2a4 4 0 0 1 0 5.6M18 6.8a7.4 7.4 0 0 1 0 10.4" />}
+        </svg>
+      </button>
       {reading && <Results key={reading} id={reading} still={still} news={news} onClose={shut} onChanged={reload} />}
     </main>
   );

@@ -1,5 +1,6 @@
 node_modules
 .next
+.next-hall
 out
 .env*
 *.tsbuildinfo

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import type * as THREE from "three";
 import type { AgentInfo } from "../agents";
 import type { Agent } from "./HallCharacters";
 
@@ -13,6 +14,8 @@ export interface Live {
   busy: boolean; // Merlin is reading or auditing
   worker: Agent | null; // whose entry it is
   burstAt: number; // seconds (performance clock) of the last pulse through the orb
+  gulpAt: number; // the same, for a letter going in: a deeper pulse
+  gaze: THREE.Vector3 | null; // something everyone looks at: the door, or a letter in flight
   thanks: Partial<Record<Agent, number>>; // when each member last handed something in, same clock
 }
 export const now = () => performance.now() / 1000;
@@ -23,7 +26,7 @@ const VERDICT: Record<string, string> = { VERIFIED: "verified", DISCREPANCY_FOUN
 
 /** Follows the backend's event feed. Add ?rehearse to the address to watch the animations without a real entry. */
 export function useLive(ready: boolean, agents: AgentInfo[] | null) {
-  const live = useRef<Live>({ letters: 0, busy: false, worker: null, burstAt: -99, thanks: {} });
+  const live = useRef<Live>({ letters: 0, busy: false, worker: null, burstAt: -99, gulpAt: -99, gaze: null, thanks: {} });
   const [status, setStatus] = useState("");
   const [news, setNews] = useState(0); // goes up when an entry arrives or its audit ends
 

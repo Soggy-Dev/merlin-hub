@@ -1,13 +1,13 @@
 {
   "agents": [
-    { "id": "GITHUB", "name": "GitHub", "color": "#c9d1d9", "model": "github", "access": "local", "chair": 0 },
-    { "id": "CHATGPT", "name": "ChatGPT", "color": "#10a37f", "model": "chatgpt", "access": "full", "chair": 1 },
+    { "id": "CHATGPT", "name": "ChatGPT", "color": "#10a37f", "model": "chatgpt", "access": "full", "chair": 0 },
+    { "id": "CODEX", "name": "Codex", "color": "#8f86ff", "model": "codex", "access": "local", "chair": 1, "clients": ["codex-mcp-client"] },
     { "id": "CLAUDE", "name": "Claude", "color": "#d97757", "model": "claude", "access": "full", "chair": 2, "clients": ["claude-ai"] },
-    { "id": "INBOX", "name": "Inbox", "color": "#e3d3b0", "model": "inbox", "access": "local", "chair": 3 },
-    { "id": "CODEX", "name": "Codex", "color": "#8f86ff", "model": "codex", "access": "local", "chair": 4, "clients": ["codex-mcp-client"] },
-    { "id": "CLAUDE_CODE", "name": "Claude Code", "color": "#e8a07f", "model": "guest", "access": "local", "clients": ["claude-code"] },
-    { "id": "GROK", "name": "Grok", "color": "#8fb8d8", "model": "guest", "access": "submit", "unverified": "From Grok, which reads posts on X. Treat anything taken from X as unverified." },
-    { "id": "GEMINI", "name": "Gemini", "color": "#7aa7ff", "model": "none", "access": "read" },
+    { "id": "CLAUDE_CODE", "name": "Claude Code", "color": "#e8a07f", "model": "claude_code", "access": "local", "chair": 3, "clients": ["claude-code"] },
+    { "id": "GEMINI", "name": "Gemini", "color": "#7aa7ff", "model": "gemini", "access": "read", "chair": 4 },
+    { "id": "GROK", "name": "Grok", "color": "#8fb8d8", "model": "grok", "access": "submit", "chair": 5, "unverified": "From Grok, which reads posts on X. Treat anything taken from X as unverified." },
+    { "id": "GITHUB", "name": "GitHub", "color": "#c9d1d9", "model": "ledger", "access": "local", "place": "table" },
+    { "id": "INBOX", "name": "Inbox", "color": "#e3d3b0", "model": "none", "access": "local" },
     { "id": "USER", "name": "You", "color": "#d9a441", "model": "none", "access": "local" }
   ]
 }

@@ -3,6 +3,8 @@ import C from "./hall-dims.json";
 
 export const HALL = C;
 export const ORB = new THREE.Vector3(0, C.orbHeight, -C.tableDistance);
+/** Where GitHub's book lies: on the table, near the viewer's left hand. */
+export const LEDGER = new THREE.Vector3(-1.02, C.tableTop, -C.tableDistance + 0.98);
 export const FOV = 50;
 
 export type Pose = { pos: THREE.Vector3; at: THREE.Vector3 };

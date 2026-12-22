@@ -98,7 +98,10 @@ def extrude(name, pts, depth, mat, holes=(), bevel=.008):
         for p, (x, z) in zip(s.points, loop): p.co = (x, z, 0, 1)
     ob = bpy.data.objects.new(name, cu); ob.rotation_euler = (math.pi / 2, 0, 0); col.objects.link(ob)
     bpy.ops.object.select_all(action="DESELECT"); ob.select_set(True); bpy.context.view_layer.objects.active = ob
-    bpy.ops.object.convert(target="MESH"); ob = bpy.context.object; ob.data.materials.clear(); finish(ob, mat); grain_uv(ob, 1); return ob
+    bpy.ops.object.convert(target="MESH"); ob = bpy.context.object; ob.data.materials.clear()
+    bm = bmesh.new(); bm.from_mesh(ob.data); bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-5)  # one solid, so the sides of the holes face into the holes
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces); bm.to_mesh(ob.data); bm.free()
+    finish(ob, mat); grain_uv(ob, 1); return ob
 
 
 def box(name, size, loc, mat, bevel=.01, rot=(0, 0, 0)):
@@ -246,15 +249,18 @@ def side_walls():
             win = pointed(1.7, 3.3, 5.6, 1.0); door_bay = s < 0 and i == C["doorBay"]; niche = pointed(1.9, .0 if door_bay else .55, 1.75, .8)
             w = extrude("bay", [(-BAY / 2, 0), (BAY / 2, 0), (BAY / 2, SPR + 2.4), (-BAY / 2, SPR + 2.4)], .7, WALL, [win, niche], .0)
             w.location = (X, cy, 0); w.rotation_euler.z += rot
-            if not door_bay: box("back", (BAY, .1, 2.6), (X + s * .3, cy, 1.6), WALL, 0, (0, 0, rot))
+            box("back", (BAY, .1, 3.25), (X + s * .3, cy, 1.625), WALL, 0, (0, 0, rot))  # closes the arch up to its point, behind the door too
             window(X - s * .05, cy, rot, 1.7, 3.3, 5.6)
             sweep(niche[1:] + [niche[0]], [(u * .5, v * .6) for u, v in ROLL], TRIM, (X - s * .35, cy, 0), rot)
             if door_bay:
-                box("step", (.5, 2.3, .07), (X + .32, cy, .035), TRIM, .02)
+                box("step", (.82, 2.3, .07), (X + .16, cy, .035), TRIM, .02)
+                sweep(niche[1:] + [niche[0]], [(.03, -.03), (-.075, -.03), (-.075, .03), (.03, .03)], TRIM, (X - .09, cy, 0), rot)  # the stop the leaf closes against
             else:
               box("bench", (BAY - 1.2, .55, .12), (X - s * .5, cy, .5), TRIM, .03, (0, 0, rot))
               box("benchfoot", (BAY - 1.3, .4, .44), (X - s * .5, cy, .22), WALL, .02, (0, 0, rot))
-            box("course", (BAY, .3, .18), (X - s * .4, cy, 2.85), TRIM, .05, (0, 0, rot))
+            if door_bay:  # the ledge stops either side of the door, which needs the room to swing
+                for e in (-1, 1): box("course", (BAY / 2 - 1.18, .3, .18), (X - s * .4, cy + e * (BAY / 4 + .59), 2.85), TRIM, .05, (0, 0, rot))
+            else: box("course", (BAY, .3, .18), (X - s * .4, cy, 2.85), TRIM, .05, (0, 0, rot))
         for i in range(N + 1): pier(s * HW, Y0 + BAY * i)
 
 
@@ -306,11 +312,16 @@ def chandelier(x, z, y):
 
 def door():
     """The oak door, exported on its own so it can swing. Hinge at the origin; the leaf runs towards -X and faces the hall (-Y)."""
-    before = set(bpy.data.objects); w, n = 1.86, 7; out = [(x - w / 2, z) for x, z in pointed(w, .02, 1.75, .8, 16)]
-    top = lambda x: max(z for px, z in out if abs(px - x) < .14)
+    before = set(bpy.data.objects); w, n = 1.86, 7; out = [(x - w / 2, z) for x, z in pointed(w, .085, 1.75, .8, 16)]
+    k = w * .8; top = lambda x: 1.75 + math.sqrt(k * k - (min(abs(x + w / 2) + w / n / 2, w / 2) + k - w / 2) ** 2) + .06  # the arch over the lower corner of a board, so none reaches past it
     extrude("leaf", out, .05, OAK2, (), .004)
     for i in range(n):  # boards on the face
-        x = -w + w * (i + .5) / n; h = top(x) - .16; box("board", (w / n - .014, .03, h), (x, -.035, .06 + h / 2), OAK2, .006)
+        x = -w + w * (i + .5) / n; h = top(x) - .16; box("board", (w / n - .014, .03, h - .04), (x, -.035, .10 + (h - .04) / 2), OAK2, .006)
+        box("back", (w / n - .010, .012, h - .02), (x, .029, .10 + (h - .04) / 2), OAK2, .004)
+    for z in (.55, 1.75): box("batten", (w - .22, .016, .15), (-w / 2, .040, z), OAK2, .005)
+    brace = box("brace", (1.86, .014, .13), (-w / 2, .039, 1.15), OAK2, .005); brace.rotation_euler.y = .60
+    for z in (.55, 1.75):
+        for k in range(n): bpy.ops.mesh.primitive_uv_sphere_add(segments=10, ring_count=6, radius=.016, location=(-w + w * (k + .5) / n, .048, z)); finish(bpy.context.object, IRON); grain_uv(bpy.context.object)
     for z in (.5, 1.35, 2.05):  # straps with studs
         ln = 1.62 if z < 2 else 1.25; box("strap", (ln, .016, .085), (-.06 - ln / 2, -.058, z), IRON, .005)
         lathe("tip", [(.001, -.008), (.075, -.008), (.075, .008), (.001, .008)], IRON, (-.06 - ln, -.058, z), 20).rotation_euler.x = math.pi / 2

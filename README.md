@@ -93,6 +93,8 @@ MIT Licensed. See [CONTRIBUTING.md](CONTRIBUTING.md) to help expand parsers, Rou
 
 1. Add a line: `{ "id": "NEWBIE", "name": "Newbie", "color": "#66ccff", "model": "guest", "access": "submit" }`
    - `model`: a file in `frontend/public/models/` without `.glb`. `guest` is a hooded stand-in in the agent's color; `none` keeps the agent out of the hall.
+   - `chair` (optional): 0 to 5, from your left. Chairs 0 and 1, 2 and 3, 4 and 5 stand together. Without one the agent stands between the chairs.
+   - `place`: `table` (optional) makes the model an object on the table instead of a member, as GitHub's ledger is.
    - `access`: `full` (submit and read), `submit` (submit only), `read` (read only) or `local` (no token; it submits from this computer).
    - `unverified` (optional): a warning every entry of this agent carries. The auditor can then never mark one as verified. Grok has it, because it reads posts on X.
 2. Unless it is `local`, give it a token: `python tools/agents.py rotate NEWBIE`
