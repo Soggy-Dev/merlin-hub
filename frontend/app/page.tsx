@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import MerlinChart from "@/components/MerlinChart";
 import { useAgents } from "@/components/agents";
+import { nextTry } from "@/components/again";
 import { startAudit } from "@/components/audit";
 import ReplyPanel from "@/components/ReplyPanel";
 import type { Reply } from "@/components/reply";
@@ -128,13 +129,14 @@ export default function MerlinDashboard() {
     let ws: WebSocket | undefined;
     let retry: ReturnType<typeof setTimeout> | undefined;
     let disposed = false; // set on unmount so a closing socket cannot schedule a reconnect
+    let failed = 0;
     const connect = () => {
       if (disposed) return;
       ws = new WebSocket(WS_URL);
-      ws.onopen = () => setWsConnected(true);
+      ws.onopen = () => { if (failed) void refreshSubmissions(); failed = 0; setWsConnected(true); }; // whatever came while the line was down
       ws.onclose = () => {
         setWsConnected(false);
-        if (!disposed) retry = setTimeout(connect, 2500);
+        if (!disposed) retry = setTimeout(connect, nextTry(failed++));
       };
       ws.onmessage = (msg) => {
         const evt = JSON.parse(msg.data);

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { nextTry } from "@/components/again";
 import { useAgents } from "@/components/agents";
 import { toneOf, type Entry } from "@/components/hall/entry";
 import { useRecords } from "@/components/hall/records";
@@ -26,9 +27,10 @@ export default function LightPage() {
   useEffect(() => {
     let ws: WebSocket | undefined, retry: ReturnType<typeof setTimeout>, gone = false;
     const say = (s: string) => { clearTimeout(clear.current); setLine(s); clear.current = setTimeout(() => setLine(""), 9000); };
+    let failed = 0;
     const connect = () => {
       ws = new WebSocket(WS_URL);
-      ws.onopen = () => { setOnline(true); setNews((n) => n + 1); }; // whatever came while the line was down
+      ws.onopen = () => { failed = 0; setOnline(true); setNews((n) => n + 1); }; // whatever came while the line was down
       ws.onmessage = (m) => {
         try {
           const e = JSON.parse(m.data) as { stage: string; payload?: { title?: string; topic?: string } };
@@ -37,7 +39,7 @@ export default function LightPage() {
           if (e.stage === "INGESTED" || e.stage === "SORTED" || e.stage.startsWith("AUDIT_")) setNews((n) => n + 1);
         } catch { /* not one of ours */ }
       };
-      ws.onclose = () => { if (gone) return; setOnline(false); retry = setTimeout(connect, 2500); };
+      ws.onclose = () => { if (gone) return; setOnline(false); retry = setTimeout(connect, nextTry(failed++)); };
     };
     connect();
     return () => { gone = true; clearTimeout(retry); clearTimeout(clear.current); ws?.close(); };

@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type * as THREE from "three";
+import { nextTry } from "../again";
 import type { AgentInfo } from "../agents";
 import type { Agent } from "./HallCharacters";
 import { DOOR, RHYTHM, WING, type Catch } from "./mail";
@@ -112,13 +113,15 @@ export function useLive(ready: boolean, agents: AgentInfo[] | null) {
       return () => { timers.forEach(clearTimeout); clearTimeout(clear); filing.forEach(clearTimeout); running.forEach(clearTimeout); };
     }
 
+    let failed = 0;
     const connect = () => {
       ws = new WebSocket(WS_URL);
+      ws.onopen = () => { if (failed) setNews((n) => n + 1); failed = 0; }; // whatever came while the line was down
       ws.onmessage = (m) => { try { on(JSON.parse(m.data)); } catch { /* not one of ours */ } };
       ws.onclose = () => {
         [...running.keys()].forEach(finish); // we may miss the end of an audit while disconnected
         setStatus("");
-        if (!gone) retry = setTimeout(connect, 2500);
+        if (!gone) retry = setTimeout(connect, nextTry(failed++));
       };
     };
     connect();
