@@ -4,9 +4,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Covered, Down, get, post, type Money, type Settings } from "./api";
 import { Accounts, Keys } from "./Accounts";
 import { Overview, Reports } from "./Money";
+import { Holdings } from "./Stocks";
 import css from "./vault.module.css";
 
-const TABS = [["money", "Money"], ["reports", "Reports"], ["accounts", "Accounts"], ["settings", "Settings"]] as const;
+const TABS = [["money", "Money"], ["stocks", "Stocks"], ["reports", "Reports"], ["accounts", "Accounts"], ["settings", "Settings"]] as const;
 type Tab = (typeof TABS)[number][0];
 
 /** What lies behind the heavy door. It is loaded when the door is opened, and leaving throws away everything it had read. */
@@ -33,6 +34,7 @@ export default function Vault({ onLeave }: { onLeave: () => void }) {
             {!money || !settings ? !why && <p className={css.quiet}>Opening…</p>
               : tab === "settings" ? <Keys settings={settings} onSaid={setSaid} onChanged={read} />
               : tab === "accounts" ? <Accounts data={money} settings={settings} onSaid={setSaid} onChanged={read} onSettings={() => setTab("settings")} />
+              : tab === "stocks" ? <Holdings onSaid={setSaid} />
               : !money.connections.length ? <section className={css.wide}><h3>Nothing connected yet</h3><p>{settings.ready ? "Connect a bank to see your money here." : "Start by entering your Plaid keys."} <button type="button" className={css.main} onClick={() => setTab(settings.ready ? "accounts" : "settings")}>{settings.ready ? "Connect a bank" : "Go to Settings"}</button></p></section>
               : tab === "money" ? <Overview data={money} /> : <Reports data={money} onSaid={setSaid} />}
           </div>

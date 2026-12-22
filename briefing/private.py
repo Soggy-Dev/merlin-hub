@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 from urllib.parse import urlsplit
 
-from . import config, proof, sums, wording
+from . import config, proof, stocks, sums, wording
 from .bank import LIMIT, Banks, say
 from .net import BankError
 from .vault import Keys, Shelf, Vault
@@ -26,15 +26,16 @@ class Refusal(Exception):
 
 
 class Private:
-    def __init__(self, cfg: Dict[str, Any], ask=None):
+    def __init__(self, cfg: Dict[str, Any], ask=None, ask_prices=None):
         self.cfg = cfg
         password = cfg.get("backup_password")
         self.vault = Vault(config.path(cfg["vault"]), config.path(password) if password else None, [config.path(c) for c in cfg.get("vault_copies", [])])
         self.keys, self.home = Keys(self.vault), Shelf(self.vault, "home", NOTES)
         self.banks = {env: Banks(self.vault, self.keys, env, ask) for env in ("sandbox", "production")}
-        self.reading, self.told = threading.Lock(), ""
-        self.gets = {"settings": self.settings, "money": self.money, "report": self.report}
-        self.posts = {"key": self.key, "settings": self.change, "connect": self.connect, "read": self.read_now, "category": self.category, "prove": self.prove}
+        self.prices = stocks.Prices(self.vault, self.keys, ask_prices)
+        self.reading, self.told, self.pricing, self.seen = threading.Lock(), "", threading.Lock(), 0.0
+        self.gets = {"settings": self.settings, "money": self.money, "report": self.report, "stocks": self.stocks, "trend": self.trend}
+        self.posts = {"key": self.key, "settings": self.change, "connect": self.connect, "read": self.read_now, "category": self.category, "prove": self.prove, "watch": self.watch, "alerts": self.alerts}
 
     # ---------------------------------------------------------------- settings
 
@@ -159,3 +160,66 @@ class Private:
         if not sums.fix(self.bank.shelf, str(b.get("move")), str(b.get("category") or ""), b.get("always") is not False):
             raise Refusal("That charge or category doesn’t exist any more.")
         return {"said": "Saved. I’ll remember it."}
+
+    # ---------------------------------------------------------------- stocks
+
+    def rules(self) -> Dict[str, Any]:
+        return {**stocks.ALERTS, **(self.home.note("alerts") or {})}
+
+    def price_all(self) -> None:
+        """Fetches the prices that are due. More often while somebody looks at them."""
+        if not self.pricing.acquire(blocking=False):
+            return
+        try:
+            money = self.bank.shelf
+            self.prices.refresh(stocks.symbols(money, self.prices), time.time() - self.seen < 600)
+            stocks.alerts(money, self.prices, self.rules())
+        finally:
+            self.pricing.release()
+
+    def _soon(self) -> None:
+        self.seen = time.time()
+
+        def go():
+            try:
+                self.price_all()
+            except Exception as e:
+                print(f"[briefing] prices: {type(e).__name__}", flush=True)
+        if not self.pricing.locked():
+            threading.Thread(target=go, daemon=True).start()
+
+    def stocks(self, q: Dict[str, str]) -> Dict[str, Any]:
+        self._soon()
+        return {**stocks.overview(self.bank.shelf, self.prices, self.rules()), "env": self.bank.env, "reading": self.pricing.locked()}
+
+    def trend(self, q: Dict[str, str]) -> Dict[str, Any]:
+        span, symbol = q.get("span", "3m"), q.get("symbol", "").upper()
+        if span not in stocks.RANGES or symbol and symbol not in stocks.symbols(self.bank.shelf, self.prices):
+            raise Refusal("There is no such chart.")
+        return stocks.trend(self.prices, symbol, span) if symbol else stocks.performance(self.bank.shelf, self.prices, span)
+
+    def watch(self, b: Dict[str, Any]) -> Dict[str, Any]:
+        symbol = str(b.get("symbol") or "").strip().upper().lstrip("$")
+        if not stocks.SYMBOL.fullmatch(symbol):
+            raise Refusal("Enter a ticker symbol, such as the letters a stock trades under.")
+        with self.prices.shelf.open() as db:
+            if b.get("off"):
+                db.execute("DELETE FROM watch WHERE symbol=?", (symbol,))
+                return {"said": f"{symbol} is off your watchlist."}
+            if db.execute("SELECT COUNT(*) FROM watch").fetchone()[0] >= 40:
+                raise Refusal("The watchlist is full: forty is what the free price plans can keep up with.")
+            db.execute("INSERT OR IGNORE INTO watch VALUES (?,?)", (symbol, time.time()))
+        self._soon()
+        return {"said": f"{symbol} is on your watchlist."}
+
+    def alerts(self, b: Dict[str, Any]) -> Dict[str, Any]:
+        new = self.rules()
+        for name, value in b.items():
+            if name == "highs" and isinstance(value, bool):
+                new[name] = value
+            elif name in ("move", "earnings", "weight") and isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value <= (30 if name == "earnings" else 100):
+                new[name] = value
+            else:
+                raise Refusal("That alert can’t have this value. Zero turns it off.")
+        self.home.note("alerts", new)
+        return {"said": "Alerts saved."}

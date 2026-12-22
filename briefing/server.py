@@ -61,6 +61,7 @@ class Worker(threading.Thread):
             try:
                 if self.private:
                     self.private.read_all(brain=self.brain)
+                    self.private.price_all()
             except Exception as e:  # only its kind: what it says could hold something private
                 print(f"[briefing] private: {type(e).__name__}", flush=True)
             time.sleep(30)
