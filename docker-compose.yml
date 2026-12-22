@@ -4,10 +4,10 @@ services:
     container_name: merlin-postgres
     environment:
       POSTGRES_USER: merlin
-      POSTGRES_PASSWORD: CHANGE_ME
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
       POSTGRES_DB: merlin_hub
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"  # this computer only; the backend uses the internal network
     volumes:
       - pg_data:/var/lib/postgresql/data
     healthcheck:
@@ -20,11 +20,13 @@ services:
     build: ./backend
     container_name: merlin-backend
     ports:
-      - "8000:8000"
+      # This computer only (IPv4 and IPv6); the tunnel reaches the backend through mcp-gateway.
+      - "127.0.0.1:8000:8000"
+      - "[::1]:8000:8000"
     env_file:
       - .env
     environment:
-      - DATABASE_URL=postgresql://merlin:CHANGE_ME@postgres:5432/merlin_hub
+      - DATABASE_URL=postgresql://merlin:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/merlin_hub
       - UPLOAD_ROOT=/app/uploads
       - INBOX_ROOT=/app/inbox
       - HANDOFF_ROOT=/app/handoffs

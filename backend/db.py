@@ -7,7 +7,9 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy import Boolean, Column, DateTime, String, Text, create_engine, text
 from sqlalchemy.orm import declarative_base, sessionmaker
 
-DATABASE_URL = os.getenv("DATABASE_URL", "postgresql://merlin:CHANGE_ME@localhost:5432/merlin_hub")
+DATABASE_URL = os.getenv("DATABASE_URL", "")
+if not DATABASE_URL:
+    raise RuntimeError("DATABASE_URL is not set. docker-compose.yml builds it from POSTGRES_PASSWORD in .env.")
 
 engine = create_engine(DATABASE_URL, pool_pre_ping=True)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)

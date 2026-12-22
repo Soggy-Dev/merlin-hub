@@ -37,6 +37,7 @@ from unpacker import UPLOAD_ROOT, catalog, unpack_submission_files
 from watchers import poll_github_repos_loop, watch_inbox_loop
 
 INGEST_SECRET = os.getenv("MERLIN_INGEST_SECRET", "").strip()
+SAMPLE_INGEST_SECRET = "merlin-local-secret-change-me"  # the value in .env.example, so it is public
 ACTIVE_SOCKETS: Set[WebSocket] = set()
 
 
@@ -113,8 +114,18 @@ async def _start_processing(
     )
 
 
+def _refuse_sample_secret():
+    """Anyone can read the sample secret on GitHub, so running with it is the same as having none."""
+    if INGEST_SECRET == SAMPLE_INGEST_SECRET:
+        raise RuntimeError(
+            "MERLIN_INGEST_SECRET is still the sample value from .env.example. Put a long random value in .env "
+            "(openssl rand -hex 32), then run: docker compose up -d backend"
+        )
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    _refuse_sample_secret()
     init_db()
     backfill_artifacts(scan_upload_folder)
     inbox_task = asyncio.create_task(watch_inbox_loop(trigger_ingest))
