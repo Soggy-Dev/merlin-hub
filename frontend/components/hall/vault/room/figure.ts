@@ -37,8 +37,8 @@ export class Figure {
 
   static fits(root: THREE.Object3D) { let ok = false; root.traverse((o) => { if ((o as THREE.SkinnedMesh).isSkinnedMesh && o.parent && (o as THREE.SkinnedMesh).skeleton.getBoneByName("ForeBR")) ok = true; }); return ok; }
   constructor(root: THREE.Object3D) {
-    root.updateMatrixWorld(true); root.traverse((o) => { if ((o as THREE.SkinnedMesh).isSkinnedMesh) this.meshes.push(o as THREE.SkinnedMesh); });
-    const old = this.meshes[0].skeleton, bones = old.bones.map((o) => { const x = new THREE.Bone(); x.name = o.name; return x; }), at = old.bones.map((o) => o.getWorldPosition(V())), home = new THREE.Group(); let hand = "";
+    root.updateWorldMatrix(true, true); const own = root.matrixWorld.clone().invert(); root.traverse((o) => { if ((o as THREE.SkinnedMesh).isSkinnedMesh) this.meshes.push(o as THREE.SkinnedMesh); });
+    const old = this.meshes[0].skeleton, bones = old.bones.map((o) => { const x = new THREE.Bone(); x.name = o.name; return x; }), at = old.bones.map((o) => o.getWorldPosition(V()).applyMatrix4(own)), home = new THREE.Group(); let hand = "";
     root.traverse((o) => { if (o.userData.hand) hand = o.userData.hand as string; });
     old.bones.forEach((o, i) => { const up = old.bones.indexOf(o.parent as THREE.Bone); this.nodes.set(o.name, { bone: bones[i], off: at[i].clone(), up: null, p: at[i].clone(), q: Q() }); if (up < 0) home.add(bones[i]); });
     old.bones.forEach((o, i) => { const up = old.bones.indexOf(o.parent as THREE.Bone), me = this.nodes.get(o.name)!; if (up >= 0) { me.up = this.nodes.get(old.bones[up].name)!; bones[up].add(bones[i]); me.off.sub(at[up]); } bones[i].position.copy(me.off); });
@@ -93,7 +93,7 @@ export class Figure {
     if (!j) out.premultiply(twist.setFromAxisAngle(f === 4 ? Z : UP, s * all[f * 4])); return out;
   }
   /** Where the soft side of a fingertip is when the +x hand is bent like this, in the hand's own space. */
-  private pad(f: number, all: ArrayLike<number>, out: THREE.Vector3) {
+  pad(f: number, all: ArrayLike<number>, out: THREE.Vector3) {
     const ch = this.chains[f], q = q3.identity(); out.copy(ch[0]); for (let j = 0; j < 3; j++) { q.multiply(this.joint(f, j, all, 1, q1)); out.add(T.subVectors(ch[j + 1], ch[j]).applyQuaternion(q)); } return out.add(T.copy(this.close[f][2]).multiplyScalar(this.pads[f] * 0.92).applyQuaternion(q));
   }
   /** Bends the fingers until their tips lie where they should: `touch` gives a place for some of them, `loose` says how the others are held. */
@@ -101,9 +101,13 @@ export class Figure {
     const known = this.grips.get(name); if (known) return known; const f = new Float32Array(20); loose.forEach((v, i) => f.set(v, i * 4)); const goal = V(), p = V();
     for (const [k, off] of Object.entries(touch)) {
       const i = +k, thumb = i === 4, o = i * 4, start = f.slice(o, o + 4), lo = thumb ? [-0.2, -0.45, -0.35, -0.3] : [-0.3, -0.35, -0.2, -0.15], hi = thumb ? [1.25, 0.8, 0.9, 1.0] : [0.3, 1.45, 1.6, 1.0]; goal.set(...at).add(T.set(...off!));
-      const cost = () => this.pad(i, f, p).distanceToSquared(goal) * 1e4 + [0, 1, 2, 3].reduce((x, j) => x + 0.0035 * (f[o + j] - start[j]) ** 2, 0) + (thumb ? 0 : 0.02 * (f[o + 3] - 0.55 * f[o + 2]) ** 2); let now = cost();
-      for (let step = 0.25; step > 0.002; step *= 0.72) for (let again = 0; again < 5; again++) for (let j = 0; j < 4; j++) for (const way of [step, -step]) { const had = f[o + j]; f[o + j] = clamp(had + way, lo[j], hi[j]); const then = cost(); if (then < now) now = then; else f[o + j] = had; }
-      if (process.env.NODE_ENV !== "production" && this.pad(i, f, p).distanceTo(goal) > 0.004) console.info(`grip ${name}: finger ${i} is ${(p.distanceTo(goal) * 1000).toFixed(1)} mm off`);
+      const cost = () => this.pad(i, f, p).distanceToSquared(goal) * 1e4 + [0, 1, 2, 3].reduce((x, j) => x + 0.0035 * (f[o + j] - start[j]) ** 2, 0) + (thumb ? 0 : 0.02 * (f[o + 3] - 0.55 * f[o + 2]) ** 2); let least = Infinity; const found = start.slice();
+      for (const [x, y, w] of [[0, 0, 0], [0.4, -0.4, 0.6], [-0.4, 0.6, 0.4], [0.7, 0.3, -0.3], [0.2, 0.9, 0.9]]) { // from a few beginnings, because fingers can get stuck on the way
+        f[o] = clamp(start[0] + (thumb ? x : 0), lo[0], hi[0]); f[o + 1] = clamp(start[1] + y, lo[1], hi[1]); f[o + 2] = clamp(start[2] + w, lo[2], hi[2]); f[o + 3] = start[3]; let now = cost();
+        for (let step = 0.25; step > 0.002; step *= 0.72) for (let again = 0; again < 4; again++) for (let j = 0; j < 4; j++) for (const way of [step, -step]) { const had = f[o + j]; f[o + j] = clamp(had + way, lo[j], hi[j]); const then = cost(); if (then < now) now = then; else f[o + j] = had; }
+        if (now < least) { least = now; found.set(f.subarray(o, o + 4)); }
+      } f.set(found, o);
+      if (process.env.NODE_ENV !== "production" && this.pad(i, f, p).distanceTo(goal) > 0.004) console.info(`grip ${name}: finger ${i} is ${(p.distanceTo(goal) * 1000).toFixed(1)} mm off, ${p.sub(goal).toArray().map((x) => (x * 1000).toFixed(0))} at ${Array.from(f.subarray(o, o + 4)).map((x) => x.toFixed(2))}`);
     }
     const made = { f, at: new THREE.Vector3(...at) }; this.grips.set(name, made); return made;
   }

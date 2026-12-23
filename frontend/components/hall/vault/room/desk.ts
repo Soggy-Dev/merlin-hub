@@ -6,10 +6,10 @@ import { fireMean } from "../../stage";
 /** What the banker works with, on the counter before him. Everything is in his own space: he looks along +z, and the counter's top is at .80. No figure of the owner's is ever written here: the ledger holds strokes, not numbers. */
 export const TOP = 0.803;
 export const AT = {
-  book: new THREE.Vector3(0, TOP, 0.70), page: 0.0265, well: new THREE.Vector3(-0.285, TOP + 0.038, 0.665), stack: new THREE.Vector3(0.315, TOP, 0.565), purse: new THREE.Vector3(-0.345, TOP, 0.585),
-  scale: new THREE.Vector3(0.475, TOP, 0.665), arm: 0.112, stamp: new THREE.Vector3(0.268, TOP, 0.695), mark: new THREE.Vector3(0.095, TOP, 0.70),
+  book: new THREE.Vector3(0, TOP, 0.58), page: 0.0265, well: new THREE.Vector3(-0.285, TOP + 0.038, 0.545), stack: new THREE.Vector3(0.315, TOP, 0.445), purse: new THREE.Vector3(-0.345, TOP, 0.465),
+  scale: new THREE.Vector3(0.475, TOP, 0.545), arm: 0.112, stamp: new THREE.Vector3(0.268, TOP, 0.575), mark: new THREE.Vector3(0.095, TOP, 0.58),
 };
-export const COIN = { r: 0.021, h: 0.0066 }, PEN = 0.062, KNOB = 0.082; // from the nib to where the quill is held; from the stamp's foot to its knob
+export const COIN = { r: 0.021, h: 0.0066 }, PEN = 0.05, KNOB = 0.082; // from the nib to where the quill is held; from the stamp's foot to its knob
 const W = 0.19, H = 0.27, UP = new THREE.Vector3(0, 1, 0);
 /** Height of the page under a point: it rises a little towards its middle. */
 export const paper = (x: number) => AT.page + TOP + 0.0095 * Math.sin(Math.min(1, (Math.abs(x) / W) * 1.15) * Math.PI) - 0.002 * (Math.abs(x) / W);
@@ -50,13 +50,13 @@ export class Desk {
 
     // coins: a few stacks that stay, three that are counted, and one that is thrown
     const disc = new THREE.CylinderGeometry(COIN.r, COIN.r, COIN.h * 0.94, 28), heap = (x: number, z: number, n: number) => Array.from({ length: n }, (_, i) => disc.clone().translate(x + 0.0016 * Math.sin(i * 2.7 + x * 90), (i + 0.5) * COIN.h, z + 0.0016 * Math.cos(i * 3.9)));
-    const coin = mat("#f0c052", 0.32, 0.72, 1.9); coin.userData.lit.multiplyScalar(2.6); add(join([...heap(AT.stack.x, AT.stack.z, 5), ...heap(AT.purse.x, AT.purse.z, 7), ...heap(-0.405, 0.63, 12), ...heap(-0.35, 0.645, 4), ...heap(-0.455, 0.575, 6)]), coin).position.y = TOP; const silver = mat("#aab4c0", 0.28, 0.95, 1.6); add(join(heap(-0.40, 0.70, 5)), silver).position.y = TOP;
+    const coin = mat("#f0c052", 0.32, 0.72, 1.9); coin.userData.lit.multiplyScalar(2.6); add(join([...heap(AT.stack.x, AT.stack.z, 5), ...heap(AT.purse.x, AT.purse.z, 7), ...heap(-0.405, 0.51, 12), ...heap(-0.35, 0.525, 4), ...heap(-0.455, 0.455, 6)]), coin).position.y = TOP; const silver = mat("#aab4c0", 0.28, 0.95, 1.6); add(join(heap(-0.40, 0.58, 5)), silver).position.y = TOP;
     this.loose = [0, 1, 2].map(() => add(disc.clone(), coin)); this.coin = add(new THREE.CylinderGeometry(0.027, 0.027, 0.005, 32), coin); disc.dispose();
 
     // the scales: a pillar, a beam that swings, and two pans that hang straight whatever the beam does
     const s = new THREE.Group(), high = 0.285; s.position.copy(AT.scale); this.group.add(s); add(join([pole(0.05, 0.042, 0.012, 0, 0.006, 0, 32), pole(0.036, 0.012, 0.018, 0, 0.021, 0, 28), pole(0.0065, 0.0055, high - 0.03, 0, high / 2 + 0.01, 0, 16), new THREE.SphereGeometry(0.0125, 18, 12).translate(0, high + 0.018, 0)]), gold, s); this.beam.position.y = high; s.add(this.beam);
     add(join([new THREE.CylinderGeometry(0.0042, 0.0042, AT.arm * 2, 12).rotateZ(Math.PI / 2), ...[-1, 1].map((k) => new THREE.SphereGeometry(0.008, 14, 10).translate(k * AT.arm, 0, 0)), new THREE.ConeGeometry(0.004, 0.05, 10).rotateX(Math.PI).translate(0, -0.028, 0)]), gold, this.beam);
-    this.pans = [-1, 1].map(() => { const g = new THREE.Group(); s.add(g); const cords = [0, 1, 2].map((i) => { const a = (i * Math.PI * 2) / 3 + 0.5, from = new THREE.Vector3(), to = new THREE.Vector3(Math.cos(a) * 0.046, -0.145, Math.sin(a) * 0.046); return new THREE.TubeGeometry(new THREE.LineCurve3(from, to), 1, 0.0011, 5); }); add(join([...cords, new THREE.LatheGeometry([[0.001, -0.158], [0.022, -0.156], [0.04, -0.149], [0.048, -0.1425], [0.0465, -0.1415], [0.038, -0.147], [0.02, -0.1535], [0.001, -0.155]].map(([x, y]) => new THREE.Vector2(x, y)), 32)]), gold, g); return g; });
+    this.pans = [-1, 1].map(() => { const g = new THREE.Group(); s.add(g); const cords = [0, 1, 2].map((i) => { const a = (i * Math.PI * 2) / 3 + 1.21, from = new THREE.Vector3(), to = new THREE.Vector3(Math.cos(a) * 0.046, -0.145, Math.sin(a) * 0.046); return new THREE.TubeGeometry(new THREE.LineCurve3(from, to), 1, 0.0011, 5); }); add(join([...cords, new THREE.LatheGeometry([[0.001, -0.158], [0.022, -0.156], [0.04, -0.149], [0.048, -0.1425], [0.0465, -0.1415], [0.038, -0.147], [0.02, -0.1535], [0.001, -0.155]].map(([x, y]) => new THREE.Vector2(x, y)), 32)]), gold, g); return g; });
     add(join([pole(0.018, 0.0165, 0.026, 0, -0.1415, 0, 24), pole(0.006, 0.0045, 0.012, 0, -0.1225, 0, 12), new THREE.SphereGeometry(0.0065, 12, 8).translate(0, -0.115, 0)]), steel, this.pans[1]);
 
     // the stamp, and a scroll with a red seal that is only there when it is held up
