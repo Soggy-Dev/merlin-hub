@@ -1,4 +1,4 @@
-"""Models the vault's round door as the hall sees it: the wall it is set in, its stone and iron frame, the leaf, its hinges, bolts, gears and wheel.
+"""Models the vault's round door as the hall sees it: the wall it is set in, its stone and steel frame, the leaf flush in it, two hinges, eight bolts at its edge with a socket opposite each, and one wheel over a ring of gears.
 blender -b -P tools/blender/vault_door.py -- [light map size] [samples]
 Writes frontend/public/models/door.glb, and light_door.npy and door_wear.npy to BAKE_DIR for pack_textures.py. Bakes in the hall of hall.py, so its torches and moon fall on it.
 The door is modelled in its own metres: x to the right, y up from the middle of the opening, z out into the hall. The numbers are those of DOOR in frontend/components/hall/vault/safe.ts.
@@ -12,7 +12,7 @@ SIZE, SAMPLES = int(given[0]) if given else 1024, int(given[1]) if len(given) > 
 from mathutils import Matrix
 random.seed(11); old = set(bpy.data.objects); tau = 2 * math.pi
 MID, FACE, ACROSS = 1.3, 6.6, D * 0 + 9.8  # the middle of the opening, the wall's face, and how far down the hall
-STEP = -1.15  # the top of the step, in the door's own metres
+STEP = -1.245  # the top of the step, just under the lowest sockets; , in the door's own metres
 STEEL, DARK, GOLD = mat("steel", (.32, .34, .37), .4, 1), mat("dark", (.05, .055, .06), .5, 1), mat("gold", (.5, .33, .12), .4, 1)
 WORLD = Matrix(((0, 0, -1, FACE), (-1, 0, 0, ACROSS), (0, 1, 0, MID), (0, 0, 0, 1)))  # from the door's metres to the hall
 
@@ -72,12 +72,12 @@ def below(ob, y):
     bm.to_mesh(ob.data); bm.free(); return ob
 
 
-def gear(name, teeth, pitch, z0, z1, bore, m, spokes=0, turn=0.0):
-    """Teeth of trapezoid shape, their pitch circle at `pitch`."""
-    mod = 2 * pitch / teeth; out, inn = pitch + .85 * mod, pitch - 1.05 * mod; pts = []
+def gear(name, teeth, pitch, z0, z1, bore, m, spokes=0, turn=0.0, inside=False):
+    """Teeth of trapezoid shape, their pitch circle at `pitch`; the first tooth points along x. `inside`: a ring whose teeth point inward, `bore` is then its outer edge."""
+    mod = 2 * pitch / teeth; out, inn = (pitch - .85 * mod, pitch + 1.05 * mod) if inside else (pitch + .85 * mod, pitch - 1.05 * mod); pts = []
     for i in range(teeth):
         for r, f in ((inn, -.36), (inn, -.30), (out, -.13), (out, .13), (inn, .30)): a = turn + tau * (i + f) / teeth; pts.append((r * math.cos(a), r * math.sin(a)))
-    cu = bpy.data.curves.new(name, "CURVE"); cu.dimensions = "2D"; cu.fill_mode = "BOTH"; cu.extrude = (z1 - z0) / 2; loops = [pts, [(bore * math.cos(tau * i / 28), bore * math.sin(tau * i / 28)) for i in range(28)]]
+    cu = bpy.data.curves.new(name, "CURVE"); cu.dimensions = "2D"; cu.fill_mode = "BOTH"; cu.extrude = (z1 - z0) / 2; N = 128 if inside else 40; loops = [pts, [(bore * math.cos(tau * i / N), bore * math.sin(tau * i / N)) for i in range(N)]]
     for s in range(spokes):  # windows between the arms
         a0, a1 = tau * (s + .16) / spokes, tau * (s + .84) / spokes; r0, r1 = bore + .045, inn - .035; loops.append([(r1 * math.cos(a0 + (a1 - a0) * i / 9), r1 * math.sin(a0 + (a1 - a0) * i / 9)) for i in range(10)] + [(r0 * math.cos(a1 - (a1 - a0) * i / 5), r0 * math.sin(a1 - (a1 - a0) * i / 5)) for i in range(6)])
     for l in loops:
@@ -98,19 +98,20 @@ polar = lambda r, a: (r * math.cos(a), r * math.sin(a))
 
 # ---------- the frame: steel in stone ----------
 room = lambda: turned("room", [(0, .5), (1.143, .5), (1.143, -.0835), (1.183, -.0835), (1.183, -.1635), (1.218, -.1635), (1.325, -.275), (1.325, -.5), (0, -.5)], DARK, 160)  # where the leaf is: the arms of the hinges end at it, as the ring does
-RING = [(1.14, -.005), (1.14, .13), (1.165, .155), (1.20, .16), (1.215, .145), (1.235, .145), (1.25, .165), (1.335, .165), (1.35, .15), (1.40, .15), (1.40, -.27), (1.32, -.27), (1.215, -.163), (1.18, -.163), (1.18, -.083), (1.14, -.083)]  # the seat widens inward: the leaf turns out of it
+FRONT = .15  # the leaf's face and the frame's are one plane
+RING = [(1.14, -.083), (1.14, .142), (1.148, FRONT), (1.325, FRONT), (1.34, .172), (1.348, .178), (1.392, .178), (1.40, .17), (1.40, -.27), (1.32, -.27), (1.215, -.163), (1.18, -.163), (1.18, -.083)]  # the seat widens inward: the leaf turns out of it
 HY, HX, HZ = .74, -1.36, -.12  # the hinges: their height above and below the middle, and their axis
+AXIS = FRONT + .052  # how far out the bolts lie
 ring = turned("ring", RING, STEEL, 160)
-bores = [rod("bore", (*polar(1.05, a), .08), (*polar(1.285, a), .08), .058, DARK, 28, bevel=0) for a in ANGLES]
-slots = [slab("slot", (-1.47, s * HY - .11, -.5), (-.60, s * HY + .11, .5), DARK, 0) for s in (-1, 1)]
-below(cut(ring, bores + slots), STEP - .01); frame = [ring]
-for a in ANGLES:  # what each bolt slides into: a bushing let into the ring, and the dark at its end
-    for r0, r1, w, m in ((1.128, 1.15, .078, GOLD),):
-        b = turned("bush", [(.0565, 0), (w - .006, 0), (w, .006), (w, r1 - r0), (.0565, r1 - r0)], m, 28); b.data.transform(Matrix.Translation((*polar(r0, a), .08)) @ Matrix.Rotation(a, 4, "Z") @ Matrix.Rotation(math.pi / 2, 4, "Y")); frame.append(b)
-for i in range(40):  # rivets on the band
-    a = tau * (i + .5) / 40; x, y = polar(1.293, a)
-    if y > STEP + .05 and not (x < -.7 and abs(abs(y) - HY) < .22): frame.append(stud(x, y, .165, .017, GOLD))
-stone = []; N_ = 19; A0, A1 = -math.asin(1.15 / 1.5) - .0, math.pi + math.asin(1.15 / 1.5)
+slots = [slab("slot", (-1.53, s * HY - .115, -.5), (-.60, s * HY + .115, .5), DARK, 0) for s in (-1, 1)]
+below(cut(ring, slots), STEP - .01); frame = [ring]
+for a in ANGLES:  # what each bolt slides into: a socket on the frame, as high and as wide as the bolt's own housing on the leaf
+    x = [slab("socket", (1.152, -.078, FRONT - .02), (1.306, .078, FRONT + .108), STEEL, 0, a), rod("bore", (*polar(1.10, a), AXIS), (*polar(1.262, a), AXIS), .0535, DARK, 32, bevel=0)]; o = cut(x[0], x[1:]); b = o.modifiers.new("b", "BEVEL"); b.width = .014; b.segments = 3; b.limit_method = "ANGLE"; b.angle_limit = math.radians(50); b.harden_normals = True; frame.append(o)
+    b = turned("bush", [(.0535, 0), (.066, 0), (.070, .004), (.070, .012), (.0535, .012)], GOLD, 32); b.data.transform(Matrix.Translation((*polar(1.146, a), AXIS)) @ Matrix.Rotation(a, 4, "Z") @ Matrix.Rotation(math.pi / 2, 4, "Y")); frame.append(b)
+for i in range(36):  # one even row of rivets on the frame's bead
+    a = tau * (i + .5) / 36; x, y = polar(1.37, a)
+    if y > STEP + .05 and not (x < -.7 and abs(abs(y) - HY) < .24): frame.append(stud(x, y, .178, .0135, STEEL))
+stone = []; N_ = 19; A0, A1 = math.asin(STEP / 1.5), math.pi - math.asin(STEP / 1.5)
 for i in range(N_):  # the stones of the arch, standing on the step
     a0, a1 = A0 - .12 + (A1 - A0 + .24) * i / N_, A0 - .12 + (A1 - A0 + .24) * (i + 1) / N_; g = .0045; key = i == N_ // 2; r0, r1, z = 1.395, 1.70 if key else 1.66, .225 if key else .17 + random.uniform(-.008, .008); bm = bmesh.new(); n = 6
     lo = [[bm.verts.new((*polar(r, a0 + g / r + (a1 - a0 - 2 * g / r) * k / n), zz)) for k in range(n + 1)] for r, zz in ((r0, -.27), (r1, -.27), (r1, z), (r0, z))]
@@ -119,12 +120,8 @@ for i in range(N_):  # the stones of the arch, standing on the step
     bm.faces.new([l[0] for l in lo]); bm.faces.new([l[-1] for l in lo][::-1]); o = below(solid("voussoir", bm, TRIM), STEP - .02)
     if any(v.co.x < -.7 and abs(abs(v.co.y) - HY) < .25 for v in o.data.vertices): cut(o, slots)
     if len(o.data.polygons): b = o.modifiers.new("b", "BEVEL"); b.width = .013; b.segments = 3; b.limit_method = "ANGLE"; b.angle_limit = math.radians(40); b.harden_normals = True; stone.append(o)
-for a in (math.radians(d) for d in (20, 55, 125, 90 + 180, 160, 200, 340)):  # iron straps that hold the steel to the stone
-    x, y = polar(1.5, a)
-    if y < STEP + .15 or (x < 0 and abs(abs(y) - HY) < .34): continue
-    frame.append(slab("cramp", (1.355, -.05, .13), (1.635, .05, .195), DARK, .008, a)); [frame.extend(hexbolt(*polar(r, a), .195, .018, DARK)) for r in (1.42, 1.58)]
 # the wall, with a hole for all this
-bm = bmesh.new(); n = 72; H = 3.12 - MID; W = 1.9; r = 1.62; arc = [polar(r, t) for t in (A0 - .02 + (A1 - A0 + .04) * k / n for k in range(n + 1))]
+bm = bmesh.new(); n = 72; H = 3.12 - MID; W = 1.9; r = 1.62; AW = math.asin(1.27 / r); arc = [polar(r, t) for t in (-AW + (math.pi + 2 * AW) * k / n for k in range(n + 1))]
 def rim(x, y):  # from the hole straight out to the panel's edge
     k = min(W / max(abs(x), 1e-6), (H if y > 0 else MID) / max(abs(y), 1e-6)); return x * k, y * k
 inner = [bm.verts.new((x, y, 0)) for x, y in arc]; outer = [bm.verts.new((*rim(x, y), 0)) for x, y in arc]; deep = [bm.verts.new((x, y, -.3)) for x, y in arc]
@@ -138,7 +135,7 @@ for sx in (-1, 1):  # the upper corners
     for i in c: bm.faces.new((outer[i], outer[i + 1], bm.verts.new((sx * W, H, 0))))
 wall_ = cut(solid("panel", bm, WALL), slots)
 stone.append(wall_)
-stone += [cut(slab("step", (-1.78, -MID - .02, -.27), (1.78, STEP, .44), TRIM, .018, seg=3), [room()]), slab("tread", (-1.84, -MID - .02, .1), (1.84, -MID + .07, .74), TRIM, .016, seg=3)]
+stone += [cut(slab("step", (-1.78, -MID - .02, -.27), (1.78, STEP, .44), TRIM, .018, seg=3), [room()]), slab("tread", (-1.84, -MID - .02, .1), (1.84, -MID + .028, .74), TRIM, .016, seg=3)]
 # the beam runs into the piers as before, and over the door as a hood
 path = [(-1.92, 1.55)] + [polar(1.72, t) for t in (math.pi - math.asin(1.55 / 1.72) - (math.pi - 2 * math.asin(1.55 / 1.72)) * k / 22 for k in range(23))] + [(1.92, 1.55)]; bm = bmesh.new(); rows = []
 prof = [(-.09, -.1), (-.09, .15), (-.075, .185), (-.04, .20), (.04, .20), (.075, .185), (.09, .15), (.09, -.1)]
@@ -149,49 +146,36 @@ for p, q in zip(rows, rows[1:]):
     for k in range(len(prof)): bm.faces.new((p[k], p[(k + 1) % len(prof)], q[(k + 1) % len(prof)], q[k]))
 stone.append(solid("hood", bm, TRIM))
 
-# ---------- the hinges ----------
-fixed, moving = frame, []
+# ---------- the hinges: one block of steel on the frame, one on the leaf, and a pin through both ----------
+moving = []
 for s in (-1, 1):
     y = s * HY
-    for e in (-1, 1): frame.append(cut(slab("lug", (-1.56, y + e * .148 - .042, -.262), (-.60, y + e * .148 + .042, .215), DARK, .008, seg=2), [room()]))
-    frame.append(slab("cheek", (-1.565, y - .19, -.262), (-1.468, y + .19, .222), DARK, .014, seg=3)); frame.append(slab("plate", (-1.74, y - .15, .0), (-1.55, y + .15, .035), DARK, .01))
-    for bx, by in ((-1.68, -.09), (-1.68, .09)): frame += hexbolt(bx, y + by, .035, .024, DARK)
-    for by in (-.15, .15): frame += hexbolt(-1.08, y + by, .213, .017, DARK) + hexbolt(-1.2, y + by, .213, .017, DARK)
-    frame += [rod("pin", (HX, y - .245, HZ), (HX, y + .245, HZ), .036, STEEL, 24)] + [rod("knuckle", (HX, y + a_, HZ), (HX, y + b_, HZ), .092, STEEL, 32, bevel=.008) for a_, b_ in ((-.112, -.066), (.066, .112))]
-    for e in (-1, 1): frame.append(rod("cap", (HX, y + e * .188, HZ), (HX, y + e * .232, HZ), .062, GOLD, 28, bevel=.012))
-    moving += [rod("eye", (HX, y - .062, HZ), (HX, y + .062, HZ), .096, DARK, 32, bevel=.008), slab("arm", (HX + .02, y - .056, HZ - .05), (-.80, y + .056, .028), DARK, .012, seg=3)]
-    moving.append(slab("strap", (-.875, y - .078, -.004), (-.50, y + .078, .036), DARK, .012, seg=3))
-    for bx in (-.80, -.69, -.58): moving += hexbolt(bx, y, .036, .021, DARK)
+    for e in (-1, 1): frame.append(cut(slab("ear", (-1.53, y + e * .158 - .040, -.255), (-.60, y + e * .158 + .040, .198), STEEL, 0), [rod("bore", (0, 0, -.6), (0, 0, .6), 1.235, STEEL, 160, bevel=0)]))
+    frame.append(slab("back", (-1.655, y - .198, -.262), (-1.515, y + .198, .205), STEEL, .016, seg=3))
+    for by in (-.13, .13): frame += hexbolt(-1.585, y + by, .205, .02, DARK)
+    frame.append(rod("pin", (HX, y - .245, HZ), (HX, y + .245, HZ), .045, STEEL, 28))
+    for e in (-1, 1): frame.append(rod("cap", (HX, y + e * .196, HZ), (HX, y + e * .236, HZ), .085, GOLD, 32, bevel=.014))
+    moving += [rod("barrel", (HX, y - .108, HZ), (HX, y + .108, HZ), .135, STEEL, 48, bevel=.010), slab("arm", (HX + .02, y - .100, HZ - .07), (-.86, y + .100, FRONT + .012), STEEL, .014, seg=3), slab("strap", (-1.20, y - .100, FRONT - .02), (-.675, y + .100, FRONT + .042), STEEL, .014, seg=3)]
+    for bx, by in ((-.735, 0), (-.86, -.055), (-.86, .055)): moving += hexbolt(bx, y + by, FRONT + .042, .019, DARK)
 
 # ---------- the leaf ----------
-LEAF = [(0, -.28), (1.185, -.28), (1.20, -.265), (1.20, -.172), (1.193, -.165), (1.167, -.165), (1.16, -.158), (1.16, -.092), (1.153, -.085), (1.127, -.085), (1.12, -.078), (1.12, -.018), (1.102, 0), (.945, 0), (.935, -.014), (.918, -.014), (.908, 0), (.905, .02), (.898, .027), (.652, .027), (.64, .018), (.632, -.062), (.622, -.07), (.13, -.07), (0, -.07)]
-leaf = [turned("leaf", LEAF, STEEL, 160)] + moving
-leaf += [turned("trim", [(r - .009, .02), (r - .006, .034), (r + .006, .034), (r + .009, .02)], GOLD, 128) for r in (.892, .660)]
-for i in range(48):
-    a = tau * (i + .5) / 48; x, y = polar(1.025, a)
-    if not (x < -.45 and abs(abs(y) - HY) < .12) and min(abs((a - b + math.pi) % tau - math.pi) for b in ANGLES) > .08: leaf.append(stud(x, y, 0, .017, STEEL))
-for a in ANGLES:  # each bolt runs through a block with a collar at both ends
-    leaf += [slab("block", (.775, -.082, .015), (.965, .082, .105), DARK, .012, a, seg=3), rod("sleeve", (*polar(.768, a), .08), (*polar(.972, a), .08), .069, STEEL, 32, bevel=.006)]
-    leaf += [stud(*polar(math.hypot(r, w), a + math.atan2(w, r)), .105, .0115, GOLD) for r in (.80, .94) for w in (-.066, .066)]
-    c = (.409, -.115); cr, ca = math.hypot(*c), a + math.atan2(c[1], c[0]); leaf.append(rod("post", (*polar(cr, ca), -.075), (*polar(cr, ca), .104), .022, STEEL, 18))
-leaf += [turned("boss", [(0, .055), (.085, .055), (.095, .045), (.1, -.045), (.13, -.055), (.135, -.075), (0, -.075)], STEEL, 48)]
-for i in range(16): a = tau * i / 16 + .1; leaf.append(stud(*polar(.565, a), -.07, .0115, GOLD)) if min(abs((a - b + math.pi) % tau - math.pi) for b in ANGLES) > .1 else None
+NAME, WELL = (.70, .90), .64  # the band with his name, and the edge of the recess that the gears run in
+LEAF = [(0, -.28), (1.185, -.28), (1.20, -.265), (1.20, -.172), (1.193, -.165), (1.167, -.165), (1.16, -.158), (1.16, -.092), (1.153, -.085), (1.127, -.085), (1.12, -.078), (1.12, .142), (1.112, FRONT), (.935, FRONT), (.928, .143), (.916, .143), (.908, FRONT), (NAME[1], .158), (NAME[0], .158), (.692, FRONT), (.655, FRONT), (WELL, .137), (WELL, .02), (0, .02)]
+leaf = [turned("leaf", LEAF, STEEL, 160)] + moving + [turned("trim", [(r - .008, z), (r - .005, z + .011), (r + .005, z + .011), (r + .008, z)], GOLD, 144) for r, z in ((.922, .142), (.668, FRONT - .001))]
+for a in ANGLES: leaf += [slab("housing", (.955, -.078, FRONT - .02), (1.108, .078, FRONT + .108), STEEL, .014, a, seg=3)]
+SUN, PLANET, CROWN = 24, 15, 54; MOD = .0205; FAR = MOD * (SUN + PLANET) / 2  # teeth; (24 + 54) / 3 is whole, so three planets fit evenly
+leaf += [turned("boss", [(0, .034), (.10, .034), (.11, .026), (.11, .015), (0, .015)], STEEL, 48)]
+for k in range(3): x, y = polar(FAR, tau * k / 3 + math.pi / 2); leaf += [turned("seat", [(0, .034), (.05, .034), (.056, .028), (.056, .015), (0, .015)], STEEL, 32, (x, y, 0)), rod("axle", (x, y, .03), (x, y, .112), .024, STEEL, 24), turned("nut", [(0, .118), (.024, .116), (.034, .108), (.034, .098), (0, .098)], GOLD, 28, (x, y, 0))]
 
 # ---------- what moves on it ----------
-sun = [gear("sun", 40, .34, -.045, 0, .142, GOLD, 5), turned("collar", [(.12, -.05), (.185, -.05), (.185, .008), (.176, .014), (.12, .014)], STEEL, 48)]
-pinion = [gear("pinion", 10, .085, -.045, .094, .0235, STEEL)]
-bolt = [slab("rack", (.39, -.022, .052), (.78, .022, .098), STEEL, .003, seg=1), rod("bolt", (.755, 0, .08), (1.236, 0, .08), .051, STEEL, 32, bevel=.012), rod("ringed", (.752, 0, .08), (.766, 0, .08), .056, GOLD, 32)]
-p_ = tau * .085 / 10; bm = bmesh.new()  # the rack's teeth, as far apart as the gear's
-for i in range(int(.36 / p_)):
-    x = .405 + p_ * i; q = [bm.verts.new((x + dx, dy, z)) for z in (.054, .096) for dx, dy in ((-p_ * .3, -.021), (p_ * .3, -.021), (p_ * .14, -.043), (-p_ * .14, -.043))]
-    for f in ((0, 1, 2, 3), (7, 6, 5, 4), (0, 4, 5, 1), (1, 5, 6, 2), (2, 6, 7, 3), (3, 7, 4, 0)): bm.faces.new([q[k] for k in f])
-bolt.append(solid("teeth", bm, STEEL))
-wheel = []; bpy.ops.mesh.primitive_torus_add(major_radius=.275, minor_radius=.021, major_segments=72, minor_segments=14); o = bpy.context.object; bm = bmesh.new(); bm.from_mesh(o.data); bpy.data.objects.remove(o); wheel.append(solid("rim", bm, GOLD))
-wheel += [turned("hub", [(0, .062), (.028, .06), (.04, .046), (.045, .034), (.074, .03), (.084, .02), (.086, -.02), (.076, -.032), (.055, -.04), (.05, -.16), (0, -.16)], GOLD, 40)]
+sun = [gear("sun", SUN, MOD * SUN / 2, .042, .092, .06, GOLD, 6)]
+planet = [gear("planet", PLANET, MOD * PLANET / 2, .042, .092, .0255, STEEL, 5)]
+crown = [gear("crown", CROWN, MOD * CROWN / 2, .040, .094, .622, DARK, inside=True), turned("lip", [(.590, .093), (.592, .101), (.616, .101), (.618, .093)], GOLD, 128)]
+bolt = [rod("bolt", (1.090, 0, AXIS), (1.232, 0, AXIS), .050, STEEL, 36, bevel=.010)]
+wheel = []; bpy.ops.mesh.primitive_torus_add(major_radius=.43, minor_radius=.027, major_segments=112, minor_segments=20); o = bpy.context.object; bm = bmesh.new(); bm.from_mesh(o.data); bpy.data.objects.remove(o); wheel.append(solid("rim", bm, GOLD))
+wheel += [turned("hub", [(0, .066), (.032, .064), (.046, .05), (.052, .036), (.088, .031), (.098, .02), (.098, -.022), (.088, -.032), (.056, -.04), (.05, -.05), (.05, -.27), (0, -.27)], GOLD, 56)]
 for i in range(5):
-    a = tau * i / 5 + math.pi / 2; wheel += [rod("spoke", (*polar(.06, a), 0), (*polar(.27, a), 0), .0165, GOLD, 14, .0125), turned("ball", [(0, .023), (.012, .0205), (.02, .0115), (.023, 0), (.02, -.0115), (.012, -.0205), (0, -.023)], GOLD, 16, (*polar(.275, a), 0))]
-    wheel += [rod("grip", (*polar(.292, a), 0), (*polar(.40, a), 0), .0125, STEEL, 16, .0175), turned("knob", [(0, .0225), (.012, .02), (.0195, .0115), (.0225, 0), (.0195, -.0115), (.012, -.02), (0, -.0225)], GOLD, 16, (*polar(.405, a), 0))]
-    wheel += hexbolt(*polar(.062, a + tau / 10), .027, .0075, STEEL)
+    a = tau * i / 5 + math.pi / 2; wheel += [stud(*polar(.072, a + tau / 10), .029, .0085, STEEL), rod("spoke", (*polar(.07, a), 0), (*polar(.425, a), 0), .0215, GOLD, 20, .0165), rod("foot", (*polar(.385, a), 0), (*polar(.412, a), 0), .0225, GOLD, 20, .029, bevel=.003)]
 # ---------- the short passage behind it, wide enough for the leaf to stand in ----------
 drum = turned("drum", [(1.67, -.265), (1.74, -.265), (1.80, -.40), (2.02, -1.34), (2.02, -1.40), (2.10, -1.40), (2.10, -1.34), (1.90, -.4), (1.86, -.25), (1.67, -.25)], DARK, 96); below(drum, -MID + .02)
 hoops = [turned("hoop", [(r - .03, z), (r + .02, z), (r + .03, z - .06), (r - .025, z - .06)], GOLD, 96) for r, z in ((1.835, -.55), (1.905, -.85), (1.975, -1.15))]
@@ -200,7 +184,7 @@ drum = [drum, *hoops, slab("ground", (-1.7, -MID - .02, -1.4), (1.7, -MID + .02,
 for o in [o for o in bpy.data.objects if o.name.split(".")[0] in ("room", "bore", "slot")]: bpy.data.objects.remove(o)
 print("BUILT")
 
-pieces = {"Surround": join(stone, "Surround"), "Frame": join(frame + drum, "Frame"), "Leaf": join(leaf, "Leaf"), "Bolt": join(bolt, "Bolt"), "Sun": join(sun, "Sun"), "Pinion": join(pinion, "Pinion"), "Wheel": join(wheel, "Wheel")}
+pieces = {"Surround": join(stone, "Surround"), "Frame": join(frame + drum, "Frame"), "Leaf": join(leaf, "Leaf"), "Bolt": join(bolt, "Bolt"), "Sun": join(sun, "Sun"), "Planet": join(planet, "Planet"), "Crown": join(crown, "Crown"), "Wheel": join(wheel, "Wheel")}
 print("TRIS", {k: sum(len(p.vertices) - 2 for p in o.data.polygons) for k, o in pieces.items()})
 def clear(turns=(0, .01, .03, .06, .1, .15, .22, .32, .45, .6, .8, 1.0, 1.2, 1.36, 1.52)):
     """Turns the leaf through its whole way, bolts drawn, and reports every place where it would go through the frame or the stone. Only the hinge's own pin may."""
@@ -208,7 +192,7 @@ def clear(turns=(0, .01, .03, .06, .1, .15, .22, .32, .45, .6, .8, 1.0, 1.2, 1.3
     def tree(o, m=Matrix()): v = [m @ p.co for p in o.data.vertices]; return BVHTree.FromPolygons(v, [list(p.vertices) for p in o.data.polygons]), [sum((v[i] for i in p.vertices), Vector()) / len(p.vertices) for p in o.data.polygons]
     still = [tree(pieces[k]) for k in ("Frame", "Surround")]; axis = Matrix.Translation((HX, 0, HZ))
     for t in turns:
-        m = axis @ Matrix.Rotation(t, 4, "Y") @ axis.inverted(); parts = [("leaf", tree(pieces["Leaf"], m))] + [(f"bolt {i}", tree(pieces["Bolt"], m @ Matrix.Rotation(a, 4, "Z") @ Matrix.Translation((-.235, 0, 0)))) for i, a in enumerate(ANGLES)]
+        m = axis @ Matrix.Rotation(t, 4, "Y") @ axis.inverted(); parts = [("leaf", tree(pieces["Leaf"], m))] + [(f"bolt {i}", tree(pieces["Bolt"], m @ Matrix.Rotation(a, 4, "Z") @ Matrix.Translation((-.13, 0, 0)))) for i, a in enumerate(ANGLES)]
         for name, (b, at) in parts:
             hit = [(*at[i], *w[j]) for q, w in still for i, j in b.overlap(q) if min(math.hypot(c.x - HX, c.z - HZ) for c in (at[i], w[j])) > .1]
             if hit: print("CLIPS", name, "at", t, len(hit), sorted({tuple(round(c, 1) for c in h) for h in hit})[:9])
@@ -222,15 +206,31 @@ me = pieces["Surround"].data; uv = me.uv_layers["UVMap"].data; me.uv_layers.acti
 for p in me.polygons:  # mapped in the hall's metres, so the courses run on from the wall beside it
     n_ = [abs(c) for c in p.normal]; a, b = ((1, 2), (0, 2), (0, 1))[n_.index(max(n_))]; shift = 0 if me.materials[p.material_index] is WALL else 3.1 * me.color_attributes["tint"].data[p.vertices[0]].color[0]
     for li in p.loop_indices: c = me.vertices[me.loops[li].vertex_index].co; uv[li].uv = (c[a] + shift, c[b] + shift * .7)
+def mesh_at(turn=0.0):
+    """How far each gear is turned when the wheel is turned by `turn`, so that every tooth stands in a gap."""
+    u = [(tau * k / 3 + math.pi / 2, (tau * k / 3 + math.pi / 2 - turn) * SUN / tau) for k in range(3)]; p = [f + math.pi - (.5 - x) * tau / PLANET for f, x in u]
+    return p, u[0][0] - ((u[0][0] - p[0]) * PLANET / tau - .5) * tau / CROWN
 extra = []  # everything stands in its place while the shadows are baked
 def stand(o, m): c = o.copy(); col.objects.link(c); c.matrix_world = WORLD @ m @ WORLD.inverted(); extra.append(c)
-pieces["Bolt"].hide_render = pieces["Pinion"].hide_render = pieces["Wheel"].hide_render = True
-for a in ANGLES:
-    t = Matrix.Rotation(a, 4, "Z"); stand(pieces["Bolt"], t); stand(pieces["Pinion"], t @ Matrix.Translation((.409, -.115, 0)))
-stand(pieces["Wheel"], Matrix.Translation((0, 0, .2)))
+for k in ("Bolt", "Planet", "Crown", "Wheel"): pieces[k].hide_render = True
+for a in ANGLES: stand(pieces["Bolt"], Matrix.Rotation(a, 4, "Z"))
+at, crowned = mesh_at(); stand(pieces["Crown"], Matrix.Rotation(crowned, 4, "Z")); stand(pieces["Wheel"], Matrix.Translation((0, 0, .30)))
+for k in range(3): stand(pieces["Planet"], Matrix.Translation((*polar(FAR, tau * k / 3 + math.pi / 2), 0)) @ Matrix.Rotation(at[k], 4, "Z"))
 for c in extra: c.hide_render = False
 print("PLACED")
 
+if os.environ.get("LOOK"):  # pictures of the bare metal from three sides, in plain light, for checking the shape
+    sc.render.engine = "CYCLES"; sc.cycles.samples = 40; sc.render.resolution_x, sc.render.resolution_y = 1000, 900; sc.view_settings.view_transform = "AgX"; hide = [o for o in bpy.data.objects if o not in pieces.values() and o not in extra]
+    for o in hide: o.hide_render = True
+    c = bpy.data.objects.new("eye", bpy.data.cameras.new("eye")); col.objects.link(c); sc.camera = c; c.data.lens = 50
+    for p, e in (((-3, 3, 4), 500), ((3.5, 2, 3), 260), ((0, .5, -3), 120)): l = bpy.data.objects.new("l", bpy.data.lights.new("l", "AREA")); l.data.energy, l.data.size = e, 2.5; col.objects.link(l); l.location = WORLD @ Vector(p); l.rotation_euler = (WORLD @ Vector((0, 0, 0)) - l.location).to_track_quat("-Z", "Y").to_euler()
+    for m in (STEEL, DARK, GOLD): b = m.node_tree.nodes.get("Principled BSDF"); b.inputs["Metallic"].default_value = .9; b.inputs["Roughness"].default_value = .35
+    turn = [pieces[k] for k in ("Leaf", "Sun")] + extra; rest = {o: o.matrix_world.copy() for o in turn}; hinge = Matrix.Translation((HX, 0, HZ))
+    for name, eye, to, swing in (("front", (0, 0, 5.2), (0, 0, 0), 0), ("left", (-3.2, .6, 3.4), (-.2, 0, 0), 0), ("right", (3.2, .4, 3.2), (0, 0, 0), 0), ("hinge", (-2.0, 1.1, 1.7), (-1.15, .7, 0), 0), ("gears", (.35, -.25, 1.25), (0, 0, .05), 0), ("half", (.8, .5, 4.4), (0, 0, -.3), .76), ("open", (.8, .5, 4.4), (0, 0, -.3), 1.52)):
+        m = WORLD @ hinge @ Matrix.Rotation(swing, 4, "Y") @ hinge.inverted() @ WORLD.inverted()
+        for o in turn: o.matrix_world = m @ rest[o]
+        c.location = WORLD @ Vector(eye); c.rotation_euler = (WORLD @ Vector(to) - c.location).to_track_quat("-Z", "Y").to_euler(); sc.render.filepath = os.path.join(os.environ["LOOK"], name + ".png"); bpy.ops.render.render(write_still=True)
+    sys.exit()
 head, tail = src.split("# ---------- light maps ----------")[1].split("bake(furniture,"); exec(compile(head, "bake", "exec"))
 if os.environ.get("QUICK"): SAMPLES = 8; sc.cycles.samples = 8
 bake(pieces["Surround"], "light_door", SIZE, 1)
