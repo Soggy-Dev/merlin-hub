@@ -18,6 +18,7 @@ import { useSound } from "@/components/hall/sound";
 import { stop, useDaily, useHush, useVoice } from "@/components/hall/voice";
 import { BOARDS, boardFor, isBoard } from "@/components/hall/board";
 import { useDrone } from "@/components/hall/Drone";
+import { markOpened } from "@/components/hall/fresh";
 import { verdictOf, type Entry } from "@/components/hall/entry";
 import type { Act, Door } from "@/components/hall/Opening";
 import { useRecords } from "@/components/hall/records";
@@ -67,7 +68,7 @@ export default function HallPage() {
   const focus = layer !== "hall";
   const topics = useTopics(), [ask, setAsk] = useState("");
   const [open, setOpen] = useState<Open | null>(null), [there, setThere] = useState<string | null>(null); // a board being read, and the one the viewer has reached
-  const show = useCallback((to: Open | null) => { setOpen(to); setHotNode(null); setAgent(null); if (to) setCard(null); setThere((was) => (to && was === to.board ? was : null)); }, []);
+  const show = useCallback((to: Open | null) => { if (to?.entry) markOpened(to.entry); setOpen(to); setHotNode(null); setAgent(null); if (to) setCard(null); setThere((was) => (to && was === to.board ? was : null)); }, []);
   const shut = useCallback(() => show(null), [show]);
   const [vault, setVault] = useState(false), lock = useCallback(() => setVault(false), []);
   const [bell, setBell] = useState(false), unbell = useCallback(() => setBell(false), []), { speaking } = useVoice(); useHush();

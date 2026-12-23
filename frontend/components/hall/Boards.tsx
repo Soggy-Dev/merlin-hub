@@ -9,6 +9,7 @@ import { ago, toneOf, type Entry } from "./entry";
 import { useFrames } from "./BoardFrame";
 import { BOARDS, facing, onGreat, waits, type BoardId } from "./board";
 import { chartOf, pretty } from "./figure";
+import { isNew, useOpened } from "./fresh";
 import { now, type Live } from "./live";
 import Shader from "./Shader";
 import { CHALK_FRAG, GLASS_VERT } from "./shaders";
@@ -23,13 +24,16 @@ import { HOME } from "./view";
 const SIZE = 50, W = 1024, H = 720, INK: Ink = CHALK, DIM = "#cdbfa2";
 
 /* ---------- what is written on them: only what the records say ---------- */
-interface Page { key: string; draw: (p: Pen) => void }
+interface Page { key: string; fresh?: boolean; draw: (p: Pen) => void }
 /** The largest size at which this fits, over two lines if it has to: nothing is ever cut off. */
 const fitted = (p: Pen, s: string, size: number, wide: number, lines = 2, weight = 500) => { let z = size; while (z > 26 && p.wrap(s, z, wide, 99, weight).length > lines) z -= 2; return { z, lines: p.wrap(s, z, wide, 99, weight) }; };
-function heading(p: Pen, s: string, note?: string) {
+const NEW = "#9fd0ff";
+/** A small mark beside an entry that has not been opened yet. Returns how wide it is. */
+function newMark(p: Pen, x: number, y: number, size: number) { const w = p.width("New", size, 600), h = size * 0.98; p.stroke([[x, y - h * 0.80], [x + w + 22, y - h * 0.80], [x + w + 22, y + h * 0.28], [x, y + h * 0.28], [x, y - h * 0.80]], NEW, 2.5, 0.3); p.text("New", x + 11, y, size, NEW, "left", 600); return w + 22; }
+function heading(p: Pen, s: string, note?: string, fresh = false) {
   const f = fitted(p, s, 80, W - 100, 1, 600); let y = 34 + f.z * 0.78;
   f.lines.forEach((l, i) => { p.text(l, 50, y + i * f.z, f.z, "#ffdf9f", "left", 600); }); y += (f.lines.length - 1) * f.z;
-  if (note) { p.text(note, 50, y + 52, 42, DIM); y += 52; }
+  if (note) { const x = fresh ? 50 + newMark(p, 52, y + 52, 36) + 20 : 50; p.text(note, x, y + 52, 42, DIM); y += 52; }
   p.stroke([[54, y + 20], [W - 54, y + 20]], INK.line, 2.5, 0.4);
   return y + 20;
 }
@@ -64,17 +68,18 @@ function stars(p: Pen) {
   }
 }
 
-function pagesOf(all: Entry[], agents: AgentInfo[] | null): Record<BoardId, Page[]> {
+function pagesOf(all: Entry[], agents: AgentInfo[] | null, seen: ReadonlySet<string>): Record<BoardId, Page[]> {
   const who = (e: Entry) => nameIn(agents, e.source_agent).replace(/^./, (c) => c.toUpperCase()), name = (e: Entry) => e.short_title || e.title;
-  const waiting = inOrder(all.filter(waits)), results: Page[] = [];
+  const newest = (l: Entry[]) => [...l.filter((e) => isNew(e, seen)), ...l.filter((e) => !isNew(e, seen))]; // new entries first, otherwise in the order they had
+  const waiting = newest(inOrder(all.filter(waits))), results: Page[] = [];
   // The newest real results, with the figures that came with them.
-  for (const e of all) {
+  for (const e of newest(all)) {
     if (results.length === 4) break;
     if (e.rating !== "result" && !e.plotly_chart) continue;
-    const f = chartOf(e), nums = e.metrics.filter((m) => typeof m.value === "number" && Number.isFinite(m.value) && m.label), note = `${who(e)}, ${ago(e.created_at)}, ${toneOf(e).say.toLowerCase()}`;
-    if (f) results.push({ key: `f${e.id}${e.audit_status}`, draw: (p) => { const y = heading(p, name(e), note); sketchFigure(p, f.panels.slice(0, 2), { x: 54, y: y + 24, w: W - 108, h: H - y - 54 }, INK, 38); } });
-    else if (nums.length) results.push({ key: `m${e.id}${e.audit_status}`, draw: (p) => {
-      const y0 = heading(p, name(e), note), four = nums.slice(0, 4), one = four.length === 1, wide = one ? W - 108 : 430;
+    const f = chartOf(e), nums = e.metrics.filter((m) => typeof m.value === "number" && Number.isFinite(m.value) && m.label), note = `${who(e)}, ${ago(e.created_at)}, ${toneOf(e).say.toLowerCase()}`, fresh = isNew(e, seen);
+    if (f) results.push({ key: `f${e.id}${e.audit_status}${fresh}`, fresh, draw: (p) => { const y = heading(p, name(e), note, fresh); sketchFigure(p, f.panels.slice(0, 2), { x: 54, y: y + 24, w: W - 108, h: H - y - 54 }, INK, 38); } });
+    else if (nums.length) results.push({ key: `m${e.id}${e.audit_status}${fresh}`, fresh, draw: (p) => {
+      const y0 = heading(p, name(e), note, fresh), four = nums.slice(0, 4), one = four.length === 1, wide = one ? W - 108 : 430;
       four.forEach((m, i) => {
         const x = 54 + (i % 2) * 480, y = y0 + 118 + Math.floor(i / 2) * 250, big = one ? 150 : 104, tight = /^(%|°)$/.test(m.unit ?? ""), n = `${pretty(m.value)}${tight ? m.unit : ""}`, w = p.width(n, big, 600);
         p.text(n, x, y + (one ? 40 : 0), big, "#ffd27a", "left", 600); if (m.unit && !tight) p.text(m.unit, x + w + 14, y + (one ? 40 : 0), w + p.width(m.unit, 44) + 14 > wide ? 30 : 44, INK.text);
@@ -83,15 +88,15 @@ function pagesOf(all: Entry[], agents: AgentInfo[] | null): Record<BoardId, Page
     } });
   }
   if (!results.length) results.push({ key: "none", draw: (p) => { const y = heading(p, "No results yet"); p.text("Entries with measured results appear here.", 54, y + 70, 44, DIM); } });
-  const few = waiting.slice(0, 4), more = waiting.length - few.length;
-  const needs: Page = { key: `n${waiting.length}${few.map((e) => e.id + e.audit_status + name(e))}`, draw: (p) => {
-    const y0 = heading(p, "Needs you", waiting.length ? `${waiting.length === 1 ? "1 entry waits" : `${waiting.length} entries wait`} for you${more > 0 ? `, the first ${few.length} here` : ""}` : undefined);
+  // Four to a page; the pages take turns like the results do.
+  const needs = Array.from({ length: Math.max(1, Math.ceil(waiting.length / 4)) }, (_, n): Page => { const few = waiting.slice(n * 4, n * 4 + 4), of = Math.ceil(waiting.length / 4); return { key: `n${n}/${waiting.length}${few.map((e) => e.id + e.audit_status + name(e) + isNew(e, seen))}`, fresh: few.some((e) => isNew(e, seen)), draw: (p) => {
+    const y0 = heading(p, "Needs you", waiting.length ? `${waiting.length === 1 ? "1 entry waits" : `${waiting.length} entries wait`} for you${of > 1 ? `, page ${n + 1} of ${of}` : ""}` : undefined);
     if (!few.length) { p.text("Nothing waits for you.", 54, y0 + 80, SIZE, INK.text); return; }
     const pitch = Math.min(140, (H - y0 - 30) / few.length);
-    few.forEach((e, i) => { const y = y0 + 70 + i * pitch, red = toneOf(e).tone === "red", f = fitted(p, name(e), 58, W - 170, 1); p.ring(76, y - 14, 10, red ? "#e8837a" : INK.series[0], 4, red ? "#e8837a" : undefined); p.text(f.lines.join(" "), 108, y, f.z, INK.text); p.text(`${who(e)}, ${ago(e.created_at)}${red ? ", problem found" : ""}`, 108, y + 45, 40, DIM); });
-  } };
+    few.forEach((e, i) => { const y = y0 + 70 + i * pitch, red = toneOf(e).tone === "red", f = fitted(p, name(e), 58, W - 170, 1); p.ring(76, y - 14, 10, red ? "#e8837a" : INK.series[0], 4, red ? "#e8837a" : undefined); p.text(f.lines.join(" "), 108, y, f.z, INK.text); const x = isNew(e, seen) ? 108 + newMark(p, 110, y + 45, 34) + 18 : 108; p.text(`${who(e)}, ${ago(e.created_at)}${red ? ", problem found" : ""}`, x, y + 45, 40, DIM); });
+  } }; });
   const great: Page = { key: all.some(onGreat) ? "stars" : "stars only", draw: stars }; // what is on it is written when the viewer comes
-  return { results, needs: [needs], great: [great] };
+  return { results, needs, great: [great] };
 }
 
 /* ---------- Gemma, who writes them ---------- */
@@ -131,7 +136,15 @@ export default function Boards({ look, records, agents, live, still, hot, readin
   const frames = useFrames(BOARDS.map((b) => ({ w: b.width, h: b.height, floor: -b.pos[1], great: b.id === "great" })));
   const font = useRef("serif"), panels = useRef(new Map<string, THREE.Mesh>());
   useEffect(() => { font.current = getComputedStyle(document.querySelector("main")!).getPropertyValue("--font-hand") || "serif"; }, []);
-  useEffect(() => { if (!records) return; const p = pagesOf(records, agents); for (const [id, d] of desks) { d.pages = p[id as BoardId]; if (d.at >= d.pages.length) d.at = 0; } }, [records, agents, desks]);
+  const seen = useOpened();
+  useEffect(() => {
+    if (!records) return;
+    const p = pagesOf(records, agents, seen);
+    for (const [id, d] of desks) {
+      const had = new Set(d.pages.map((x) => x.key)); d.pages = p[id as BoardId]; if (d.at >= d.pages.length) d.at = 0;
+      const come = had.size ? d.pages.findIndex((x) => x.fresh && !had.has(x.key)) : -1; if (come >= 0) { d.at = come; d.since = now(); } // what has just come in is shown next
+    }
+  }, [records, agents, desks, seen]);
 
   const { root, part, mats, hands, page, headAt } = useMemo(() => {
     const root = look === BLANK ? blank(gltf.scene) : gltf.scene, part: Record<string, THREE.Object3D> = {}, mats: Record<string, THREE.MeshStandardMaterial> = {};
@@ -156,7 +169,9 @@ export default function Boards({ look, records, agents, live, still, hot, readin
     if (STAGE.boards.value > 0 && far.pages.length && far.shown !== far.pages[0].key) { far.shown = far.pages[0].key; far.ctx.clearRect(0, 0, W, H); const pen = new Pen(far.ctx, font.current); far.pages[0].draw(pen); pen.draw(far.ctx, 1); far.tex.needsUpdate = true; }
     if (!busy && STAGE.boards.value > 0.9 && !L.sorting && v.sort < 0.02 && !L.hands && now() - v.sorted > 1.2) for (const [id, d] of desks) {
       if (id === "great" || !d.pages.length) continue;
-      const page = d.pages[d.at], stale = d.shown !== "" && !d.pages.some((p) => p.key === d.shown), due = !still && d.pages.length > 1 && now() - d.since > 34 + 9 * [...desks.keys()].indexOf(id) && reading !== id;
+      const held = hot === "results" || hot === "needs", rest = 34 + 9 * [...desks.keys()].indexOf(id); // nothing changes under the pointer
+      if (held && d.shown) { d.since = Math.max(d.since, now() - rest + 4); continue; }
+      const page = d.pages[d.at], stale = d.shown !== "" && !d.pages.some((p) => p.key === d.shown), due = !still && d.pages.length > 1 && now() - d.since > rest && reading !== id;
       if (d.shown === page.key && !due && !stale) continue;
       if (due) d.at = (d.at + 1) % d.pages.length; else if (stale) d.at = 0;
       const next = d.pages[d.at];

@@ -3,6 +3,7 @@
 import { useFrame, useLoader, useThree } from "@react-three/fiber";
 import { useMemo, useRef } from "react";
 import * as THREE from "three";
+import { MOON_GLSL } from "./moon";
 import Shader from "./Shader";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import FLAMES from "./flames.json";
@@ -92,13 +93,14 @@ const FIRELIGHT = /* glsl */ `
     float l=mix(torch(i*2.0),torch(i*2.0+2.0),f), r=mix(torch(i*2.0+1.0),torch(i*2.0+3.0),f);
     float v=mix(l,r,smoothstep(-2.5,2.5,vHall.x)); float warm=clamp((c.r-c.b)/max(c.r,0.001),0.0,1.0)*(0.35+0.65*smoothstep(1.0,5.0,abs(vHall.x)));
     float have=mix(mix(lit(i*2.0),lit(i*2.0+2.0),f),mix(lit(i*2.0+1.0),lit(i*2.0+3.0),f),smoothstep(-2.5,2.5,vHall.x)); // before its torches are lit, a bay has only the moon
+    c=mix(c,vec3(dot(c,vec3(0.30,0.50,0.20))),0.20*clamp((c.r-c.b)/max(c.r,0.001),0.0,1.0)); // a little less orange than it was baked
     return c*mix(1.0,v,warm)*mix(1.0,have,clamp((c.r-c.b)/max(c.r,0.001)*1.8+0.15,0.0,1.0))*uHall; }`;
 function warm(m: THREE.MeshStandardMaterial, polished: boolean) {
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, FIRE, POOLS);
     sh.vertexShader = "varying vec3 vHall;\n" + sh.vertexShader.replace("#include <begin_vertex>", "#include <begin_vertex>\n vHall=(modelMatrix*vec4(position,1.0)).xyz;");
-    sh.fragmentShader = `${FIRELIGHT}\n${POOL_GLSL}\nuniform float uOrbGlow;\n` + sh.fragmentShader
-      .replace("#include <lights_fragment_maps>", THREE.ShaderChunk.lights_fragment_maps.replace("irradiance += lightMapIrradiance;", "irradiance += firelight(lightMapIrradiance); if(vHall.z<-14.0){ vec3 none; irradiance += 4.6*uHall*pools(vHall,inverseTransformDirection(normal,viewMatrix),vec3(0.0),0.0,none); }"));
+    sh.fragmentShader = `${FIRELIGHT}\n${MOON_GLSL}\n${POOL_GLSL}\nuniform float uOrbGlow;\n` + sh.fragmentShader
+      .replace("#include <lights_fragment_maps>", THREE.ShaderChunk.lights_fragment_maps.replace("irradiance += lightMapIrradiance;", "irradiance += firelight(lightMapIrradiance); { vec3 up=inverseTransformDirection(normal,viewMatrix); irradiance += uHall*(vec3(0.24,0.52,1.30)*74.0*moonAt(vHall)*max(dot(up,TO_MOON),0.0)+vec3(0.42,0.64,1.25)*(0.6+0.4*up.y)); } if(vHall.z<-14.0){ vec3 none; irradiance += 4.6*uHall*pools(vHall,inverseTransformDirection(normal,viewMatrix),vec3(0.0),0.0,none); }"));
     if (polished) sh.fragmentShader = sh.fragmentShader.replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
       { // the orb mirrored in the waxed top, drawn out towards the viewer as a glossy surface does
         vec3 up=normalize(mix(vec3(0.0,1.0,0.0),inverseTransformDirection(normal,viewMatrix),0.42)), eye=normalize(vHall-cameraPosition), ray=reflect(eye,up);

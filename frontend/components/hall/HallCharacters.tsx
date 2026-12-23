@@ -263,7 +263,10 @@ function appear(m: THREE.MeshStandardMaterial, awake: { value: number }) {
       .replace("#include <clipping_planes_fragment>", `#include <clipping_planes_fragment>
         float left_ = 9.0;
         if (uAwake < 1.0) { left_ = uAwake * 1.34 - 0.03 - (vRise.y * 0.40 + riseNoise(vRise * 13.0) * 0.16); if (left_ < 0.0) discard; }`)
-      .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\n totalEmissiveRadiance += vec3(1.0, 0.50, 0.16) * smoothstep(0.075, 0.0, left_) * 2.6;");
+      .replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
+        totalEmissiveRadiance += vec3(1.0, 0.50, 0.16) * smoothstep(0.075, 0.0, left_) * 2.6;
+        { vec3 out_ = inverseTransformDirection(normal, viewMatrix); float edge_ = 1.0 - saturate(dot(normalize(vViewPosition), normal)); // the moon from the left, and a soft rim from behind
+          totalEmissiveRadiance += vec3(0.42, 0.60, 1.0) * (diffuseColor.rgb * 0.20 * max(dot(out_, vec3(-0.838, 0.525, 0.150)), 0.0) + 0.16 * edge_ * edge_ * edge_ * smoothstep(-0.1, 0.9, dot(out_, vec3(-0.62, 0.55, -0.56)))) * min(uAwake, 1.0); }`);
   };
   m.customProgramCacheKey = () => `${key.call(m)}-appears`;
 }

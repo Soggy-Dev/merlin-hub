@@ -236,7 +236,7 @@ function HallScene(props: {
       aria-hidden
     >
       <color attach="background" args={["#060404"]} />
-      <fogExp2 attach="fog" args={["#1c100a", 0.016]} />
+      <fogExp2 attach="fog" args={["#15100f", 0.016]} />
       <Viewer focus={props.focus} closeUp={props.closeUp} still={still} passage={passage} eye={eye} labels={props.labels} onThere={props.onThere} />
       <Setup />
       <Lights live={live} still={still} />
