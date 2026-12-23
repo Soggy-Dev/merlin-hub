@@ -99,7 +99,7 @@ MIT Licensed. See [CONTRIBUTING.md](CONTRIBUTING.md) to help expand parsers, con
 
 ## The hall
 
-- `/hall?opening` plays the long opening again, `/hall?rehearse` (or `?rehearse=GEMINI`) plays the arrival of a letter; `&letters=3` sends several in a row. Nothing is saved.
+- `/hall?opening` plays the long opening again, `/hall?rehearse` (or `?rehearse=GEMINI`) plays the arrival of a letter; `&letters=3` sends several in a row. `&audit=40` makes the audit last 40 seconds: while Merlin reads, everyone at the table works, each with their own tools. Nothing is saved.
 - Two boards behind the council show the newest results and what needs you. The Great Board on the back wall holds simulations, trends, calculations and whatever you move there. Click a board, or any entry, and the viewer goes to it; Esc goes back. An entry opens with a short summary and what you need to do; the original text is folded away underneath. While nobody reads it, the Great Board shows a chart of the northern sky.
 - Archive and Delete burn the entry's scroll at once and offer Undo for eight seconds (Ctrl+Z works too). Nothing asks for confirmation except deleting for good, on the dashboard.
 - The far end is Merlin's workshop. Its light is worked out in its own paint (`pools.ts`), not by lamps, so it costs little.
@@ -150,6 +150,8 @@ Only on the dashboard, never through a connector. Deleted entries leave the hall
 ## The vault: your money
 
 The steel door with the brass wheel, in the arch on the right wall, opens the vault. It shows balances, card debt, bills, subscriptions, every transaction, and reports by day, week and month. It only reads: the program has no way to ask Plaid for a transfer, and no trading.
+
+Behind the door is a round room. Every chart hangs on one curved wall: click a piece to go up to it and see the details, and Escape to step back. A banker keeps the ledger behind the counter, points at what you open, and says which bill is due or which bank needs a new sign-in, never an amount. **Hide amounts** covers every figure, and the room is locked and cleared when you leave. If it can't be drawn, the same figures open as a plain page.
 
 - **Keys** go into the vault's Settings, never into a file or a chat: the Plaid client ID with its Sandbox and Production secrets, and free Finnhub and Tiingo keys. Practice (Sandbox) and real accounts are kept in separate files.
 - **Connecting** happens in a window of its own, with nothing else in it. A Plaid Trial has ten real connections and removing one doesn't give it back, so a broken one is repaired, and accounts that are already connected are recognised before one is used up.
@@ -202,7 +204,7 @@ It needs `pip install icalendar recurring-ical-events` in `local/briefenv`. Test
 
 ## Making a character
 
-Every agent starts as the same blank figure, so that everyone can make their own. Put `<agent id in small letters>.glb` in `frontend/public/models/mine/` and reload the page. That folder is ignored by Git. `gemma.glb` is Gemma, who writes the boards.
+Every agent starts as the same blank figure, so that everyone can make their own. Put `<agent id in small letters>.glb` in `frontend/public/models/mine/` and reload the page. That folder is ignored by Git. `gemma.glb` is Gemma, who writes the boards. `banker.glb` is the banker in the vault.
 
 - Shape: metres, facing +Z, origin on the floor under the chair. The seat is at 0.60, the table top at 0.80 with its edge at z = 0.55. Draco compression is fine; keep it under about 100,000 triangles.
 - Named parts, each with its origin at the joint. `Body` is required. `Head`, `Eyes`, `ArmL` and `ArmR` move if they are there. A full figure adds `Chest`, `Mark`, `ForeL`, `ForeR`, `HandL` and `HandR`, and may hold a `Scythe`, `Staff` or `Flag`. A hand whose object carries `fingers` (the joints of each finger) can move and grip; `joints()` in `tools/blender/characters.py` writes them. Without it the hand stays stiff.
