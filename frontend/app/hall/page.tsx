@@ -27,11 +27,13 @@ import { now } from "@/components/hall/live";
 import { useSteady } from "@/components/steady";
 import { useConnectorDown } from "@/components/hall/connector";
 import { Board } from "@/components/hall/vault/Board";
+import { forget, roomFits, SAFE, type Way } from "@/components/hall/vault/safe";
 import { useRoom } from "./room";
 import styles from "./hall.module.css";
 
 const HallScene = dynamic(() => import("@/components/hall/HallScene"), { ssr: false });
 const Vault = dynamic(() => import("@/components/hall/vault/Vault"), { ssr: false }); // fetched when its door is opened, not before
+const Room = dynamic(() => import("@/components/hall/vault/room/Room"), { ssr: false });
 const Butler = dynamic(() => import("@/components/hall/Butler"), { ssr: false });
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 const NONE: Entry[] = [];
@@ -70,7 +72,15 @@ export default function HallPage() {
   const [open, setOpen] = useState<Open | null>(null), [there, setThere] = useState<string | null>(null); // a board being read, and the one the viewer has reached
   const show = useCallback((to: Open | null) => { if (to?.entry) markOpened(to.entry); setOpen(to); setHotNode(null); setAgent(null); if (to) setCard(null); setThere((was) => (to && was === to.board ? was : null)); }, []);
   const shut = useCallback(() => show(null), [show]);
-  const [vault, setVault] = useState(false), lock = useCallback(() => setVault(false), []);
+  // The vault: its round door and the room behind it, or the flat page where the room can't be.
+  const [vault, setVault] = useState<Way>("shut"), [flat, setFlat] = useState(false), beyondDoor = vault !== "shut";
+  const lock = useCallback(() => { setFlat(false); setVault((v) => (v === "shut" ? v : "leaving")); }, []), unlock = useCallback(() => { if (roomFits(window.innerWidth, window.innerHeight)) setVault("opening"); else setFlat(true); }, []);
+  const onInside = useCallback(() => setVault("inside"), []), onShut = useCallback(() => { forget(); setVault("shut"); }, []), plain = useCallback(() => { setFlat(true); setVault((v) => (v === "shut" ? v : "leaving")); }, []);
+  useEffect(() => {
+    if (vault !== "opening" && vault !== "leaving") return;
+    const skip = (e: Event) => { if (e instanceof KeyboardEvent && e.key !== "Escape") return; e.preventDefault(); SAFE.skip = true; }, soon = setTimeout(() => { window.addEventListener("pointerdown", skip); window.addEventListener("keydown", skip, true); }, 150);
+    return () => { clearTimeout(soon); window.removeEventListener("pointerdown", skip); window.removeEventListener("keydown", skip, true); };
+  }, [vault]);
   const [bell, setBell] = useState(false), unbell = useCallback(() => setBell(false), []), { speaking } = useVoice(); useHush();
   const buttons = useRef(new Map<string, HTMLElement>());
   const nodeButton = useCallback((id: string) => buttons.current.get(id), []);
@@ -110,10 +120,10 @@ export default function HallPage() {
   }, [ready]);
 
   useEffect(() => {
-    const key = (e: KeyboardEvent) => e.key === "Escape" && !e.defaultPrevented && (open ? shut() : ask ? setAsk("") : card || closeUp ? (setCard(null), setCloseUp(null)) : back()); // a board that is open closes first
+    const key = (e: KeyboardEvent) => e.key === "Escape" && !e.defaultPrevented && !beyondDoor && (open ? shut() : ask ? setAsk("") : card || closeUp ? (setCard(null), setCloseUp(null)) : back()); // a board that is open closes first
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [back, open, shut, ask, card, closeUp]);
+  }, [back, open, shut, ask, card, closeUp, beyondDoor]);
 
   const [dot, setDot] = useState<string | null>(null);
   useEffect(() => {
@@ -158,13 +168,14 @@ export default function HallPage() {
     catch { tell(`“${name}” couldn’t be brought back just now. Try again.`); }
     void reload();
   }, [reload]);
-  const onMember = useSteady((id: Agent) => { if (layer !== "hall" || open) return; live.current.poke[id] = now(); setCloseUp(null); setCard((c) => (c === id ? null : id)); });
+  const onMember = useSteady((id: Agent) => { if (layer !== "hall" || open || beyondDoor) return; live.current.poke[id] = now(); setCloseUp(null); setCard((c) => (c === id ? null : id)); });
   const onBoard = useSteady((id: string) => {
+    if (beyondDoor) return;
     if (id === "GEMMA") return onMember(id);
     if (layer !== "hall" && !open && isBoard(id)) return onAway(); // the boards at the sides are not there while the orb is open
     if (layer !== "hall" || open) return;
     setCard(null);
-    if (id === "VAULT") { setCloseUp(null); setAgent(null); setVault(true); return; }
+    if (id === "VAULT") { setCloseUp(null); setAgent(null); unlock(); return; }
     if (isBoard(id)) { setCloseUp(null); show({ board: id, entry: null }); } else setCloseUp((c) => (c === id ? null : id));
   });
   const onThrough = useCallback(() => setGate("open"), []), onBack = useCallback(() => setGate("shut"), []);
@@ -173,8 +184,8 @@ export default function HallPage() {
     if (gate === "shut" && came.current) buttons.current.get("eye")?.focus({ preventScroll: true });
     came.current = gate !== "shut";
   }, [gate]);
-  const onPick = useSteady(() => { if (pointed) return onEntry(pointed.id); if (layer === "hall" && !open) { setCard(null); setCloseUp(null); go("topics"); } });
-  const onAway = useSteady(() => { if (pointed) onEntry(pointed.id); else if (open) shut(); else if (card || closeUp) { setCard(null); setCloseUp(null); } else if (gate === "shut") back(); });
+  const onPick = useSteady(() => { if (beyondDoor) return; if (pointed) return onEntry(pointed.id); if (layer === "hall" && !open) { setCard(null); setCloseUp(null); go("topics"); } });
+  const onAway = useSteady(() => { if (beyondDoor) return; if (pointed) onEntry(pointed.id); else if (open) shut(); else if (card || closeUp) { setCard(null); setCloseUp(null); } else if (gate === "shut") back(); });
   const turnBy = (e: React.KeyboardEvent) => {
     const step = MathUtils.degToRad(10), max = MathUtils.degToRad(40);
     const dir = e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : 0;
@@ -188,9 +199,9 @@ export default function HallPage() {
   const theirs = card ? (records ?? []).filter((e) => e.source_agent === card) : [];
 
   return (
-    <main ref={root} className={styles.hall} data-ready={ready} data-act={act} data-gate={gate} data-reading={!!open} data-burning={burning}>
+    <main ref={root} className={styles.hall} data-ready={ready} data-act={act} data-gate={gate} data-reading={!!open} data-burning={burning} data-vault={vault}>
       <GodsEye gate={gate} wanted={hotNode === "eye"} beyond={beyond} onLeave={back} />
-      {prepared && <HallScene hover={hover} focus={focus} turn={turn} still={still} live={live} agents={agents} agent={agent} onAgent={onAgent} onHover={setHover} onPick={onPick} onAway={onAway} nodes={nodes} dots={dots} onDot={setDot} hotNode={hotNode} nodeButton={nodeButton} gate={gate} onThrough={onThrough} onBack={onBack} labels={root} records={records} drone={drone} closeUp={open?.board ?? closeUp} onThere={setThere} door={door} beyond={beyond} onAct={setAct} onMember={onMember} onBoard={onBoard} />}
+      {prepared && <HallScene hover={hover} focus={focus} turn={turn} still={still} live={live} agents={agents} agent={agent} onAgent={onAgent} onHover={setHover} onPick={onPick} onAway={onAway} nodes={nodes} dots={dots} onDot={setDot} hotNode={hotNode} nodeButton={nodeButton} gate={gate} onThrough={onThrough} onBack={onBack} labels={root} records={records} drone={drone} closeUp={open?.board ?? closeUp} onThere={setThere} door={door} beyond={beyond} onAct={setAct} onMember={onMember} onBoard={onBoard} vault={vault} onInside={onInside} onShut={onShut} onFail={plain} />}
       <h1 className={styles.title}>Merlin</h1>
       <div ref={tag("name")} className={styles.tag}><span className={styles.agentName} data-shown={!!agent && ready && !card && !closeUp && !open && !focus}>{nameOf(agent)}</span></div>
       {card && !focus && (
@@ -227,7 +238,7 @@ export default function HallPage() {
           ) : <p className={styles.step} role="status">{boot.loaded ? (act === "waiting" ? "Press any key to go straight in" : "") : boot.step}</p>}
         </div>
       )}
-      <nav aria-label="In the hall" className={styles.spots} inert={!ready || focus || gate !== "shut" || !!open}>
+      <nav aria-label="In the hall" className={styles.spots} inert={!ready || focus || gate !== "shut" || !!open || beyondDoor}>
         {spots.map((id) => <button key={id} type="button" onFocus={(e) => e.currentTarget.matches(":focus-visible") && setAgent(id)} onBlur={() => setAgent((a) => (a === id ? null : a))} onClick={() => (isBoard(id) || id === "DRONE" || id === "VAULT" ? onBoard(id) : onMember(id))}>{nameOf(id)}</button>)}
       </nav>
       <button
@@ -278,7 +289,8 @@ export default function HallPage() {
         <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M9 17.5V6l10-2v11.5" /><circle cx="6.6" cy="17.5" r="2.4" /><circle cx="16.6" cy="15.5" r="2.4" />{!music && <path d="M4 4l16 16" />}</svg>
       </button>}
       {open && <BoardView open={open} there={there === open.board} records={records ?? NONE} all={all} agents={agents} topics={topics} still={still} onOpen={show} onClose={shut} onRate={rate} onChanged={changed} onAway={away} />}
-      {vault && <Board name="The vault" onLeave={lock}><Vault onLeave={lock} /></Board>}
+      {beyondDoor && !flat && <Board name="The vault" onLeave={lock}><Room way={vault} onLeave={lock} onFlat={plain} /></Board>}
+      {flat && <Board name="The vault" onLeave={lock}><Vault onLeave={lock} /></Board>}
       {bell && <Board name="The butler" onLeave={unbell}><Butler onLeave={unbell} /></Board>}
       {!open && <Undo small note={note} onGone={() => setNote(null)} />}
     </main>

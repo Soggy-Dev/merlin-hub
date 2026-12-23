@@ -1,9 +1,10 @@
 "use client";
 
-import { useFrame, useLoader } from "@react-three/fiber";
+import { useLoader } from "@react-three/fiber";
 import { useMemo, useRef } from "react";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { useFrame } from "./frame";
 import { chance, hold } from "./acts";
 import type { Live } from "./live";
 import { ARM, PERCH, ravenAt, span, WING } from "./mail";

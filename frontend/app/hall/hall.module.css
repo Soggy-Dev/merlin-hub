@@ -219,3 +219,5 @@
 /* Something is wrong that the owner would not notice otherwise. */
 .cut { position: absolute; top: 22px; left: 24px; z-index: 5; box-sizing: border-box; width: min(350px, 40vw); margin: 0; padding: 12px 18px 15px; border-left: 5px solid #7d1216; background: #e9d7ad radial-gradient(circle at 50% 30%, #f1e2bd 0%, #dfc797 82%, #c9ab74 100%); color: #2c1a0c; box-shadow: 0 12px 34px #000a; font-family: var(--font-garamond), serif; font-size: 18px; line-height: 1.3; }
 .cut strong { display: block; font-size: 23px; font-weight: 600; line-height: 1.15; color: #7d1216; }
+/* On the way into the vault and inside it, nothing of the hall's own page is there. */
+.hall:not([data-vault="shut"]) :is(.sound, .status, .agentName, .orbName, .card, .cut, .dot, .plate, .part) { opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 200ms; }

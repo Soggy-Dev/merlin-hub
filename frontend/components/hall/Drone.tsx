@@ -1,9 +1,10 @@
 "use client";
 
-import { useFrame, useLoader } from "@react-three/fiber";
+import { useLoader } from "@react-three/fiber";
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { useFrame } from "./frame";
 import type { Live } from "./live";
 import Shader from "./Shader";
 import { GLASS_VERT, PAD_FRAG } from "./shaders";

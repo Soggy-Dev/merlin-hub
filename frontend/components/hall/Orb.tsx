@@ -1,8 +1,9 @@
 "use client";
 
-import { ThreeEvent, useFrame } from "@react-three/fiber";
+import { ThreeEvent } from "@react-three/fiber";
 import { useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
+import { useFrame } from "./frame";
 import Shader from "./Shader";
 import { BEAM_FRAG, BEAM_VERT, CORE_FRAG, GLOBE_FRAG, GLOBE_VERT, HALO_FRAG, HALO_VERT, LINK_FRAG, LINK_VERT, NODE_FRAG, NODE_VERT } from "./shaders";
 import { now, type Live } from "./live";

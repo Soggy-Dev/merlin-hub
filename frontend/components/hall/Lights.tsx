@@ -1,7 +1,7 @@
 "use client";
 
-import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
+import { useFrame } from "./frame";
 import FLAMES from "./flames.json";
 import { now, type Live } from "./live";
 import { shown as MUSIC } from "./music";

@@ -1,7 +1,7 @@
 "use client";
 
-import { Canvas, useFrame, useThree } from "@react-three/fiber";
-import { memo, Suspense, useEffect, useMemo, useRef } from "react";
+import { Canvas, useFrame as useEveryFrame, useThree } from "@react-three/fiber";
+import { Component, lazy, memo, Suspense, type ReactNode, useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
 import { useLook, type AgentInfo } from "../agents";
 import Orb from "./Orb";
@@ -29,8 +29,38 @@ import Nodes from "./Nodes";
 import type { Dot, OrbNode } from "./useNodes";
 import Ledger from "./Ledger";
 import Runes from "./Runes";
+import { useFrame } from "./frame";
+import { aside, flight, fovIn, HOLD, LEAST, SAFE, SECONDS, type Way } from "./vault/safe";
 import Portal, { diveOf, type Gate, type Passage } from "./Portal";
 import { FIRST, FOV, fovFor, HALL, HOME, ORB, ORB_POSE, type Pose } from "./view";
+
+const Treasury = lazy(() => import("./vault/room/Treasury")); // fetched when the vault's door is opened, not before
+
+/** The vault's clock: forward while its door opens, backward while it closes, and the camera with it. */
+function VaultWay({ way, still, onInside, onShut, onFail }: { way: Way; still: boolean; onInside: () => void; onShut: () => void; onFail: () => void }) {
+  const was = useRef<Way>("shut"), slip = useMemo(() => ({ pos: new THREE.Vector3(), at: new THREE.Vector3() }), []), p = useMemo(() => new THREE.Vector3(), []), a = useMemo(() => new THREE.Vector3(), []);
+  useEveryFrame(({ camera, size }, delta) => {
+    const dt = Math.min(delta, 0.05), cam = camera as THREE.PerspectiveCamera;
+    if (was.current !== way) {
+      was.current = way; SAFE.skip = false;
+      if (way === "leaving") SAFE.inside = false;
+      flight(SAFE.t, p, a); slip.pos.copy(cam.position).sub(p); cam.getWorldDirection(slip.at).multiplyScalar(6).add(cam.position).sub(a.sub(p).setLength(6).add(p)); // from wherever the viewer is, without a jump
+    }
+    if (way === "opening") {
+      const wait = !SAFE.ready;
+      if (still) SAFE.t = wait ? 0.0001 : 1; else SAFE.t = Math.min(wait ? HOLD : 1, SAFE.t + (dt / SECONDS) * (SAFE.skip ? 7 : 1));
+      if (wait && (still || SAFE.t >= HOLD)) { SAFE.waited += dt; if (SAFE.waited > LEAST) onFail(); }
+      if (SAFE.t === 1) { SAFE.inside = true; onInside(); }
+    } else if (way === "leaving") { SAFE.t = still ? 0 : Math.max(0, SAFE.t - (dt / (SECONDS * 0.84)) * (SAFE.skip ? 7 : 1)); if (!SAFE.t) onShut(); }
+    if (process.env.NODE_ENV !== "production") { const t = (window as unknown as { __t?: number }).__t; if (t !== undefined && way !== "shut") { SAFE.t = t; slip.pos.set(0, 0, 0); slip.at.set(0, 0, 0); } } // a test holds the clock still to take a picture
+    if (way !== "opening" && way !== "leaving") return;
+    const k = Math.exp(-dt * (SAFE.skip ? 30 : 4.5)); slip.pos.multiplyScalar(k); slip.at.multiplyScalar(k); SAFE.part *= k;
+    flight(SAFE.t, p, a); a.sub(p).setLength(6).add(p);
+    const f = fovFor(size.width / size.height), fov = f + (fovIn(size.width / size.height) - f) * THREE.MathUtils.smoothstep(SAFE.t, 0.6, 1); if (cam.fov !== fov) { cam.fov = fov; cam.updateProjectionMatrix(); }
+    cam.position.copy(p).add(slip.pos); cam.lookAt(a.add(slip.at)); aside(cam, SAFE.part, size.width, size.height); cam.updateMatrixWorld();
+  }, -0.5);
+  return null;
+}
 
 /** Moves the viewer: a slow breath and a lean towards the pointer at rest, and a glide in when something is opened. */
 function Viewer({ focus, closeUp, still, passage, eye, labels, onThere }: { onThere: (id: string) => void; focus: boolean; closeUp: string | null; still: boolean; passage: React.RefObject<Passage>; eye: React.RefObject<THREE.Vector3>; labels: React.RefObject<HTMLElement | null> }) {
@@ -39,6 +69,7 @@ function Viewer({ focus, closeUp, still, passage, eye, labels, onThere }: { onTh
   const tmp = useMemo(() => new THREE.Vector3(), []), look = useMemo(() => new THREE.Vector3(), []);
   const trip = useRef<{ to: string; t: number; way: THREE.Curve<THREE.Vector3>; look: THREE.Vector3; goal: Pose; long: number; back: boolean } | null>(null);
   useFrame((state, dt) => {
+    if (SAFE.t > 0) return; // on the way into the vault, or back
     const board = isBoard(closeUp) ? closeUp : null, near = closeUp === "DRONE" ? DRONE_POSE : null, goal = focus ? ORB_POSE : near ?? HOME;
     let f = trip.current;
     const k = still ? 1 : 1 - Math.exp(-Math.min(dt, 0.05) * 3.6);
@@ -126,7 +157,7 @@ function Pulse({ asleep, live }: { asleep: boolean; live: React.RefObject<Live> 
       if (off.current) { slept ||= at; return; }
       if (slept) { begun += at - slept; last = acted = at; slept = 0; }
       const L = live.current;
-      if (!STAGE.open || L.letters.length || L.gaze || L.busy || L.burns.length || L.sorting) acted = at;
+      if (!STAGE.open || (SAFE.t > 0 && !SAFE.inside) || (L.letters.length && !SAFE.inside) || L.gaze || L.busy || L.burns.length || L.sorting) acted = at;
       PULSE.calm = at - acted > CALM_AFTER;
       if (PULSE.calm && at - last < CALM_GAP - 3) return;
       last = at;
@@ -145,7 +176,7 @@ const sharpest = () => Math.min(1.75, Math.max(1, window.devicePixelRatio || 1))
 /** Keeps the picture smooth on a slower graphics chip by drawing fewer pixels, and goes back to all of them as soon as that works again. */
 function Pace() {
   const { setDpr, gl } = useThree(), seen = useRef({ n: 0, sum: 0, skip: 120, slow: 0, good: 0, wait: 3, raised: false });
-  useFrame((_, dt) => {
+  useEveryFrame((_, dt) => {
     const s = seen.current;
     if (PULSE.calm || dt > 0.2 || !STAGE.open || s.skip-- > 0) return; // resting, starting up, or coming back from another tab
     s.n++; s.sum += dt;
@@ -168,12 +199,13 @@ function Pace() {
 
 /** One node of each kind, never seen: drawn once while the hall loads, so that opening the orb has nothing left to prepare. */
 const REHEARSAL: OrbNode[] = (["eye"] as const).map((kind) => ({ id: `rehearsal-${kind}`, kind, label: "", note: "", at: [0, 0, 0], size: 0, tone: [0, 0, 0] }));
-const nobody = () => null, aside = { current: new THREE.Vector3() };
+const nobody = () => null, unseen = { current: new THREE.Vector3() };
 
 function Setup() {
   const { gl, scene } = useThree();
   useEffect(() => {
     gl.debug.checkShaderErrors = process.env.NODE_ENV !== "production"; // asking would wait for each shader in turn
+    if (process.env.NODE_ENV !== "production") (window as unknown as { __gl?: THREE.WebGLRenderer }).__gl = gl; // a test counts what is on the graphics chip
     gl.shadowMap.autoUpdate = false; // nothing that casts a shadow moves far
     gl.shadowMap.needsUpdate = true;
     const again = () => location.reload(); // the graphics chip was switched or restarted, and everything on it is gone
@@ -225,6 +257,11 @@ function HallScene(props: {
   onBack: () => void;
   /** Element that carries the label positions as CSS variables. */
   labels: React.RefObject<HTMLElement | null>;
+  /** The way into the vault. */
+  vault: Way;
+  onInside: () => void;
+  onShut: () => void;
+  onFail: () => void;
 }) {
   const gemma = useLook("gemma");
   const passage = useRef<Passage>({ t: 0 }), eye = useRef(ORB.clone()), { still, live, agents } = props;
@@ -241,6 +278,7 @@ function HallScene(props: {
       <color attach="background" args={["#060404"]} />
       <fogExp2 attach="fog" args={["#15100f", 0.016]} />
       <Viewer focus={props.focus} closeUp={props.closeUp} still={still} passage={passage} eye={eye} labels={props.labels} onThere={props.onThere} />
+      <VaultWay way={props.vault} still={still} onInside={props.onInside} onShut={props.onShut} onFail={props.onFail} />
       <Setup />
       <Lights live={live} still={still} />
       <Torches still={still} />
@@ -278,13 +316,22 @@ function HallScene(props: {
             <Streams agents={agents} live={live} still={still} />
             <Burst live={live} still={still} />
             <Portal gate={props.gate} passage={passage} eye={eye} still={still} beyond={props.beyond} onThrough={props.onThrough} onBack={props.onBack} />
-            <Nodes nodes={REHEARSAL} hot={null} still={still} turn={props.turn} button={nobody} eye={aside} />
+            <Nodes nodes={REHEARSAL} hot={null} still={still} turn={props.turn} button={nobody} eye={unseen} />
           </Stage>
           <Nodes nodes={props.nodes} dots={props.dots} onDot={props.onDot} hot={props.hotNode} still={still} turn={props.turn} button={props.nodeButton} eye={eye} />
         </Suspense>
       )}
+      {props.vault !== "shut" && <Safe onFail={props.onFail}><Suspense fallback={null}><Treasury still={still} way={props.vault} /></Suspense></Safe>}
     </Canvas>
   );
+}
+
+/** The vault's room may fail to load or to draw: the hall goes on, and the flat page opens instead. */
+class Safe extends Component<{ children: ReactNode; onFail: () => void }, { broken: boolean }> {
+  state = { broken: false };
+  static getDerivedStateFromError() { return { broken: true }; }
+  componentDidCatch(e: Error) { console.error("The vault's room:", e); this.props.onFail(); }
+  render() { return this.state.broken ? null : this.props.children; }
 }
 
 /** A line of text changing on the page must not make the scene go through all its parts again. */

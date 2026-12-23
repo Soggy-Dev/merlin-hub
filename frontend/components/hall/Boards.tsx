@@ -1,9 +1,10 @@
 "use client";
 
-import { useFrame, useLoader, useThree } from "@react-three/fiber";
+import { useLoader, useThree } from "@react-three/fiber";
 import { useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { useFrame } from "./frame";
 import { BLANK, nameIn, type AgentInfo, type Look } from "../agents";
 import { ago, toneOf, type Entry } from "./entry";
 import { GONE, useFrames } from "./BoardFrame";

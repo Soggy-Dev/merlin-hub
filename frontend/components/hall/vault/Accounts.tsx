@@ -7,6 +7,14 @@ import css from "./vault.module.css";
 
 const date = (d: string | null) => (d && !Number.isNaN(Date.parse(d)) ? new Date(`${d}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : dayName(d));
 
+/** How far back each account goes. */
+export function Reach({ data }: { data: Money }) {
+  if (!data.reach?.length) return null;
+  return <section className={css.wide}><h3>How far back each account goes</h3>
+        <table><thead><tr><th>Account</th><th>Starts</th><th>Newest</th><th>Received</th></tr></thead><tbody>{data.reach.map((r) => <tr key={r.id}><th scope="row">{r.name}<small>{r.subtype.replace(/^./, (c) => c.toUpperCase())}{r.balances && `, balances since ${date(r.balances)}`}</small></th><td>{r.count ? date(r.first) : GONE}</td><td>{r.count ? date(r.last) : GONE}</td><td>{r.count ? `${r.count.toLocaleString("en-US")} ${r.what}` : r.empty ? "Nothing in it yet" : r.lacks ? "Not provided" : "Nothing sent yet"}{r.lacks && <small>{r.lacks}</small>}</td></tr>)}</tbody></table>
+        <p className={css.quiet}>I ask for two years, the most there is. A bank may send less, and none send old balances.</p></section>;
+}
+
 /** Connecting, repairing, and when each account was last read. Plaid's own window opens apart from the hall, so nothing from outside ever runs in here. */
 export function Accounts({ data, settings, onSaid, onChanged, onSettings }: { data: Money; settings: Settings; onSaid: (s: string) => void; onChanged: () => void; onSettings: () => void }) {
   const [busy, setBusy] = useState(""), watch = useRef<ReturnType<typeof setInterval>>(undefined), real = settings.mode === "production", left = settings.limit - settings.used;
@@ -31,9 +39,7 @@ export function Accounts({ data, settings, onSaid, onChanged, onSettings }: { da
           <p className={css.does}><button type="button" className={css.main} disabled={!!busy || (real && left <= 0)} onClick={() => connect({ kind: "bank" })}>Connect a bank or card</button><button type="button" disabled={!!busy || (real && left <= 0)} onClick={() => connect({ kind: "broker" })}>Connect Robinhood or another broker</button></p></>}
         {busy && <p role="status" className={css.busy}>{busy}</p>}
         <p className={css.quiet}>Read only: transactions, balances, debts and investments. Nothing here can move money or trade.</p></section>
-      {!!data.reach?.length && <section className={css.wide}><h3>How far back each account goes</h3>
-        <table><thead><tr><th>Account</th><th>Starts</th><th>Newest</th><th>Received</th></tr></thead><tbody>{data.reach.map((r) => <tr key={r.id}><th scope="row">{r.name}<small>{r.subtype.replace(/^./, (c) => c.toUpperCase())}{r.balances && `, balances since ${date(r.balances)}`}</small></th><td>{r.count ? date(r.first) : GONE}</td><td>{r.count ? date(r.last) : GONE}</td><td>{r.count ? `${r.count.toLocaleString("en-US")} ${r.what}` : r.empty ? "Nothing in it yet" : r.lacks ? "Not provided" : "Nothing sent yet"}{r.lacks && <small>{r.lacks}</small>}</td></tr>)}</tbody></table>
-        <p className={css.quiet}>I ask for two years, the most there is. A bank may send less, and none send old balances.</p></section>}
+      <Reach data={data} />
       {data.connections.map((c) => <section key={c.id} className={css.wide}><div className={css.over}><h3>{c.bank}</h3>{c.repair && <button type="button" className={css.main} disabled={!!busy} onClick={() => connect({ item: c.id })}>Repair</button>}{!c.repair && <button type="button" disabled={!!busy} onClick={() => connect({ item: c.id })}>Sign in again or change accounts</button>}</div>
         <p>{c.repair ? "This bank needs you to sign in again. Repairing keeps the connection and its history." : `Read ${when(c.ok)}.`}{c.wrong && !c.repair && ` ${c.wrong}`}{!c.history && " Older transactions are still coming in."}</p>
         <table><thead><tr><th>Account</th><th>Kind</th><th>Balance read</th></tr></thead><tbody>{c.accounts.map((a, i) => <tr key={i}><th scope="row">{a.called ?? a.name}{a.mask && ` ••${a.mask}`}{!!a.gone && <small>no longer shared by the bank</small>}</th><td>{a.subtype || a.type}</td><td>{when(a.at)}{!a.live && <small>stored balance, not live</small>}</td></tr>)}</tbody></table></section>)}

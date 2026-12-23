@@ -1,8 +1,8 @@
 "use client";
 
-import { useFrame } from "@react-three/fiber";
 import { useMemo, useRef } from "react";
 import * as THREE from "three";
+import { useFrame } from "./frame";
 import Dots from "./Dots";
 import type { Dot, OrbNode } from "./useNodes";
 import Shader from "./Shader";

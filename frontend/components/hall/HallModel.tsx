@@ -1,8 +1,9 @@
 "use client";
 
-import { useFrame, useLoader, useThree } from "@react-three/fiber";
+import { useLoader, useThree } from "@react-three/fiber";
 import { useMemo, useRef } from "react";
 import * as THREE from "three";
+import { useFrame } from "./frame";
 import { MOON_GLSL } from "./moon";
 import Shader from "./Shader";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
@@ -13,6 +14,7 @@ import Post from "./Post";
 import { flicker } from "./Lights";
 import { fireMean, LightMapLoader, STAGE, StoneLoader, withDraco, withGl } from "./stage";
 import { now, type Live } from "./live";
+import { DOOR } from "./vault/safe";
 import { HALL } from "./view";
 
 const LIGHT_SCALE = 2; // same as tools/blender/hall.py
@@ -41,6 +43,9 @@ export function useStones() {
   }, [maps, aniso]);
 }
 
+/** The same pictures for the vault's room, which are on the graphics chip already. They repeat as they do here. */
+export const STONES: Partial<Record<"wall" | "vault" | "trim" | "floor" | "oak", { map: THREE.Texture | null; normalMap: THREE.Texture | null; roughnessMap: THREE.Texture | null }>> = {};
+
 function useMaterials() {
   const set = useStones();
   const [hallLight, furnitureLight] = useLoader(LightMapLoader, ["/hall/light_hall.webp", "/hall/light_furniture.webp"]);
@@ -67,7 +72,8 @@ function useMaterials() {
       leather: make(light, { color: "#4a1410", roughness: 0.62, envMapIntensity: 0.25 }),
     });
     const hall = forObject(hallLight), furniture = forObject(furnitureLight);
-    for (const set of [hall, furniture]) for (const [name, m] of Object.entries(set)) warm(m, name === "oak_top");
+    for (const [to, m] of [["wall", hall.wall], ["vault", hall.vault], ["trim", hall.trim], ["floor", hall.floor], ["oak", furniture.oak_top]] as const) STONES[to] = { map: m.map, normalMap: m.normalMap, roughnessMap: m.roughnessMap };
+    for (const set of [hall, furniture]) for (const [name, m] of Object.entries(set)) warm(m, name === "oak_top", set === hall && (name === "wall" || name === "trim"));
     const hanging = {
       iron: new THREE.MeshStandardMaterial({ color: "#3a3532", metalness: 0.85, roughness: 0.5, envMapIntensity: 1.5 }),
       wax: new THREE.MeshStandardMaterial({ color: "#d9bf8c", roughness: 0.6, emissive: "#8a4a16", emissiveIntensity: 0.55 }),
@@ -95,12 +101,15 @@ const FIRELIGHT = /* glsl */ `
     float have=mix(mix(lit(i*2.0),lit(i*2.0+2.0),f),mix(lit(i*2.0+1.0),lit(i*2.0+3.0),f),smoothstep(-2.5,2.5,vHall.x)); // before its torches are lit, a bay has only the moon
     c=mix(c,vec3(dot(c,vec3(0.30,0.50,0.20))),0.20*clamp((c.r-c.b)/max(c.r,0.001),0.0,1.0)); // a little less orange than it was baked
     return c*mix(1.0,v,warm)*mix(1.0,have,clamp((c.r-c.b)/max(c.r,0.001)*1.8+0.15,0.0,1.0))*uHall; }`;
-function warm(m: THREE.MeshStandardMaterial, polished: boolean) {
+/** The wall is open where the vault's round door stands, and the bench that stood there is gone. Done here, so that the baked hall stays as it is. */
+const DOORWAY = `if(vHall.x>5.9&&abs(vHall.z-(${DOOR.at.z.toFixed(2)}))<2.25&&(distance(vHall.yz,vec2(${DOOR.at.y.toFixed(2)},${DOOR.at.z.toFixed(2)}))<${(DOOR.hole + 0.1).toFixed(2)}||(vHall.x<6.56&&vHall.y>0.01&&vHall.y<0.66))) discard;`;
+function warm(m: THREE.MeshStandardMaterial, polished: boolean, cut: boolean) {
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, FIRE, POOLS);
     sh.vertexShader = "varying vec3 vHall;\n" + sh.vertexShader.replace("#include <begin_vertex>", "#include <begin_vertex>\n vHall=(modelMatrix*vec4(position,1.0)).xyz;");
     sh.fragmentShader = `${FIRELIGHT}\n${MOON_GLSL}\n${POOL_GLSL}\nuniform float uOrbGlow;\n` + sh.fragmentShader
       .replace("#include <lights_fragment_maps>", THREE.ShaderChunk.lights_fragment_maps.replace("irradiance += lightMapIrradiance;", "irradiance += firelight(lightMapIrradiance); { vec3 up=inverseTransformDirection(normal,viewMatrix); irradiance += uHall*(vec3(0.24,0.52,1.30)*74.0*moonAt(vHall)*max(dot(up,TO_MOON),0.0)+vec3(0.42,0.64,1.25)*(0.6+0.4*up.y)); } if(vHall.z<-14.0){ vec3 none; irradiance += 4.6*uHall*pools(vHall,inverseTransformDirection(normal,viewMatrix),vec3(0.0),0.0,none); }"));
+    if (cut) sh.fragmentShader = sh.fragmentShader.replace("void main() {", `void main() { ${DOORWAY}`);
     if (polished) sh.fragmentShader = sh.fragmentShader.replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
       { // the orb mirrored in the waxed top, drawn out towards the viewer as a glossy surface does
         vec3 up=normalize(mix(vec3(0.0,1.0,0.0),inverseTransformDirection(normal,viewMatrix),0.42)), eye=normalize(vHall-cameraPosition), ray=reflect(eye,up);
@@ -109,7 +118,7 @@ function warm(m: THREE.MeshStandardMaterial, polished: boolean) {
         totalEmissiveRadiance+=vec3(1.0,0.46,0.13)*(exp(-d*d*0.8)*1.25+exp(-d*d*5.0)*1.2)*shine*(1.25-roughnessFactor)*uOrbGlow*step(0.7,up.y);
       }`);
   };
-  m.customProgramCacheKey = () => `hall-${polished}`;
+  m.customProgramCacheKey = () => `hall-${polished}-${cut}`;
 }
 
 /** Many flames in one draw call. */

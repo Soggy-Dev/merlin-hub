@@ -8,7 +8,7 @@ OUT = os.path.join(ROOT, "frontend/public/hall"); SRC = os.path.join(ROOT, "desi
 SCALE = 2.0  # LIGHT_SCALE in hall.py and HallModel.tsx
 if "--probe" in sys.argv:  # the file that /hall?probe saves: what polished metal mirrors. It has to stay lossless, because its lower half holds exponents.
     Image.open(sys.argv[sys.argv.index("--probe") + 1]).convert("RGB").save(os.path.join(OUT, "probe.webp"), lossless=True, method=6); sys.exit()
-for name in ("light_hall", "light_furniture"):
+for name in [n for n in ("light_hall", "light_furniture", "light_vault") if os.path.exists(os.path.join(sys.argv[1], n + ".npy"))]:  # vault.py bakes the last one
     a = np.load(os.path.join(sys.argv[1], name + ".npy")).astype(np.float32)
     a = np.stack([gaussian_filter(a[..., c], .7) for c in range(3)], -1); v = np.clip(a / SCALE, 0, 1)
     s = np.where(v <= .0031308, v * 12.92, 1.055 * v ** (1 / 2.4) - .055) * 255

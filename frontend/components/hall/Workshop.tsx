@@ -1,10 +1,11 @@
 "use client";
 
-import { useFrame, useLoader } from "@react-three/fiber";
+import { useLoader } from "@react-three/fiber";
 import { useMemo } from "react";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { useFrame } from "./frame";
 import { Flames } from "./HallModel";
 import { flicker } from "./Lights";
 import { BENCH, HEARTH, LEDGES, on, ORRERY, POOL_GLSL, POOLS, setPools, TABLE, type Spot } from "./pools";

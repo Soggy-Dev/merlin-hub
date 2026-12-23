@@ -1,9 +1,10 @@
 "use client";
 
-import { useFrame, useLoader, useThree } from "@react-three/fiber";
+import { useLoader, useThree } from "@react-three/fiber";
 import { useMemo, useRef } from "react";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { useFrame } from "./frame";
 import type { AgentInfo } from "../agents";
 import { now, type Live } from "./live";
 import { apply, armsOf, chance, hold, JOBS, moveOf, MOVES, PARTS, pastime, pose, receive, settle, spring, type Act, type Mats, type Rig } from "./acts";

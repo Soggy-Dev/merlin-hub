@@ -1,9 +1,10 @@
 "use client";
 
-import { useFrame, useLoader } from "@react-three/fiber";
+import { useLoader } from "@react-three/fiber";
 import { useMemo } from "react";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { useFrame } from "./frame";
 import { chance, hold } from "./acts";
 import { Flames } from "./HallModel";
 import TORCHES from "./flames.json";
@@ -12,9 +13,9 @@ import { LAMP_AT, STEAM } from "./pools";
 import Shader from "./Shader";
 import { GLOW_FRAG, GLOW_VERT, SMOKE_FRAG, SMOKE_VERT } from "./shaders";
 import { fireMean, mirrors, STAGE, withDraco } from "./stage";
-import { HALL } from "./view";
+import { HALL, SHELF } from "./view";
 
-const FIRE = new THREE.Vector3(5.3, 0, -6.85), RUG = new THREE.Vector3(4.52, 0, -7.42), CANDLE = new THREE.Vector3(-0.78, 1.283 + 0.225, 0.02).applyAxisAngle(new THREE.Vector3(0, 1, 0), -0.72).add(new THREE.Vector3(5.5, 0, -8.9));
+const FIRE = new THREE.Vector3(5.3, 0, -6.85), RUG = new THREE.Vector3(4.52, 0, -7.42), CANDLE = new THREE.Vector3(-0.78, 1.283 + 0.225, 0.02).applyAxisAngle(new THREE.Vector3(0, 1, 0), SHELF.turn).add(SHELF.at); // it stands on the scroll shelf
 const HEAT = { uHeat: { value: 0 }, uRoom: { value: 0 }, uFrom: { value: FIRE.clone().setY(0.42) } };
 
 /** Lets the fire in the stone ring shine on a material, without another lamp that every surface in the hall would have to count. */

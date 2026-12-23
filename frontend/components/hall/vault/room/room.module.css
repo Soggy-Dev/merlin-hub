@@ -1,0 +1,15 @@
+/* What lies over the vault's room: a clear sheet that feels the pointer, a few buttons, and the page beside an open piece. */
+.room { position: fixed; inset: 0; z-index: 20; color: #fff2d6; font-family: var(--font-garamond), Georgia, serif; font-size: 19px; } .room:focus { outline: none; }
+.wall { position: absolute; inset: 0; } .wall[data-over] { cursor: pointer; }
+.keys { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.does { position: absolute; right: 18px; bottom: 16px; display: flex; align-items: center; gap: 8px; } .does > span { margin-right: 8px; color: #ffd27a; }
+.does :is(button, label) { display: flex; align-items: center; gap: 8px; min-height: 40px; box-sizing: border-box; padding: 0 14px 2px; border: 1px solid #cfa65a88; border-radius: 3px; background: #0b1016d9; color: inherit; font: inherit; cursor: inherit; } .does :is(button, label):hover { background: #1c2530; } .does button:disabled { opacity: 0.5; }
+.does input { width: 20px; height: 20px; accent-color: #cf8a26; color-scheme: dark; } .room :is(button, input, label):focus-visible, .does label:focus-within { outline: 2px solid #ffc46b; outline-offset: 2px; }
+.tip { position: absolute; z-index: 2; padding: 8px 14px 9px; border: 1px solid #cfa65a99; border-radius: 3px; background: #0b1016f2; font-size: 18px; white-space: nowrap; pointer-events: none; } .tip span { color: #d9cba6; } .tip p { display: flex; align-items: center; gap: 8px; margin: 0; } .tip i { width: 12px; height: 4px; } .tip b { font-weight: 500; font-variant-numeric: tabular-nums lining-nums; }
+.mark { position: absolute; z-index: 1; width: 12px; height: 12px; margin: -8px 0 0 -8px; border: 2px solid #0b1016; border-radius: 50%; background: #fff3d0; box-shadow: 0 0 14px 4px #ffb347aa; pointer-events: none; }
+article.page { position: absolute; top: 18px; right: 18px; bottom: 72px; width: min(56vw, 1240px); height: auto; border: 1px solid #cfa65a99; background: #10151c; animation: near 320ms 180ms cubic-bezier(0.2, 0.7, 0.2, 1) backwards; }
+.page header { border-bottom-color: #cfa65a55 !important; } .page header h2 { flex: 1; font-family: var(--font-display), Georgia, serif; font-size: 27px !important; } .page header nav { flex: none !important; }
+.page h3 { font-family: var(--font-display), Georgia, serif !important; font-size: 21px !important; font-weight: 500 !important; } .page dl dd { font-family: var(--font-garamond), Georgia, serif !important; font-weight: 500; font-variant-numeric: lining-nums; }
+@keyframes near { from { opacity: 0; transform: translateX(26px); } to { opacity: 1; transform: none; } }
+.said { position: absolute; left: 50%; top: 18px; z-index: 3; margin: 0; padding: 9px 18px 11px; border: 1px solid #ffc46b; border-radius: 3px; background: #0b1016f2; transform: translateX(-50%); opacity: 0; visibility: hidden; transition: opacity 160ms; } .said[data-shown="true"] { opacity: 1; visibility: visible; }
+@media (prefers-reduced-motion: reduce) { .page { animation: none; } }

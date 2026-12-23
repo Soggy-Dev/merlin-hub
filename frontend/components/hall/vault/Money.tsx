@@ -16,30 +16,32 @@ const nameOf = (a: Account) => a.called ?? `${a.bank} ${a.name}`;
 export const waitsFor = (n?: number) => (n ? `${n === 1 ? "One deposit isn’t" : `${n} deposits aren’t`} counted as money in, because only you know what ${n === 1 ? "it was" : "they were"}. ${n === 1 ? "It is" : "They are"} listed in Reports.` : "");
 const kindOf = (a: Account) => (a.subtype || a.type || "Account").replace(/^./, (c) => c.toUpperCase());
 
-export function Overview({ data }: { data: Money }) {
+/** With `only`, just those sections: a piece of the room's wall opens its own. */
+export function Overview({ data, only }: { data: Money; only?: string[] }) {
+  const on = (k: string) => !only || only.includes(k);
   const say = useMoney(), covered = useContext(Covered), axis = (v: number) => (covered ? "•••" : short(v)), days = data.by_day, breaks = days.flatMap((d, i) => (i && d.known !== days[i - 1].known ? [i] : []));
   const have = data.accounts.filter((a) => !a.gone && !["credit", "loan"].includes(a.type)), owe = data.accounts.filter((a) => !a.gone && ["credit", "loan"].includes(a.type));
   const row = (a: Account) => <tr key={a.id}><th scope="row">{nameOf(a)}{a.mask && ` ••${a.mask}`}<small>{kindOf(a)}, read {when(a.at)}{!a.live && ", stored balance"}</small></th><td>{say(a.current, { currency: a.currency })}{a.available != null && a.available !== a.current && <small>{say(a.available, { currency: a.currency })} available</small>}</td></tr>;
   return (
     <>
-      <Missing lines={data.missing} />
-      <dl className={css.tiles}>
+      {on("missing") && <Missing lines={data.missing} />}
+      {on("tiles") && <dl className={css.tiles}>
         <Tile name="Net worth" note={data.worth.left_out.length ? `Without ${data.worth.left_out.join(", ")}` : "Everything that is connected"}>{say(data.worth.net)}</Tile>
         <Tile name="You have">{say(data.worth.have)}</Tile>{data.worth.retirement && <Tile name={data.worth.retirement.name} note="part of your net worth, apart from regular investing">{say(data.worth.retirement.amount)}</Tile>}<Tile name="You owe">{say(owe.length && owe.every((a) => a.current == null) ? null : data.worth.owe)}</Tile>
         <Tile name="Subscriptions" note="a month, from what repeats">{say(data.subscriptions_monthly)}</Tile>
-      </dl>
+      </dl>}
       <div className={css.two}>
-        <section><h3>Net worth by day</h3>
+        {on("worth") && <section><h3>Net worth by day</h3>
           <Lines x={days.map((d) => d.day)} lines={[{ name: "Net worth", color: BLUE, y: days.map((d) => d.net) }]} breaks={breaks} show={(v) => say(v)} axis={axis} name={(d) => dayName(d)} label="Net worth by day. Use the left and right arrow keys to read a day." />
-          <p className={css.quiet}>Banks don’t share old balances, so this starts on the day you connected. The line breaks where an account was added.</p></section>
-        <section><h3>Money in and spending</h3>
+          <p className={css.quiet}>Banks don’t share old balances, so this starts on the day you connected. The line breaks where an account was added.</p></section>}
+        {on("flow") && <section><h3>Money in and spending</h3>
           {data.months.length ? <Pairs x={data.months.map((m) => m.month)} sets={[{ name: "Money in", color: BLUE, y: data.months.map((m) => Math.max(0, m.money_in)) }, { name: "Spending", color: ORANGE, y: data.months.map((m) => Math.max(0, m.net_spent)) }]} show={(v) => say(v)} axis={axis} name={(m) => monthName(m)} label="Money in and spending by month" /> : <p className={css.quiet}>No transactions yet.</p>}
           {!!data.unclear && <p className={css.quiet}>{waitsFor(data.unclear)}</p>}
-          {data.months.length > 0 && <details><summary>Show as a table</summary><table><thead><tr><th>Month</th><th>In</th><th>Spent</th><th>Kept</th></tr></thead><tbody>{[...data.months].reverse().map((m) => <tr key={m.month}><th scope="row">{monthName(m.month, true)}{m.partial && <small>not the whole month</small>}</th><td>{say(m.money_in)}</td><td>{say(m.net_spent)}</td><td>{say(m.kept)}</td></tr>)}</tbody></table></details>}</section>
-        <section><h3>Balances</h3>{have.length ? <table><tbody>{have.map(row)}</tbody></table> : <p className={css.quiet}>No accounts yet.</p>}</section>
-        <section><h3>Card and loan debt</h3>{owe.length ? <table><tbody>{owe.map((a) => <tr key={a.id}><th scope="row">{nameOf(a)}{a.mask && ` ••${a.mask}`}<small>{a.debt?.due ? `${a.debt.overdue ? "Overdue, was due" : "Due"} ${dayName(a.debt.due)}, at least ${say(a.debt.least)}` : "The bank gave no due date"}, read {when(a.at)}</small></th><td>{say(a.current, { currency: a.currency })}{a.most != null && <small>of {say(a.most, { round: true })}</small>}</td></tr>)}</tbody></table> : <p className={css.quiet}>None connected.</p>}</section>
-        <section><h3>Bills in the next 30 days</h3>{data.bills.length ? <table><tbody>{data.bills.map((b, i) => <tr key={i}><th scope="row">{b.name}<small>{b.overdue ? "Overdue since" : b.sure ? "Due" : "Expected around"} {(b.day ? dayName(b.day) : "an unknown day")}{!b.sure && ", worked out from past payments"}</small></th><td>{say(b.amount)}{!!b.statement && <small>minimum; statement {say(b.statement)}</small>}</td></tr>)}</tbody></table> : <p className={css.quiet}>None found.</p>}</section>
-        <section><h3>Subscriptions</h3>{data.subscriptions.length ? <table><tbody>{data.subscriptions.map((s) => <tr key={s.name}><th scope="row">{s.name}<small>{EVERY[s.every] ?? s.every}, next around {dayName(s.next)}{s.rose > 0 && `, went up by ${say(s.rose)}`}</small></th><td>{say(s.amount)}</td></tr>)}</tbody></table> : <p className={css.quiet}>None found yet. It takes three payments to be sure.</p>}</section>
+          {data.months.length > 0 && <details><summary>Show as a table</summary><table><thead><tr><th>Month</th><th>In</th><th>Spent</th><th>Kept</th></tr></thead><tbody>{[...data.months].reverse().map((m) => <tr key={m.month}><th scope="row">{monthName(m.month, true)}{m.partial && <small>not the whole month</small>}</th><td>{say(m.money_in)}</td><td>{say(m.net_spent)}</td><td>{say(m.kept)}</td></tr>)}</tbody></table></details>}</section>}
+        {on("balances") && <section><h3>Balances</h3>{have.length ? <table><tbody>{have.map(row)}</tbody></table> : <p className={css.quiet}>No accounts yet.</p>}</section>}
+        {on("debt") && <section><h3>Card and loan debt</h3>{owe.length ? <table><tbody>{owe.map((a) => <tr key={a.id}><th scope="row">{nameOf(a)}{a.mask && ` ••${a.mask}`}<small>{a.debt?.due ? `${a.debt.overdue ? "Overdue, was due" : "Due"} ${dayName(a.debt.due)}, at least ${say(a.debt.least)}` : "The bank gave no due date"}, read {when(a.at)}</small></th><td>{say(a.current, { currency: a.currency })}{a.most != null && <small>of {say(a.most, { round: true })}</small>}</td></tr>)}</tbody></table> : <p className={css.quiet}>None connected.</p>}</section>}
+        {on("bills") && <section><h3>Bills in the next 30 days</h3>{data.bills.length ? <table><tbody>{data.bills.map((b, i) => <tr key={i}><th scope="row">{b.name}<small>{b.overdue ? "Overdue since" : b.sure ? "Due" : "Expected around"} {(b.day ? dayName(b.day) : "an unknown day")}{!b.sure && ", worked out from past payments"}</small></th><td>{say(b.amount)}{!!b.statement && <small>minimum; statement {say(b.statement)}</small>}</td></tr>)}</tbody></table> : <p className={css.quiet}>None found.</p>}</section>}
+        {on("subs") && <section><h3>Subscriptions</h3>{data.subscriptions.length ? <table><tbody>{data.subscriptions.map((s) => <tr key={s.name}><th scope="row">{s.name}<small>{EVERY[s.every] ?? s.every}, next around {dayName(s.next)}{s.rose > 0 && `, went up by ${say(s.rose)}`}</small></th><td>{say(s.amount)}</td></tr>)}</tbody></table> : <p className={css.quiet}>None found yet. It takes three payments to be sure.</p>}</section>}
       </div>
     </>
   );

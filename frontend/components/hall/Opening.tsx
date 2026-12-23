@@ -1,8 +1,8 @@
 "use client";
 
-import { useFrame } from "@react-three/fiber";
 import { useMemo, useRef } from "react";
 import * as THREE from "three";
+import { useFrame } from "./frame";
 import type { AgentInfo } from "../agents";
 import { placesOf } from "./HallCharacters";
 import { now, type Live } from "./live";

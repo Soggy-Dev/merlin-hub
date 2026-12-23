@@ -1,8 +1,8 @@
 "use client";
 
-import { useFrame } from "@react-three/fiber";
 import { useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
+import { useFrame } from "./frame";
 import { LAMP } from "./Lights";
 import type { Burn, Live } from "./live";
 import Shader from "./Shader";

@@ -37,10 +37,10 @@ function Portfolio({ fresh, part, name }: { fresh: number; part: string; name: s
   );
 }
 
-function Chart({ symbol, fresh, onClose }: { symbol: string; fresh: number; onClose: () => void }) {
+function Chart({ symbol, fresh, onClose }: { symbol: string; fresh: number; onClose?: () => void }) {
   const [span, setSpan] = useState("1y"), { data: t, old, why } = useChart<Trend>(symbol, span, fresh), far = span === "1y" || span === "all", box = useCallback((e: HTMLElement | null) => e?.scrollIntoView({ block: "nearest", behavior: "smooth" }), []);
   return (
-    <section ref={box} className={css.wide} aria-label={`${symbol} over time`}><div className={css.over}><h3>{symbol} over time</h3><Spans span={span} onSpan={setSpan} /><button type="button" onClick={onClose}>Close the chart</button></div>
+    <section ref={box} className={css.wide} aria-label={`${symbol} over time`}><div className={css.over}><h3>{symbol} over time</h3><Spans span={span} onSpan={setSpan} />{onClose && <button type="button" onClick={onClose}>Close the chart</button>}</div>
       {why && <p role="alert" className={css.missing}>{why}</p>}
       {t && <div className={css.page} data-old={old}>{t.missing ? <p className={css.quiet}>{t.missing}</p> : <>
         <Lines x={t.days} lines={[{ name: symbol, color: BLUE, y: t.price }, { name: "50-day average", color: PINK, y: t.a50, thin: true }, { name: "200-day average", color: GREEN, y: t.a200, thin: true }, ...(t.index ? [{ name: "S&P 500 from the same start", color: ORANGE, y: t.index, dash: true, thin: true }] : [])]} show={price} axis={(v) => `$${v.toLocaleString("en-US")}`} name={(d) => day(d, far)} height={270} label={`Price of ${symbol} with its averages. Use the left and right arrow keys to read a day.`} />
@@ -71,8 +71,10 @@ function Alerts({ rules, onSave }: { rules: Rules; onSave: (r: Partial<Rules>) =
   return <details><summary>Change the alerts</summary><form className={css.rules} onSubmit={(e) => { e.preventDefault(); onSave(r); }}>{num("move", "A daily move of", "% or more", 100)}{num("weight", "One stock above", "% of the portfolio", 100)}{num("earnings", "Earnings within", "days", 30)}<label><input type="checkbox" checked={r.highs} onChange={(e) => setR({ ...r, highs: e.target.checked })} />New 52-week highs and lows</label><button type="submit" className={css.main}>Save alerts</button><small>Zero turns an alert off.</small></form></details>;
 }
 
-export function Holdings({ onSaid }: { onSaid: (s: string) => void }) {
-  const say = useMoney(), covered = useContext(Covered), [data, setData] = useState<Stocks | null>(null), [why, setWhy] = useState(""), [open, setOpen] = useState<string | null>(null), [add, setAdd] = useState(""), [part, setPart] = useState("regular"), latest = useRef(part);
+/** With `only`, just those sections: a piece of the room's wall opens its own. `first` is the stock whose chart is open at the start. */
+export function Holdings({ onSaid, only, first }: { onSaid: (s: string) => void; only?: string[]; first?: string }) {
+  const on = (k: string) => !only || only.includes(k);
+  const say = useMoney(), covered = useContext(Covered), [data, setData] = useState<Stocks | null>(null), [why, setWhy] = useState(""), [open, setOpen] = useState<string | null>(first ?? null), [add, setAdd] = useState(""), [part, setPart] = useState("regular"), latest = useRef(part);
   const read = useCallback(async () => { try { const a = await get<Stocks>(`stocks?part=${part}`); if (latest.current === part) { setData(a); setWhy(""); } } catch (e) { setWhy((e as Error).message); } }, [part]);
   const reading = !!data?.reading, tell = async (path: string, body: unknown) => { try { onSaid((await post(path, body)).said ?? ""); } catch (e) { onSaid((e as Error).message); } void read(); };
   useEffect(() => { void read(); const t = setInterval(read, reading ? 4000 : 60_000); return () => clearInterval(t); }, [read, reading]);
@@ -82,32 +84,32 @@ export function Holdings({ onSaid }: { onSaid: (s: string) => void }) {
   return (
     <>
       {why && <p role="alert" className={css.missing}>{why}</p>}
-      {parts.length > 1 && <div className={css.filters}><div role="group" aria-label="Which accounts">{parts.map((p) => <button key={p.id} type="button" aria-pressed={part === p.id} onClick={() => { latest.current = p.id; setPart(p.id); setOpen(null); }}>{p.name}</button>)}</div></div>}
-      <Missing lines={[...(data.env === "sandbox" ? ["This is Plaid’s practice data. No real account is shown."] : []), ...data.notes, ...data.missing]} />
-      {data.rows.length > 0 && <dl className={css.tiles}>
+      {on("parts") && parts.length > 1 && <div className={css.filters}><div role="group" aria-label="Which accounts">{parts.map((p) => <button key={p.id} type="button" aria-pressed={part === p.id} onClick={() => { latest.current = p.id; setPart(p.id); setOpen(null); }}>{p.name}</button>)}</div></div>}
+      {on("missing") && <Missing lines={[...(data.env === "sandbox" ? ["This is Plaid’s practice data. No real account is shown."] : []), ...data.notes, ...data.missing]} />}
+      {on("tiles") && data.rows.length > 0 && <dl className={css.tiles}>
         <Tile name="Holdings" note={newest ? `${data.open ? "Newest price" : "Market closed; newest price"} ${when(newest)}` : "at the broker’s own prices"}>{say(data.total)}</Tile>
         <Tile name="Today" note={data.today == null ? "needs live prices" : `${percent(data.today_percent)}, ${data.today_known} of ${data.rows.length} with a live price`}>{say(data.today, { sign: true })}</Tile>
         <Tile name="Unrealized gain" note={`${data.cost && data.gain != null ? `${percent((data.gain / data.cost) * 100)} on what they cost` : "no cost given"}${data.gain_unknown && data.gain != null ? `; without ${data.gain_unknown} whose cost is not provided` : ""}`}>{say(data.gain, { sign: true })}</Tile>
         <Tile name="Realized gain" note={data.realized.unknown ? `without ${data.realized.unknown} sale${data.realized.unknown > 1 ? "s" : ""} whose cost is not provided` : "from sales in the history"}>{say(data.realized.gain, { sign: true })}</Tile></dl>}
-      <div className={css.two}>
-        <section><h3>Alerts</h3>{data.alerts.length ? <ul className={css.list}>{data.alerts.map((a) => <li key={a.symbol + a.kind}>{a.text}</li>)}</ul> : <p className={css.quiet}>Nothing crossed your lines today.</p>}<Alerts key={JSON.stringify(data.rules)} rules={data.rules} onSave={(r) => tell("alerts", r)} /></section>
-        <section><h3>Does it add up?</h3>{data.checks.length ? <table><tbody>{data.checks.map((c) => <tr key={c.account}><th scope="row">{c.account}<small>{c.gap == null ? "Can’t be checked: a total or a value is missing" : c.fits ? "Matches the broker’s total" : `Off by ${say(Math.abs(c.gap))}`}, read {when(c.at)}</small></th><td>{say(c.broker)}<small>I count {say(c.holdings)}</small></td></tr>)}</tbody></table> : <p className={css.quiet}>No broker is connected yet. Use “Connect a broker” under Accounts.</p>}</section>
-      </div>
-      {data.rows.length > 0 && <section className={css.wide}><h3>What you hold</h3>
+      {(on("alerts") || on("checks")) && <div className={css.two}>
+        {on("alerts") && <section><h3>Alerts</h3>{data.alerts.length ? <ul className={css.list}>{data.alerts.map((a) => <li key={a.symbol + a.kind}>{a.text}</li>)}</ul> : <p className={css.quiet}>Nothing crossed your lines today.</p>}<Alerts key={JSON.stringify(data.rules)} rules={data.rules} onSave={(r) => tell("alerts", r)} /></section>}
+        {on("checks") && <section><h3>Does it add up?</h3>{data.checks.length ? <table><tbody>{data.checks.map((c) => <tr key={c.account}><th scope="row">{c.account}<small>{c.gap == null ? "Can’t be checked: a total or a value is missing" : c.fits ? "Matches the broker’s total" : `Off by ${say(Math.abs(c.gap))}`}, read {when(c.at)}</small></th><td>{say(c.broker)}<small>I count {say(c.holdings)}</small></td></tr>)}</tbody></table> : <p className={css.quiet}>No broker is connected yet. Use “Connect a broker” under Accounts.</p>}</section>}
+      </div>}
+      {on("table") && data.rows.length > 0 && <section className={css.wide}><h3>What you hold</h3>
         <table><thead><tr><th>Holding</th><th>Shares</th><th>Average cost</th><th>Price</th><th>Value</th><th>Today</th><th>Gain or loss</th><th>Share</th></tr></thead><tbody>{data.rows.map((r, i) => (
           <tr key={i}><th scope="row">{["stock", "fund"].includes(r.kind) && r.symbol ? pick(r.symbol) : r.symbol && r.kind === "crypto" ? r.symbol : null} {r.name}<small>{KIND[r.kind] ?? r.kind}, {r.account}</small></th><td>{covered ? "•••" : count(r.shares)}</td><td>{r.kind === "cash" ? "" : r.average == null ? GONE : covered ? "•••••" : price(r.average)}</td>
             <td>{r.kind === "cash" ? "" : <>{price(r.price)}<small>{r.price_at ? when(r.price_at) : r.price_day ? `broker’s, ${day(r.price_day, false)}` : "broker’s, date not available"}</small></>}</td><td>{say(r.value, { currency: r.currency || "USD" })}</td><td>{r.today == null ? (r.kind === "cash" ? "" : GONE) : <>{say(r.today, { sign: true })}<small>{percent(r.today_percent)}</small></>}</td>
             <td>{r.kind === "cash" ? "" : r.gain == null ? GONE : <>{say(r.gain, { sign: true })}<small>{percent(r.gain_percent)}</small></>}</td><td>{r.share == null ? GONE : percent(r.share, false)}</td></tr>))}</tbody></table></section>}
-      {open && <Chart key={open} symbol={open} fresh={newest} onClose={() => setOpen(null)} />}
-      {data.rows.length > 0 && <Portfolio key={data.part} fresh={newest} part={data.part ?? "regular"} name={parts.length > 1 && here ? here : "Your portfolio"} />}
+      {on("chart") && open && <Chart key={open} symbol={open} fresh={newest} onClose={first && open === first ? undefined : () => setOpen(null)} />}
+      {on("portfolio") && data.rows.length > 0 && <Portfolio key={data.part} fresh={newest} part={data.part ?? "regular"} name={parts.length > 1 && here ? here : "Your portfolio"} />}
       {!data.rows.length && here && <p className={css.quiet}>Nothing is held in {here} yet.</p>}
-      <div className={css.two}>
-        <section><h3>Watchlist</h3>{data.watch.length > 0 && <table><tbody>{data.watch.map((w) => <tr key={w.symbol}><th scope="row">{pick(w.symbol)}<small>{w.at ? when(w.at) : "no price yet; check the symbol if this stays"}</small></th><td>{price(w.price)}<small>{w.today_percent != null && `${percent(w.today_percent)} today`}</small></td><td><button type="button" onClick={() => tell("watch", { symbol: w.symbol, off: true })} aria-label={`Take ${w.symbol} off the watchlist`}>Remove</button></td></tr>)}</tbody></table>}
+      {(on("watch") || on("news")) && <div className={css.two}>
+        {on("watch") && <section><h3>Watchlist</h3>{data.watch.length > 0 && <table><tbody>{data.watch.map((w) => <tr key={w.symbol}><th scope="row">{pick(w.symbol)}<small>{w.at ? when(w.at) : "no price yet; check the symbol if this stays"}</small></th><td>{price(w.price)}<small>{w.today_percent != null && `${percent(w.today_percent)} today`}</small></td><td><button type="button" onClick={() => tell("watch", { symbol: w.symbol, off: true })} aria-label={`Take ${w.symbol} off the watchlist`}>Remove</button></td></tr>)}</tbody></table>}
           <form className={css.does} onSubmit={(e) => { e.preventDefault(); if (add.trim()) { void tell("watch", { symbol: add }); setAdd(""); } }}><input type="search" value={add} onChange={(e) => setAdd(e.target.value)} placeholder="Ticker symbol" aria-label="Ticker symbol to watch" autoComplete="off" spellCheck={false} /><button type="submit">Watch it</button></form>
-          {data.earnings.length > 0 && <><h3 className={css.next}>Next earnings</h3><table><tbody>{data.earnings.slice(0, 12).map((e) => <tr key={e.symbol}><th scope="row">{e.symbol}</th><td>{dayName(e.day)}<small>{{ bmo: "before the market opens", amc: "after it closes" }[e.hour] ?? ""}</small></td></tr>)}</tbody></table></>}</section>
-        <section><h3>Headlines</h3>{data.news.length ? <ul className={css.list}>{data.news.slice(0, 15).map((n) => <li key={n.url}><a href={n.url} target="_blank" rel="noopener noreferrer">{n.title}</a><small>{n.symbols.split(",").join(", ")}: {n.source}, {when(n.at)}</small></li>)}</ul> : <p className={css.quiet}>None in the last week.</p>}</section>
-      </div>
-      <History data={data} />
+          {data.earnings.length > 0 && <><h3 className={css.next}>Next earnings</h3><table><tbody>{data.earnings.slice(0, 12).map((e) => <tr key={e.symbol}><th scope="row">{e.symbol}</th><td>{dayName(e.day)}<small>{{ bmo: "before the market opens", amc: "after it closes" }[e.hour] ?? ""}</small></td></tr>)}</tbody></table></>}</section>}
+        {on("news") && <section><h3>Headlines</h3>{data.news.length ? <ul className={css.list}>{data.news.slice(0, 15).map((n) => <li key={n.url}><a href={n.url} target="_blank" rel="noopener noreferrer">{n.title}</a><small>{n.symbols.split(",").join(", ")}: {n.source}, {when(n.at)}</small></li>)}</ul> : <p className={css.quiet}>None in the last week.</p>}</section>}
+      </div>}
+      {on("history") && <History data={data} />}
       <p className={css.quiet}>Facts and past prices only: nothing here says what a price will do, or what to buy or sell.</p>
     </>
   );

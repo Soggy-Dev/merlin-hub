@@ -1,16 +1,19 @@
 "use client";
 
-import { useFrame, useLoader } from "@react-three/fiber";
+import { useLoader } from "@react-three/fiber";
 import { useMemo, useRef } from "react";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { useFrame } from "./frame";
 import { useStones } from "./HallModel";
 import { glowing } from "./Hearth";
 import type { Live } from "./live";
 import Scroll, { LIES } from "./Scroll";
 import { fireMean, mirrors, STAGE, withDraco } from "./stage";
+import { SHELF } from "./view";
 
-export const AT = new THREE.Vector3(5.5, 0, -8.9), TURN = -0.72;
+/** Along the right wall past the vault's door, so that the door stands free down to the floor. */
+const { at: AT, turn: TURN } = SHELF;
 const TOP = 1.283;
 const span = (t: number, a: number, b: number) => THREE.MathUtils.clamp((t - a) / (b - a), 0, 1), soft = (x: number) => x * x * (3 - 2 * x);
 const rnd = (n: number) => { const s = Math.sin(n * 127.1 + 9.2) * 43758.5453; return s - Math.floor(s); };

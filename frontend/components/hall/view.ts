@@ -20,3 +20,5 @@ export const ORB_POSE: Pose = { pos: new THREE.Vector3(0, C.orbHeight - 0.12, -2
 /** Portrait and narrow windows need a wider lens to keep the whole orb in frame. */
 export const fovFor = (aspect: number) =>
   aspect >= 1.25 ? FOV : Math.min(78, 2 * THREE.MathUtils.RAD2DEG * Math.atan((Math.tan((FOV * Math.PI) / 360) * 1.25) / Math.max(aspect, 0.4) / 1.55 + 0.05));
+/** Where the scroll shelf stands, and which way it faces. */
+export const SHELF = { at: new THREE.Vector3(5.5, 0, -13), turn: -0.5 };
