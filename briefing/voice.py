@@ -17,8 +17,8 @@ VOICES = {"george": ("George", {"bm_george": 1.0}, "en-gb"), "fable": ("Fable", 
 FOR = {"merlin": ("blend", "george", "fable"), "banker": ("lewis", "daniel", "michael")}  # who may speak with which
 PACE = 1.0  # as the voice was recorded; stretched, it drags
 BREATH = 0.32  # seconds of silence after each piece, or the next sentence treads on its heels
-SAMPLE = {"merlin": "Hey, it’s Tuesday, December 22, and the rain should clear by 9:30 PM. Your next meeting isn’t until tomorrow, and you’re up 2% today, so honestly, not a bad day.",
-          "banker": "Good evening, Sir. A splendid month: you are up 14%, while the market rose 3%. The books are in order, and the vault is quiet."}
+SAMPLE = {"merlin": "Good evening, Sir. It’s Tuesday, December 22, and the rain should clear by 9:30 PM. Nothing is on your calendar until tomorrow, and you’re up 2% today. The S&P managed 1.",
+          "banker": "Good evening, Sir. I am pleased to report a rise of 14% over the last month. The market as a whole advanced 3%. The books are in order, and the vault is quiet."}
 
 SAID = [(r"\bM\.E\.R\.L\.I\.N\.?", "Merlin"), (r"\bS&P\b", "S and P"), (r"\s&\s", " and "), (r"\bNWS\b", "National Weather Service"), (r"\be\.g\.", "for example"), (r"\bi\.e\.", "that is"), (r"\bvs\.?(?=\s)", "versus"), (r"\bapprox\.", "approximately"),
         (r"°\s?F\b", " degrees"), (r"°\s?C\b", " degrees Celsius"), (r"(?<=\d)\s?mph\b", " miles an hour"), (r"(?<=\d)\s?km/h\b", " kilometres an hour"), (r"[−–](?=\$?\d)", "minus "), (r"\s[–—]\s", ", ")]

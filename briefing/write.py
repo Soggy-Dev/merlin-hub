@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 from typing import Any, Dict, List, Optional
 
 from . import brain as brains
+from . import manner
 from .catalog import BY_NAME
 from .sources import day_of
 from .sources.trips import metres, reachable
@@ -161,7 +162,7 @@ def dated(question: str, now: Optional[float] = None) -> str:
     return re.sub(r"\b(today|tonight|yesterday)\b", lambda m: f"{m[1]} ({name(-1 if m[1].lower() == 'yesterday' else 0)})", out, flags=re.I)
 
 
-def answer(cfg: Dict[str, Any], store, brain, question: str, style: str = "You are Merlin, a close friend of the owner. Relaxed, everyday words.", stay: str = "2m") -> Dict[str, Any]:
+def answer(cfg: Dict[str, Any], store, brain, question: str, style: str = manner.STYLE["merlin"], stay: str = "2m") -> Dict[str, Any]:
     found = [i for i in pick(store, question) if brain is None or brains.may_see(cfg, brain, BY_NAME[i["source"]].private)]
     card = lambda n, i: {"n": n, "title": i["title"], "source": BY_NAME[i["source"]].title, "url": i["url"], "entry": i["extra"].get("entry", ""), "at": i["at"]}  # noqa: E731
     all_cards = [card(n, i) for n, i in enumerate(found, 1)]

@@ -62,6 +62,15 @@ class Manner(unittest.TestCase):
                 self.me.tune(bad)
         self.assertEqual(self.me.tune({"voice": "george", "volume": 40})["voice"], "george")
 
+    def test_an_old_level_is_forgotten(self):
+        self.me.home.note("voice", {"voice": "fable", "level": "unfiltered", "banker_level": "casual"})
+        how = self.me.how()
+        self.assertEqual(how["voice"], "fable")
+        self.assertFalse({"level", "banker_level", "levels"} & set(how))
+        with self.assertRaises(Refusal):
+            self.me.tune({"level": "unfiltered"})
+        self.assertEqual(self.me.tune({"volume": 50})["voice"], "fable")
+
     def test_without_the_model_it_says_so(self):
         self.assertFalse(self.me.how()["here"])
         with self.assertRaises(Refusal):

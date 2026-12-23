@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { readManner, speak, stop, tune, useVoice, type Level, type Who } from "./voice";
+import { readManner, speak, stop, tune, useVoice, type Who } from "./voice";
 import { get, post, when } from "./vault/api";
 import css from "./vault/vault.module.css";
 
@@ -13,21 +13,19 @@ interface Around {
 }
 export interface Spoken { day: string; text: string; lines: { part: string; text: string }[]; said: boolean; waiting: boolean }
 
-const LEVEL: Record<Level, string> = { plain: "Plain", casual: "Casual", unfiltered: "Unfiltered" };
 /** How Merlin and the banker speak, and whether Merlin listens for his name. The same page is in the vault's ledger. */
 export function Manner() {
   const { manner: m, speaking, trouble } = useVoice();
   useEffect(() => { void readManner(); }, []);
   if (!m) return <p className={css.missing}>The briefing program isn’t answering. Start M.E.R.L.I.N from its desktop icon.</p>;
   if (!m.here) return <p className={css.missing}>The voice isn’t installed on this computer, so everything stays in writing.</p>;
-  const one = (who: Who, name: string, note: string, voice: string, level: Level, choices: { id: string; name: string }[], put: (b: { voice?: string; level?: Level }) => void) => (
+  const one = (who: Who, name: string, note: string, voice: string, choices: { id: string; name: string }[], put: (voice: string) => void) => (
     <fieldset className={css.voices}><legend>{name}<small>{note}</small></legend>
-      <div role="group" aria-label={`How ${name} talks`}>{m.levels.map((l) => <button key={l} type="button" aria-pressed={level === l} onClick={() => put({ level: l })}>{LEVEL[l]}</button>)}</div>
-      {choices.map((c) => <div key={c.id}><label><input type="radio" name={`voice-${who}`} checked={voice === c.id} onChange={() => put({ voice: c.id })} />{c.name}</label><button type="button" onClick={() => (speaking === `sample-${c.id}` ? stop() : void speak(`sample-${c.id}`, "", { who, voice: c.id, sample: true }))}>{speaking === `sample-${c.id}` ? "Stop" : "Listen"}</button></div>)}</fieldset>);
+      {choices.map((c) => <div key={c.id}><label><input type="radio" name={`voice-${who}`} checked={voice === c.id} onChange={() => put(c.id)} />{c.name}</label><button type="button" onClick={() => (speaking === `sample-${c.id}` ? stop() : void speak(`sample-${c.id}`, "", { who, voice: c.id, sample: true }))}>{speaking === `sample-${c.id}` ? "Stop" : "Listen"}</button></div>)}</fieldset>);
   return (
     <div className={css.rules}>
-      {one("merlin", "Merlin", "a close friend, in the hall", m.voice, m.level, m.choices, (b) => void tune({ ...(b.voice && { voice: b.voice }), ...(b.level && { level: b.level }) }))}
-      {one("banker", "The banker", "in the vault, or when you ask for him", m.banker, m.banker_level, m.banker_choices, (b) => void tune({ ...(b.voice && { banker: b.voice }), ...(b.level && { banker_level: b.level }) }))}
+      {one("merlin", "Merlin", "your butler, in the hall", m.voice, m.choices, (voice) => void tune({ voice }))}
+      {one("banker", "The banker", "in the vault, or when you ask for him", m.banker, m.banker_choices, (banker) => void tune({ banker }))}
       {m.hears ? <><label><input type="checkbox" role="switch" checked={m.wake} onChange={(e) => void tune({ wake: e.target.checked })} />Listen for “Merlin”</label>
         <small>{m.wake ? "The microphone is on while the hall is open, and the red light shows it. Only what begins with his name is used; the rest is dropped at once. It stops in quiet hours, when the voice is muted, when the computer is locked and when the hall is hidden." : "Off: the microphone is only on while you hold the button at the bottom left, or the space bar. Sound is never saved."}</small></> : <small>Speech recognition isn’t installed on this computer, so you can only ask in writing.</small>}
       <label><input type="checkbox" role="switch" checked={m.muted} onChange={(e) => void tune({ muted: e.target.checked })} />Mute both voices</label>

@@ -1,4 +1,4 @@
-"""What Merlin says about the day, put together by code from what is known, in the manner that is set (manner.py). No model writes it, so nothing in it is made up. Amounts are only in what is asked for."""
+"""What Merlin says about the day, put together by code from what is known, in Merlin’s manner (manner.py). No model writes it, so nothing in it is made up. Amounts are only in what is asked for."""
 import re
 import time
 from datetime import date, datetime, timedelta
@@ -90,14 +90,14 @@ def event(store, zone, now: float) -> str:
     return out.strip() or "Your calendar is clear for the next seven days."
 
 
-def waiting(store, today: date, who: str = "merlin", level: str = "plain") -> str:
+def waiting(store, today: date, who: str = "merlin") -> str:
     rows, n = [e for e in store.items("merlin", most=500) if e["extra"].get("rating") == "needs_you"], 0
     n = len(rows)
     key = "nothing_needs" if not n else "one_need" if n == 1 else "needs"
-    return manner.steady(today, who, level, key, first=whole(rows[0]["title"]) if n else "", n=number(n), N=number(n).capitalize())
+    return manner.steady(today, who, key, first=whole(rows[0]["title"]) if n else "", n=number(n), N=number(n).capitalize())
 
 
-def money(shelf, env: str, today: date, who: str = "merlin", level: str = "plain", plain: bool = False) -> str:
+def money(shelf, env: str, today: date, who: str = "merlin", plain: bool = False) -> str:
     """One headline, the most pressing. No amounts, and no bank's name for the whole room to hear."""
     m = sums.overview(shelf, env)
     if not m["accounts"]:
@@ -119,7 +119,7 @@ def money(shelf, env: str, today: date, who: str = "merlin", level: str = "plain
     say = say or "there’s nothing out of the ordinary"
     if plain:
         return say[0].upper() + say[1:] + "."
-    return ("In the practice accounts, " if env == "sandbox" else manner.steady(today, who, level, "money_lead")) + say + "."
+    return ("In the practice accounts, " if env == "sandbox" else manner.steady(today, who, "money_lead")) + say + "."
 
 
 def mover(shelf, prices, now: float) -> Optional[Dict[str, Any]]:
@@ -142,14 +142,14 @@ def why(prices, r: Dict[str, Any], now: float) -> Optional[Dict[str, Any]]:
 GENERAL = {"american", "united", "general", "first", "national", "global", "international", "ishares", "vanguard", "spdr", "invesco", "advanced", "applied", "the"}
 
 
-def stock(shelf, prices, now: float, who: str = "merlin", level: str = "plain", fresh: bool = False) -> str:
+def stock(shelf, prices, now: float, who: str = "merlin", fresh: bool = False) -> str:
     r = mover(shelf, prices, now)
     if not r:
         return ""
     day, today = stocks.ny(r["price_at"]).date(), stocks.ny(now).date()
     when = "so far today" if day == today and stocks.trading(now) else named(day, today) if (today - day).days <= 1 else f"on {day:%A}"
     p, say = abs(r["today_percent"]), manner.say if fresh else lambda *a, **k: manner.steady(today, *a, **k)
-    out = say(who, level, "mover", name=plain_name(r["name"]), dir="up" if r["today_percent"] > 0 else "down", p=manner.percent(p), when=when) if p >= 0.05 else "Your stocks hardly moved."
+    out = say(who, "mover", name=plain_name(r["name"]), dir="up" if r["today_percent"] > 0 else "down", p=manner.percent(p), when=when) if p >= 0.05 else "Your stocks hardly moved."
     n = why(prices, r, now) if p >= 1 else None
     return out + (f" {quote(n['source'], n['title'])}" if n else "")
 
@@ -159,8 +159,8 @@ def headlines(store) -> List[Dict[str, Any]]:
     return [i for s in ("near_news", "topics") for i in sorted((i for i in store.items(s) if (i["at"] or 0) > time.time() - DAY), key=lambda i: i["extra"].get("rank", 99))[:1]]
 
 
-def news(store, today: date, who: str = "merlin", level: str = "plain") -> List[str]:
-    return [quote(i["extra"]["from"], i["title"], manner.steady(today, who, level, "near_lead" if i["source"] == "near_news" else "topics_lead")) for i in headlines(store)]
+def news(store, today: date, who: str = "merlin") -> List[str]:
+    return [quote(i["extra"]["from"], i["title"], manner.steady(today, who, "near_lead" if i["source"] == "near_news" else "topics_lead")) for i in headlines(store)]
 
 
 def down(cfg, store, private) -> str:
@@ -182,7 +182,7 @@ def length(parts: List[str]) -> int:
 
 def daily(cfg: Dict[str, Any], store, private, now: Optional[float] = None) -> Dict[str, Any]:
     """Merlin's briefing, under 45 seconds. A part that fails is named and the rest goes on."""
-    now, me = now or time.time(), ("merlin", private.manner()["merlin"])
+    now, me = now or time.time(), ("merlin",)
     zone = ZoneInfo(cfg["zone"]) if cfg.get("zone") else datetime.now().astimezone().tzinfo
     t, shelf, parts, broken = datetime.fromtimestamp(now, zone), private.bank.shelf, {}, []
     for name, make in (("weather", lambda: weather(store, now)), ("calendar", lambda: event(store, zone, now) if cfg.get("calendar") and cfg["calendar"]() and store.state().get("calendar", {}).get("ok") else ""), ("needs", lambda: waiting(store, t.date(), *me) if store.state().get("merlin", {}).get("ok") else ""),
@@ -206,6 +206,9 @@ def daily(cfg: Dict[str, Any], store, private, now: Optional[float] = None) -> D
         lines[long] = (k, " ".join(shorter[:-1]) if len(shorter) > 1 else " ".join(x.split()[:14])[:110].rstrip(",;:") + ", and so on.")
         if len(lines[long][1]) >= len(x):
             break
+    said = " ".join(x for _, x in lines)
+    if manner.once(said) != said:  # "Sir" once, in the greeting
+        lines = lines[:1] + [(k, re.sub(manner.SIR, "", x) if k in ("needs", "money", "stock", "down", "broken") else x) for k, x in lines[1:]]
     told = [{"kind": "article", "id": i["url"], "url": i["url"], "title": i["title"], "from": i["extra"].get("from", ""), "site": i["extra"].get("site", ""), "at": i["at"], "source": i["source"], "rank": 0} for i in headlines(store) if any(whole(i["title"]) in x for k, x in lines if k == "news")]
     return {"about": told, "day": t.date().isoformat(), "lines": [{"part": k, "text": x} for k, x in lines], "text": " ".join(x for _, x in lines)}
 

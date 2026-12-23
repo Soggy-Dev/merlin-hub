@@ -7,8 +7,7 @@ import { loud } from "./music";
 /** The voice of Merlin and of the banker. It is made on this computer, one sentence at a time, so the first is heard while the next is still being made. */
 const HERE = process.env.NEXT_PUBLIC_BRIEFING_URL || "http://127.0.0.1:8787";
 export type Who = "merlin" | "banker";
-export type Level = "plain" | "casual" | "unfiltered";
-export interface Manner { voice: string; level: Level; banker: string; banker_level: Level; wake: boolean; volume: number; muted: boolean; quiet: boolean; from: string; to: string; hush: boolean; here: boolean; hears: boolean; locked: boolean; levels: Level[]; choices: { id: string; name: string }[]; banker_choices: { id: string; name: string }[] }
+export interface Manner { voice: string; banker: string; wake: boolean; volume: number; muted: boolean; quiet: boolean; from: string; to: string; hush: boolean; here: boolean; hears: boolean; locked: boolean; choices: { id: string; name: string }[]; banker_choices: { id: string; name: string }[] }
 interface State { manner: Manner | null; speaking: string; trouble: string }
 let state: State = { manner: null, speaking: "", trouble: "" };
 const listeners = new Set<() => void>();

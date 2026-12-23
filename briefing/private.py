@@ -25,7 +25,7 @@ KEYS = {"plaid_client": ("Plaid client ID", r"[0-9a-f]{24}"), "plaid_sandbox": (
         "finnhub": ("Finnhub key", r"[A-Za-z0-9]{15,60}"), "tiingo": ("Tiingo key", r"[A-Za-z0-9]{30,60}"),
         "calendar": ("Google Calendar secret address", r"https://calendar\.google\.com/calendar/ical/[A-Za-z0-9%._@+-]+/private-[A-Za-z0-9]+/basic\.ics")}
 DEFAULTS = {"mode": "sandbox", "money_at": "06:00"}
-VOICE = {"voice": "blend", "volume": 80, "muted": False, "quiet": True, "from": "22:00", "to": "07:00", "level": "unfiltered", "banker": "lewis", "banker_level": "casual", "wake": False}
+VOICE = {"voice": "blend", "volume": 80, "muted": False, "quiet": True, "from": "22:00", "to": "07:00", "banker": "lewis", "wake": False}
 CLOCK = r"([01]\d|2[0-3]):[0-5]\d"
 
 
@@ -193,24 +193,19 @@ class Private:
 
     def how(self, q: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
         """How Merlin and the banker speak. `hush`: it is quiet time, so nothing is said unasked."""
-        v = {**VOICE, **(self.home.note("voice") or {})}
+        v = {**VOICE, **{k: x for k, x in (self.home.note("voice") or {}).items() if k in VOICE}}  # what an older version kept besides is ignored
         now = time.strftime("%H:%M")
         hush = v["quiet"] and v["from"] != v["to"] and (v["from"] <= now < v["to"] if v["from"] < v["to"] else now >= v["from"] or now < v["to"])
-        return {**v, "hush": hush, "here": self.voice.here, "locked": machine.locked(), "hears": self.ears is not None and self.ears.here, "levels": list(manner.LEVELS), "choices": self._choices("merlin"), "banker_choices": self._choices("banker")}
+        return {**v, "hush": hush, "here": self.voice.here, "locked": machine.locked(), "hears": self.ears is not None and self.ears.here, "choices": self._choices("merlin"), "banker_choices": self._choices("banker")}
 
     @staticmethod
     def _choices(who: str):
         return [{"id": k, "name": voices.VOICES[k][0]} for k in voices.FOR[who]]
 
-    def manner(self) -> Dict[str, str]:
-        """How plainly each of them talks."""
-        v = {**VOICE, **(self.home.note("voice") or {})}
-        return {"merlin": v["level"], "banker": v["banker_level"]}
-
     def tune(self, b: Dict[str, Any]) -> Dict[str, Any]:
         new = {k: v for k, v in self.how().items() if k in VOICE}
         for k, v in b.items():
-            fits = {"voice": isinstance(v, str) and v in voices.FOR["merlin"], "banker": isinstance(v, str) and v in voices.FOR["banker"], "level": isinstance(v, str) and v in manner.LEVELS, "banker_level": isinstance(v, str) and v in manner.LEVELS, "wake": isinstance(v, bool), "volume": isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 100, "muted": isinstance(v, bool), "quiet": isinstance(v, bool),
+            fits = {"voice": isinstance(v, str) and v in voices.FOR["merlin"], "banker": isinstance(v, str) and v in voices.FOR["banker"], "wake": isinstance(v, bool), "volume": isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 100, "muted": isinstance(v, bool), "quiet": isinstance(v, bool),
                     "from": bool(re.fullmatch(CLOCK, str(v))), "to": bool(re.fullmatch(CLOCK, str(v)))}
             if not fits.get(k):
                 raise Refusal("The voice can’t be set like that.")

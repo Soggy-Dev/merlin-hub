@@ -6,10 +6,10 @@ from datetime import date, timedelta
 from urllib.parse import urlsplit
 
 from . import brain as brains
-from . import sums
+from . import manner, sums
 from .write import clean
 
-SYSTEM = ("You are Merlin, a close friend of the owner: relaxed, direct, everyday words, never 'Sir'. Sum up the notes on the owner's money in two or three short sentences of plain text. Stay calm about fees and debt, no jokes. "
+SYSTEM = (manner.STYLE["merlin"] + " Sum up the notes on the owner's money in two or three short sentences of plain text. Stay calm about fees and debt, no jokes. "
           "Copy every amount exactly as it is written. Never add, subtract, compare or estimate, and never give advice. If nothing stands out, say so in one sentence.")
 
 

@@ -117,7 +117,7 @@ class Talk:
             with self.lock:
                 job = self.later.pop(str(b["later"]), None)
             if not job:
-                raise Refused("I’ve lost the thread. Ask me again.")
+                raise Refused("I’ve lost the thread, Sir. Ask me again.")
             return self._out(job[1](), "")
         text = " ".join(str(b.get("text") or "").split())[:600]
         screen = {k: str(v)[:600] for k, v in (b.get("screen") or {}).items() if k in ("entry", "board", "article", "vault", "piece", "symbol", "list") and isinstance(v, (str, bool)) and v} if isinstance(b.get("screen"), dict) else {}
@@ -132,17 +132,16 @@ class Talk:
         return self._out(self.answer(t, text, screen), text)
 
     def _out(self, a: Dict[str, Any], heard: str) -> Dict[str, Any]:
+        who = a.pop("who", None) or self.who
+        if a.get("said"):
+            a["said"] = manner.once(manner.formal(a["said"]) if who == "banker" else a["said"])
         with self.lock:
             if self.turns and a.get("said"):
                 self.turns[-1]["said"] = a["said"]
-        who = a.pop("who", None) or self.who
         return {"heard": heard, "who": who, "name": manner.WHO[who], "said": "", "sources": [], "do": {}, "later": "", **a}
 
     def say(self, key: str, **values: Any) -> str:
-        return manner.say(self.who, self.level(), key, **values)
-
-    def level(self) -> str:
-        return self.private.manner()[self.who]
+        return manner.say(self.who, key, **values)
 
     def soon(self, line: str, job: Callable[[], Dict[str, Any]], first: bool = False) -> Dict[str, Any]:
         """Something to say now, and a ticket for the rest: silence longer than three seconds feels like nothing happened. `first`: the line is said to the end before the rest is asked for."""
@@ -380,7 +379,7 @@ class Talk:
 
     def do_clock(self, t, screen):
         now = datetime.now(self.zone())
-        return {"said": f"It’s {spoken.clock(now)}, {now:%A}, {now:%B} {now.day}."}
+        return {"said": manner.sir(f"It’s {spoken.clock(now)}, {now:%A}, {now:%B} {now.day}.")}
 
     def do_brief(self, t, screen):
         d = self.private.spoken({})
@@ -442,7 +441,7 @@ class Talk:
     def wet(self, said: str, words: str) -> str:
         chance_ = max([int(x) for x in re.findall(r"(\d+) percent chance", words)] or [0])
         sure = re.search(r"\b(rain|showers|storms?|snow|sleet)\b", words) and "chance" not in words
-        return f"{said} {self.say('umbrella')}" if chance_ >= 60 or sure else said
+        return manner.sir(f"{said} {self.say('umbrella')}" if chance_ >= 60 or sure else said)
 
     def do_calendar(self, t, screen):
         self.remember("calendar")
@@ -463,7 +462,7 @@ class Talk:
         if not on:
             return {"said": self.say("calendar_clear", span=name)}
         list_ = "; ".join(f"{e['title'].rstrip('.')}, {'all day' if e['extra']['whole'] else 'at ' + spoken.clock(datetime.fromtimestamp(e['at'], zone))}" for e in on[:5])
-        return {"said": f"{spoken.count(len(on), 'thing', 'things').capitalize()} {name if name[0] == 't' else 'on ' + name}: {list_}." + (f" And {len(on) - 5} more." if len(on) > 5 else "")}
+        return {"said": f"{spoken.count(len(on), 'thing', 'things').capitalize()} {name if name[0] == 't' else 'on ' + name}, Sir: {list_}." + (f" And {len(on) - 5} more." if len(on) > 5 else "")}
 
     # ---- money: percentages and names, amounts only when the question asks for one
 
@@ -472,7 +471,7 @@ class Talk:
         return m if m["accounts"] else None
 
     def real(self, said: str) -> str:
-        return said if self.private.bank.env == "production" else f"{self.say('practice')} {said}"
+        return manner.sir(said) if self.private.bank.env == "production" else f"{self.say('practice')} {said}"
 
     def held(self, t: str) -> Optional[Dict[str, Any]]:
         """A holding that is named: by its letters, as they were said, or by the first word of its name."""
@@ -497,7 +496,7 @@ class Talk:
         if one and one["symbol"]:
             return {"said": self.real(self.one_stock(one, span, now))}
         if re.search(r"\b(movers?|winners?|losers?|moved (?:the )?most|best|worst)\b", t):
-            said = spoken.stock(shelf, prices, now, self.who, self.level(), fresh=True)
+            said = spoken.stock(shelf, prices, now, self.who, fresh=True)
             return {"said": self.real(said) if said else self.say("no_stocks", why="there are no fresh prices.")}
         if span == "day":
             return {"said": self.real(self.today(who, now))}
@@ -518,7 +517,7 @@ class Talk:
             why = f"my last prices are {late} days old"
         elif gap >= 5 or unknown:
             why = "I have no prices for part of what you hold"
-        end = manner.stocks(self.who, self.level(), p["change"], p["index_change"], span, said, why)
+        end = manner.stocks(self.who, p["change"], p["index_change"], span, said, why)
         return {"said": self.real(end + (" That leaves out what has no daily price." if gap and not why else ""))}
 
     def today(self, who: set, now: float) -> str:
@@ -539,7 +538,7 @@ class Talk:
         old = (here - day).days > 5
         why = "my last prices are days old" if old else "I have no fresh prices for part of what you hold" if rest > 0.05 * (was + rest) or any(r["value"] is None for r in rows) else ""
         best = max(same, key=lambda r: abs(r["today_percent"]))
-        end = manner.stocks(self.who, self.level(), change, index, "day", said, why)
+        end = manner.stocks(self.who, change, index, "day", said, why)
         return end + (f" {spoken.plain_name(best['name'])} moved the most, {'up' if best['today_percent'] > 0 else 'down'} {manner.percent(best['today_percent'])}." if len(same) > 1 and abs(best["today_percent"]) >= 1 and not why else "")
 
     def one_stock(self, r: Dict[str, Any], span: str, now: float) -> str:
@@ -661,7 +660,7 @@ class Talk:
         try:
             if brain is None or not brains.here(brain) and a["source"] not in PUBLIC:
                 raise brains.Unavailable("")
-            said = article.explain(brain, self.who, self.level(), got)
+            said = article.explain(brain, self.who, got)
         except brains.Unavailable as e:
             first = " ".join(re.split(r"(?<=[.!?])\s+", got["text"].replace("\n", " "))[:2])[:420]
             return {"said": f"{self.say('simulation' if isinstance(e, brains.Busy) else 'no_brain')} {self.say('opens_with', text=first)}", "sources": cards}
@@ -678,7 +677,7 @@ class Talk:
                 return self.do_expand("that", screen)
             if told and told["act"] == "needs" and len(told["about"]) > 1:
                 rest = told["about"][1:5]
-                return {"said": f"Then there’s {'; '.join(short(e['title'], 14) for e in rest)}.", "sources": [self.card(e) for e in rest]}
+                return {"said": f"Then there’s this, Sir: {'; '.join(short(e['title'], 14) for e in rest)}.", "sources": [self.card(e) for e in rest]}
             return {"said": self.say("unheard")}
         return self.soon(self.say("thinking"), lambda: self.further(last, question))
 
@@ -689,7 +688,7 @@ class Talk:
         try:
             if brain is None or not brains.here(brain) and a["source"] not in PUBLIC:
                 raise brains.Unavailable("")
-            said = article.ask(brain, self.who, self.level(), got, question, last["told"])
+            said = article.ask(brain, self.who, got, question, last["told"])
         except brains.Unavailable as e:
             return {"said": self.say("simulation" if isinstance(e, brains.Busy) else "no_brain"), "sources": cards}
         if said:
@@ -748,12 +747,12 @@ class Talk:
         if not rows:
             return {"said": self.say("list_empty")}
         self.remember("saved", rows[:5])
-        return {"said": f"{spoken.count(len(rows), 'article', 'articles').capitalize()} on your list. " + " ".join(f"{spoken.whole(short(r['title'], 12))}" for r in rows[:3]), "sources": [self.card(r) for r in rows[:5]]}
+        return {"said": f"{spoken.count(len(rows), 'article', 'articles').capitalize()} on your list, Sir. " + " ".join(f"{spoken.whole(short(r['title'], 12))}" for r in rows[:3]), "sources": [self.card(r) for r in rows[:5]]}
 
     # ---- anything else: the notes that were collected, with the sources shown
 
     def do_question(self, t, screen, text=""):
-        a = write.answer(self.cfg, self.store, self.brain, text or t, manner.STYLE[self.who][self.level()], stay=brains.STAY)
+        a = write.answer(self.cfg, self.store, self.brain, text or t, manner.STYLE[self.who], stay=brains.STAY)
         cards = [{"title": n["title"], "url": n["url"], "from": n["source"], "at": n["at"], "entry": n["entry"]} for n in a["notes"][:4]]
         self.remember("question", [{"kind": "entry", "id": n["entry"], "title": n["title"], "at": n["at"], "from": n["source"]} for n in a["notes"][:4] if n["entry"]])
         if not a["notes"]:

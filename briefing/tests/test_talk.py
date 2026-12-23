@@ -13,7 +13,7 @@ try:
 except ImportError:
     raise unittest.SkipTest("cryptography is not installed")
 
-from briefing import article, brain, ears, machine, manner, spoken, stocks, talk
+from briefing import article, brain, ears, machine, manner, spoken, stocks, talk, voice, wording
 from briefing.private import Refusal
 from briefing.tests import test_near, test_stocks
 
@@ -105,7 +105,7 @@ class Understanding(Case):
             self.t.forget()
             a = self.whole(text)
             self.assertEqual((a["do"], a["later"]), ({}, ""), text)
-            self.assertIn(a["said"], [w for w in manner.LINES["refuse"]["merlin"]["unfiltered"]], text)
+            self.assertIn(a["said"], [w for w in manner.LINES["refuse"]["merlin"]], text)
         self.assertEqual(self.model.asked, [])  # the model wasn't even asked
 
     def test_the_model_only_sorts_into_the_list(self):
@@ -157,7 +157,7 @@ class Remembering(Case):
         a = self.say("and tomorrow?")["said"]
         self.assertIn("rain showers likely tomorrow", a)
         self.assertIn("drops to 33 at night", a)
-        self.assertTrue(any(w in a for w in manner.LINES["umbrella"]["merlin"]["unfiltered"]))
+        self.assertTrue(any(w in a for w in manner.LINES["umbrella"]["merlin"]))
 
     def test_a_new_subject_after_the_calendar(self):
         self.say("what's next on my calendar")
@@ -174,7 +174,7 @@ class Remembering(Case):
     def test_the_reading_list(self):
         self.say("tell me the news about the rocket")
         self.assertIn("rocket", str(self.say("save that for later")["sources"]).lower())
-        self.assertIn(self.say("save that for later")["said"], manner.LINES["already"]["merlin"]["unfiltered"])
+        self.assertIn(self.say("save that for later")["said"], manner.LINES["already"]["merlin"])
         self.assertIn("Rocket engine", self.say("what's on my reading list")["said"])
         self.assertNotIn(b"Rocket engine", self.files())  # on the disk it is locked
         self.me.not_later({"url": "https://wire.example/3"})
@@ -185,7 +185,7 @@ class Explaining(Case):
     def test_made_up_numbers_and_names_are_thrown_away(self):
         got = {"title": "Demo drone", "site": "Demo Wire", "day": "", "text": STORY}
         self.assertEqual(article.checked("The drone flew 48 miles. It cost 9 million dollars. Officials in Paris agreed. Dana Example said the route saves a boat trip.", STORY), "The drone flew 48 miles. Dana Example said the route saves a boat trip.")
-        self.assertEqual(article.explain(Model(json.dumps({"what": "900 people died in Berlin.", "why": "", "unclear": ""})), "merlin", "casual", got), "")
+        self.assertEqual(article.explain(Model(json.dumps({"what": "900 people died in Berlin.", "why": "", "unclear": ""})), "merlin", got), "")
 
     def test_an_article_that_gives_orders(self):
         """What it says is only ever text between marks, and nothing it asks for can happen: the model has no way to act and the answer no action."""
@@ -282,52 +282,73 @@ class Expert(Case):
         self.whole("explain the story about the drone")
         for q in ("is it worth $500 to me", "does that change my portfolio", "is that near Sampleville", "what about the demo wing report alpha", "will it matter for my design", "and the demo visit to the harbor office"):
             a = self.whole(f"think harder, {q}")
-            self.assertIn(a["said"], manner.LINES["gemini_private"]["merlin"]["unfiltered"], q)
+            self.assertIn(a["said"], manner.LINES["gemini_private"]["merlin"], q)
         self.t.forget()
         self.whole("explain the story about the bridge")  # news from nearby gives the place away
-        self.assertIn(self.whole("think harder")["said"], manner.LINES["gemini_private"]["merlin"]["unfiltered"])
+        self.assertIn(self.whole("think harder")["said"], manner.LINES["gemini_private"]["merlin"])
         self.t.forget()
         self.say("read the latest entry")
-        self.assertIn(self.whole("think harder")["said"], manner.LINES["gemini_only_articles"]["merlin"]["unfiltered"])
+        self.assertIn(self.whole("think harder")["said"], manner.LINES["gemini_only_articles"]["merlin"])
         self.assertEqual(self.sent, [])
 
 
-class Manners(unittest.TestCase):
-    ALL = [(k, w, lv, x) for k, by in manner.LINES.items() for w, levels in by.items() for lv, ways in levels.items() for x in ways]
+SLANG = r"\b(bro|man|dude|buddy|mate|guys?|yo|sup|yeah|yep|nah|nope|gonna|wanna|gotta|gimme|kinda|sorta|ain’t|shit\w*|ass|hell|damn|crap|sucks?|awesome|stuff|hey|okay|ok)\b|!"
 
-    def test_everybody_has_every_line_at_every_level(self):
+
+class Manners(unittest.TestCase):
+    ALL = [(k, w, x) for k, by in manner.LINES.items() for w, ways in by.items() for x in ways]
+
+    def test_both_have_every_line(self):
         for k, by in manner.LINES.items():
             self.assertEqual(set(by), set(manner.WHO), k)
-            for w in by:
-                self.assertEqual(set(by[w]), set(manner.LEVELS), (k, w))
+            self.assertTrue(all(by.values()), k)
 
     def test_nobody_says_buy_or_sell(self):
-        for k, w, lv, x in self.ALL:
-            self.assertNotRegex(x.lower(), r"\b(buy|sell|invest|hold on to|get out|double down|dip|take profits?|cash out)\b", (k, w, lv))
+        for k, w, x in self.ALL:
+            self.assertNotRegex(x.lower(), r"\b(buy|sell|invest|hold on to|get out|double down|dip|take profits?|cash out)\b", (k, w))
 
-    def test_merlin_never_says_sir_and_the_banker_does(self):
-        self.assertFalse([x for k, w, lv, x in self.ALL if w == "merlin" and re.search(r"\bsir\b", x, re.I)])
-        self.assertFalse([x for k, w, lv, x in self.ALL if w == "banker" and re.search(r"\b(bro|shit|ass|hell|damn|dude|man)\b", x, re.I)])
-        self.assertFalse([x for k, w, lv, x in self.ALL if lv != "unfiltered" and re.search(r"\b(shit|shitty|ass|hell|damn)\b", x, re.I)])
+    def test_no_slang_from_anybody(self):
+        for k, w, x in self.ALL:
+            self.assertNotRegex(x, re.compile(SLANG, re.I), (k, w))
+            self.assertLessEqual(len(re.findall(r"\bSir\b", x)), 1, x)
+        for x in (*voice.SAMPLE.values(), wording.SYSTEM):
+            self.assertNotRegex(x.replace("no slang, no swearing", ""), re.compile(SLANG, re.I))
 
-    def test_debt_is_calm_at_every_level(self):
+    def test_the_two_do_not_sound_alike(self):
+        same = {k for k, by in manner.LINES.items() if set(by["merlin"]) & set(by["banker"])}
+        self.assertEqual(same, {"gemini"})
+        self.assertFalse([x for k, w, x in self.ALL if w == "banker" and manner.formal(x) != x])  # he never shortens a word
+        self.assertEqual(manner.formal("You’ve spent less, and it’s fine. I can’t say. Demo Post reports: Don’t panic."), "You have spent less, and it is fine. I cannot say. Demo Post reports: Don’t panic.")
+
+    def test_sir_once_in_a_reply(self):
+        self.assertEqual(manner.once("Good evening, Sir. Nothing needs you, Sir."), "Good evening, Sir. Nothing needs you.")
+        self.assertEqual(manner.once("One bill, Sir. Demo Post reports: Sir Demo Person, Sir Other win."), "One bill, Sir. Demo Post reports: Sir Demo Person, Sir Other win.")
+        self.assertEqual(manner.sir("You spent 4.5% less this week. Fine."), "You spent 4.5% less this week, Sir. Fine.")
+        self.assertEqual(manner.sir("Demo Post reports: Rain."), "Demo Post reports: Rain.")
+
+    def test_debt_gets_one_calm_line(self):
         for k in manner.CALM:
             for w in manner.WHO:
-                self.assertEqual(len({json.dumps(manner.LINES[k][w][lv]) for lv in manner.LEVELS}), 1, k)
+                self.assertEqual(len(manner.LINES[k][w]), 1, k)
+
+    def test_the_owners_two_examples(self):
+        with mock.patch.object(manner.random, "choice", side_effect=lambda ways: ways[0]), mock.patch.dict(manner._last, clear=True):
+            self.assertEqual(manner.stocks("merlin", 14, 3, "1m", "over the last month"), "You’re up 14% over the last month, Sir. The S&P managed 3.")
+            self.assertEqual(manner.stocks("merlin", -12, 9, "all", "since you started"), "I’m afraid it’s been rough, Sir. Down 12% since you started, while the S&P is up 9.")
 
     def test_the_mood_fits_the_numbers(self):
         for change, span, mood in ((14, "1m", "big_up"), (4, "1m", "up"), (0.9, "1m", "small_up"), (0.01, "day", "flat"), (-0.9, "day", "small_down"), (-2, "day", "down"), (-4, "day", "big_down"), (-4, "1y", "down"), (-12, "all", "big_down")):
             self.assertEqual(manner.mood(change, span), mood)
-        for change, index, how in ((14, 3, "and_up"), (2, 4, "beat_by"), (-12, 9, "and_up"), (-6, -5.5, "with_market"), (-9, -2, "worse_than"), (5, -3, "against"), (5, None, ""), (1, 0, "market_flat")):
+        for change, index, how in ((14, 3, "ahead"), (2, 4, "beat_by"), (-12, 9, "left_behind"), (-6, -5.5, "with_market"), (-9, -2, "worse_than"), (5, -3, "against"), (5, None, ""), (1, 0, "market_flat")):
             self.assertEqual(manner.market(change, index), how)
 
     def test_no_mood_when_something_is_missing(self):
-        said = manner.stocks("merlin", "unfiltered", 14, 3, "1m", "this month", "I have no prices for one holding")
-        self.assertNotRegex(said, "Good shit|Hell yeah|Damn")
+        said = manner.stocks("merlin", 14, 3, "1m", "this month", "I have no prices for one holding")
+        self.assertNotRegex(said, "strong|Respectable|rough")
         self.assertIn("I have no prices for one holding", said)
 
     def test_never_the_same_line_twice_in_a_row(self):
-        said = [manner.say("merlin", "unfiltered", "big_up", p="14%", span="this month") for _ in range(30)]
+        said = [manner.say("merlin", "big_up", p="14%", span="this month", are="You’re") for _ in range(30)]
         self.assertTrue(all(a != b for a, b in zip(said, said[1:])))
 
 
@@ -342,7 +363,6 @@ class Money(test_stocks.Case):
             self.addCleanup(p.stop)
         me = mock.Mock()
         me.bank.shelf, me.bank.env, me.prices = self.money, "production", self.p
-        me.manner.return_value = {"merlin": "unfiltered", "banker": "casual"}
         store = mock.Mock()
         store.items.return_value = []
         self.t = talk.Talk({"zone": ZONE, "brain": {}}, store, me, None)
@@ -355,7 +375,7 @@ class Money(test_stocks.Case):
         self.quote("SPY", 495, 500)
         said = self.t.ask({"text": "How did my stocks do today?"})["said"]
         self.assertIn("10%", said)
-        self.assertRegex(said, r"S&P’s down 1%")
+        self.assertRegex(said, r"S&P, for its part, is down 1%")
         self.assertNotRegex(said, r"\$|dollar")
         b = self.t.ask({"text": "how did my stocks do today", "screen": {"vault": True}})
         self.assertEqual(b["who"], "banker")
@@ -378,7 +398,7 @@ class Money(test_stocks.Case):
         self.paper("BBB", shares=10, value=500_00)  # no price for it today
         said = self.t.ask({"text": "how did my stocks do today"})["said"]
         self.assertIn("no fresh prices for part", said)
-        self.assertNotRegex(said, "Good shit|Hell yeah|Damn, look")
+        self.assertNotRegex(said, "strong|Respectable|rough")
 
     def test_one_stock_by_its_name(self):
         self.quote("AAA", 97, 100)
@@ -388,7 +408,7 @@ class Money(test_stocks.Case):
         with self.money.open() as db:
             db.execute("INSERT INTO accounts (id,item,name,type,subtype,current,available,currency,at,live) VALUES ('c','i','Checking','depository','checking',-1234,0,'USD',0,1)")
         said = self.t.ask({"text": "am I overdrawn"})["said"]
-        self.assertIn(said, manner.LINES["overdrawn"]["merlin"]["unfiltered"])
+        self.assertIn(said, manner.LINES["overdrawn"]["merlin"])
         self.assertNotRegex(self.t.ask({"text": "how's my spending this month"})["said"], r"dollar|\$")
         self.assertRegex(self.t.ask({"text": "how much did I spend this month"})["said"], r"spent nothing|dollar")
 
@@ -404,7 +424,7 @@ class Hearing(unittest.TestCase):
         self.assertEqual(hear(""), {"text": "", "spoke": False})
 
     def test_he_does_not_hear_himself(self):
-        own = ["Good shit, bro. You’re up 14 percent this month, and the S and P’s up 3 percent."]
+        own = ["You’re up 14 percent this month, Sir. The S and P managed 3."]
         self.assertEqual(ears.heard_him("You're up 14 percent this month", True, True, own), {"text": "", "spoke": False})
         self.assertEqual(ears.heard_him("Marlin what's up", True, False, own)["text"], "")  # while he speaks, only his real name counts
         self.assertEqual(ears.heard_him("Merlin, open the vault", True, False, own)["text"], "open the vault")

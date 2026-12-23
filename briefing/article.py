@@ -77,11 +77,11 @@ def read(item: Dict[str, Any]) -> Dict[str, Any]:
 
 
 ASK = ("Explain the article in the notes to the owner. Use only what the article says; add nothing you know from elsewhere. Copy numbers and names exactly.\n"
-       "Reply with JSON only: {\"what\": \"...\", \"why\": \"...\", \"unclear\": \"...\"}. what: what happened, at most 32 words. why: why it matters according to the article, at most 26 words; empty if the article doesn't say. "
+       "Reply with JSON only, without 'Sir' in it: {\"what\": \"...\", \"why\": \"...\", \"unclear\": \"...\"}. what: what happened, at most 32 words. why: why it matters according to the article, at most 26 words; empty if the article doesn't say. "
        "unclear: one thing the article leaves open or doesn't say, at most 18 words; empty if nothing stands out.")
 MORE = "Answer the owner's question from the article in the notes, in at most 70 words of plain text. Use only what the article says. Copy numbers and names exactly. If the article doesn't answer it, say that the article doesn't say."
 ON = "Tell the owner two or three further facts from the article in the notes that have not been said yet, in at most 70 words of plain text. Use only what the article says. Copy numbers and names exactly."
-COMMON = set("i the a an it its he she they we you this that these those there then but and so or if when while what why how who where in on at of to for from by with as no not yes one two three also still even now today yesterday tomorrow according article report sir bro january february march april may june july august september october november december monday tuesday wednesday thursday friday saturday sunday".split())
+COMMON = set("i the a an it its he she they we you this that these those there then but and so or if when while what why how who where in on at of to for from by with as no not yes one two three also still even now today yesterday tomorrow according article report sir january february march april may june july august september october november december monday tuesday wednesday thursday friday saturday sunday".split())
 
 
 def checked(said: str, text: str) -> str:
@@ -100,10 +100,10 @@ def _notes(got: Dict[str, Any]) -> str:
     return brains.notes(f"{got['title']}\n{got['site']}, {got['day']}\n\n{got['text'][:LONGEST]}")
 
 
-def explain(brain, who: str, level: str, got: Dict[str, Any]) -> str:
+def explain(brain, who: str, got: Dict[str, Any]) -> str:
     """About 75 words, or nothing when too little of it held up."""
     whole = f"{got['title']} {got['site']} {got['text']}"
-    reply = brain.ask(f"{manner.STYLE[who][level]}\n{ASK}", _notes(got), most=320, as_json=True, stay=brains.STAY)
+    reply = brain.ask(f"{manner.STYLE[who]}\n{ASK}", _notes(got), most=320, as_json=True, stay=brains.STAY)
     try:
         said = json.loads(re.search(r"\{.*\}", reply, re.S).group())
     except (AttributeError, ValueError):
@@ -116,9 +116,9 @@ def explain(brain, who: str, level: str, got: Dict[str, Any]) -> str:
     return " ".join([end(what), f"Why it matters: {end(why)}" if why else "The article doesn’t say why it matters.", *([f"What’s unclear: {end(unclear)}"] if unclear else [])])
 
 
-def ask(brain, who: str, level: str, got: Dict[str, Any], question: str, before: List[str]) -> str:
+def ask(brain, who: str, got: Dict[str, Any], question: str, before: List[str]) -> str:
     """A question about the article that was just read, or more of it."""
     whole = f"{got['title']} {got['site']} {got['text']}"
     task = f"{MORE}" if question else ON
     told = "" if not before else "\n\nAlready said: " + " ".join(before)[-1200:].replace("<notes>", "").replace("</notes>", "")
-    return checked(brain.ask(f"{manner.STYLE[who][level]}\n{task}", f"{_notes(got)}{told}" + (f"\n\nQuestion: {question}" if question else ""), most=240, stay=brains.STAY), whole)
+    return checked(brain.ask(f"{manner.STYLE[who]}\n{task}", f"{_notes(got)}{told}" + (f"\n\nQuestion: {question}" if question else ""), most=240, stay=brains.STAY), whole)
