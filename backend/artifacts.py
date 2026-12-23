@@ -21,6 +21,8 @@ LARGE = "large"  # the folder inside an entry's own that holds what came in chun
 MAX_ZIP_MEMBERS = 5000
 MAX_ZIP_BYTES = 8 * 1024**3
 
+import room  # noqa: E402  (it needs the two roots above)
+
 _hash_cache: Dict[Tuple[str, int, int], str] = {}
 
 
@@ -105,6 +107,7 @@ def extract_zip(zip_path: str, dest: str) -> List[Tuple[str, str]]:
             parts = m.filename.replace("\\", "/").split("/")
             if ".." in parts or parts[0] == "" or ":" in parts[0]:
                 raise ValueError(f"ZIP contains an unsafe path: {m.filename}")
+        room.check(sum(m.file_size for m in members))
         used = set()
         for m in members:
             parts = [_safe_part(p) for p in m.filename.replace("\\", "/").split("/") if p not in ("", ".")]

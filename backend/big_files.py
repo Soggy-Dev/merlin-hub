@@ -12,19 +12,18 @@ import hashlib
 import os
 import re
 import secrets
-import shutil
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, AsyncIterator, Dict, List, Optional, Set
 
 import db
+import room
 from artifacts import LARGE, UPLOAD_ROOT, kind_of, path_for, uri_for
 from db import SubmissionRow, UploadRow
 
 MB, GB = 1024**2, 1024**3
 CHUNK_BYTES = 50 * MB  # what Cloudflare lets through is 100 MB; the gateway stops at 50 too
 MAX_BYTES = int(float(os.getenv("MERLIN_UPLOAD_MAX_GB") or 1) * GB)
-KEEP_FREE_BYTES = int(float(os.getenv("MERLIN_UPLOAD_KEEP_FREE_GB") or 20) * GB)
 SILENCE = timedelta(minutes=float(os.getenv("MERLIN_UPLOAD_LINK_MINUTES") or 30))
 MAX_OPEN = 10  # links of one agent at the same time
 REMEMBER = timedelta(days=7)  # how long a closed link can still say why it is closed
@@ -73,14 +72,11 @@ def _drop(path: str) -> None:
         pass
 
 
-def _say(size: float) -> str:
-    return f"{size / GB:.1f} GB" if size >= GB else f"{size / MB:.1f} MB"
-
-
 def _check_room(still_to_come: int) -> None:
-    left = shutil.disk_usage(UPLOAD_ROOT).free - still_to_come
-    if left < KEEP_FREE_BYTES:
-        raise Refused(507, f"There is not enough room: {_say(KEEP_FREE_BYTES)} of the disk must stay free.")
+    try:
+        room.check(still_to_come)
+    except room.NoRoom as exc:
+        raise Refused(507, str(exc))
 
 
 def request(args: Dict[str, Any], agent: str, host: str) -> Dict[str, Any]:
@@ -93,7 +89,7 @@ def request(args: Dict[str, Any], agent: str, host: str) -> Dict[str, Any]:
     if not isinstance(sha, str) or not _SHA.match(sha):
         raise Refused(422, "'sha256' must be the SHA-256 of the whole file, 64 hex characters.")
     if size > MAX_BYTES:
-        raise Refused(413, f"The file is too big: {_say(size)}. The limit is {_say(MAX_BYTES)}.")
+        raise Refused(413, f"The file is too big: {room.say(size)}. The limit is {room.say(MAX_BYTES)}.")
     name, sha = clean_name(name), sha.lower()
     if not _HOST.match(host or ""):
         raise Refused(503, "Large files can only be sent through MERLIN's public address.")

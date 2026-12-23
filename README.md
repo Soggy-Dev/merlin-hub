@@ -250,7 +250,7 @@ For a throwaway ngrok URL instead: `ngrok http 8080` (needs the gateway port pub
 
 A link ends after 30 minutes without a chunk, and what had arrived is deleted. An agent can attach only to entries it submitted itself, and may have 10 links open. Allowed: .step, .stp, .stl, .xlsx, .csv, .zip, .png, .jpg, .pdf, .md, .txt, .json and .py. Nothing is unpacked or run, and the files are left out of the audit. The entry shows each with its size and a download button.
 
-Settings in `.env`: `MERLIN_UPLOAD_MAX_GB` (1), `MERLIN_UPLOAD_KEEP_FREE_GB` (20; refused if less would stay free) and `MERLIN_UPLOAD_LINK_MINUTES` (30). The code is `backend/big_files.py`.
+Settings in `.env`: `MERLIN_UPLOAD_MAX_GB` (1), `MERLIN_UPLOAD_KEEP_FREE_GB` (20; refused if less would stay free), `MERLIN_UPLOAD_TOTAL_GB` (25; all stored files together, the trash and hand-offs too) and `MERLIN_UPLOAD_LINK_MINUTES` (30). The last two limits hold for every file, also those sent along with an entry and what a ZIP unpacks to. The code is `backend/big_files.py` and `backend/room.py`.
 
 Register a hand-off whose files live elsewhere (local only, needs `X-Merlin-Secret`; for files on this PC use **Publishing hand-offs** below):
 `curl -X POST localhost:8000/api/handoffs -H "X-Merlin-Secret: $MERLIN_INGEST_SECRET" -H "Content-Type: application/json" -d '{"division":"ENGINEERING","title":"...","commit_sha":"<sha>","manifest_sha256":"<64 hex>","artifacts":[{"name":"a.step","sha256":"<64 hex>","size_bytes":1,"uri":"/uploads/..."}]}'`

@@ -6,6 +6,8 @@ from typing import Awaitable, Callable, Dict, List, Optional, Tuple
 
 import httpx
 
+import room
+
 INBOX_ROOT = os.path.abspath(os.getenv("INBOX_ROOT", "/app/inbox"))
 GITHUB_TOKEN = os.getenv("GITHUB_TOKEN", "").strip()
 GITHUB_REPOS = [r.strip() for r in os.getenv("GITHUB_REPOS", "").split(",") if r.strip()]
@@ -23,6 +25,7 @@ async def watch_inbox_loop(ingest_cb: IngestCallback):
     processed_dir = os.path.join(INBOX_ROOT, ".processed")
     os.makedirs(processed_dir, exist_ok=True)
 
+    waiting = set()
     while True:
         try:
             entries = [
@@ -32,6 +35,14 @@ async def watch_inbox_loop(ingest_cb: IngestCallback):
             ]
             for fname in entries:
                 fpath = os.path.join(INBOX_ROOT, fname)
+                try:
+                    room.check(os.path.getsize(fpath))
+                except room.NoRoom as exc:  # it stays in the inbox until there is room
+                    if fname not in waiting:
+                        print(f"[inbox] a file has to wait: {exc}", flush=True)
+                    waiting.add(fname)
+                    continue
+                waiting.discard(fname)
                 with open(fpath, "rb") as f:
                     data = f.read()
                 dest = os.path.join(processed_dir, f"{uuid.uuid4().hex[:6]}_{fname}")

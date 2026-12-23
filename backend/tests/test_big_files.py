@@ -2,10 +2,12 @@
 The part with a database is skipped unless MERLIN_TEST_DATABASE_URL and DATABASE_URL both name the same throwaway Postgres; its tables are emptied."""
 import asyncio
 import hashlib
+import io
 import os
 import sys
 import tempfile
 import unittest
+import zipfile
 from collections import namedtuple
 from datetime import timedelta
 from unittest import mock
@@ -18,6 +20,8 @@ from starlette.requests import ClientDisconnect  # noqa: E402
 import artifacts  # noqa: E402
 import big_files  # noqa: E402
 import main  # noqa: E402
+import room  # noqa: E402
+import unpacker  # noqa: E402
 
 URL = os.getenv("MERLIN_TEST_DATABASE_URL", "")
 SECRET = "test-secret-for-this-file-only"
@@ -34,6 +38,37 @@ class NameTests(unittest.TestCase):
         for bad in ("a.exe", "a.html", "a.svg", "a.jpeg", "a.step.bat", "a", ".py", "..", "a.py/", "a.zip.", ""):
             with self.assertRaises(big_files.Refused, msg=bad):
                 big_files.clean_name(bad)
+
+
+class RoomTests(unittest.TestCase):
+    """The files that come along with an entry, and what a ZIP unpacks to."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root, self.free = folder.name, 10**12
+        for patch in (mock.patch.object(artifacts, "UPLOAD_ROOT", self.root), mock.patch.object(artifacts, "HANDOFF_ROOT", self.root), mock.patch.object(unpacker, "UPLOAD_ROOT", self.root),
+                      mock.patch.object(room.shutil, "disk_usage", lambda path: Disk(10**13, 0, self.free)), mock.patch.object(room, "TOTAL_BYTES", 5000)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_a_full_disk_or_a_full_store_saves_nothing(self):
+        self.free = room.KEEP_FREE_BYTES + 99
+        with self.assertRaisesRegex(room.NoRoom, "must stay free"):
+            unpacker.unpack_submission_files("a", "GROK", [("a.txt", b"x" * 100)])
+        self.free = 10**12
+        unpacker.unpack_submission_files("a", "GROK", [("a.txt", b"x" * 3000)])
+        with self.assertRaisesRegex(room.NoRoom, "storage is full"):
+            unpacker.unpack_submission_files("b", "GROK", [("b.txt", b"x" * 1500), ("c.txt", b"x" * 1500)])
+        self.assertEqual(os.listdir(self.root), ["a"])
+
+    def test_a_zip_that_would_grow_too_big_stays_packed(self):
+        held = io.BytesIO()
+        with zipfile.ZipFile(held, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("big.txt", "x" * 1_000_000)
+        out = unpacker.unpack_submission_files("a", "GROK", [("a.zip", held.getvalue())])
+        self.assertEqual(out["files"], ["a.zip"])
+        self.assertLess(room.used(), 5000)
 
 
 @unittest.skipUnless(URL and URL == os.getenv("DATABASE_URL"), "needs a throwaway database")
@@ -60,7 +95,7 @@ class UploadTests(unittest.TestCase):
             mock.patch.object(big_files, "UPLOAD_ROOT", self.root),
             mock.patch.object(big_files, "PARTS", os.path.join(self.root, ".incoming")),
             mock.patch.object(big_files, "CHUNK_BYTES", 1000),
-            mock.patch.object(big_files.shutil, "disk_usage", lambda path: Disk(10**12, 0, self.free)),
+            mock.patch.object(room.shutil, "disk_usage", lambda path: Disk(10**12, 0, self.free)),
         ):
             patch.start()
             self.addCleanup(patch.stop)
@@ -202,13 +237,22 @@ class UploadTests(unittest.TestCase):
         self.refused("No entry")
 
     def test_the_disk_keeps_its_room(self):
-        self.free = big_files.KEEP_FREE_BYTES + 4000
+        self.free = room.KEEP_FREE_BYTES + 4000
         token = self.link()
         self.refused("must stay free", file_name="b.zip")  # the first one still has to fit too
-        self.free = big_files.KEEP_FREE_BYTES + 100
+        self.free = room.KEEP_FREE_BYTES + 100
         self.assertEqual(self.send(token, 0, self.data[:1000]).status_code, 507)
         self.free = 10**11
         self.assertEqual(self.send(token, 0, self.data[:1000]).status_code, 200)
+
+    def test_all_files_together_have_a_limit(self):
+        with mock.patch.object(room, "TOTAL_BYTES", 6000):
+            first = self.link()
+            self.refused("storage is full", file_name="b.zip", size_bytes=4000)  # the first one is still on its way
+            for at in (0, 1000, 2000):
+                self.assertEqual(self.send(first, at, self.data[at:at + 1000]).status_code, 200)
+            self.refused("storage is full", file_name="b.zip", size_bytes=3600, sha256="1" * 64)
+            self.link(file_name="b.zip", size_bytes=3000, sha256="2" * 64)
 
     def test_only_through_the_gateway_and_only_with_a_link(self):
         token = self.link()

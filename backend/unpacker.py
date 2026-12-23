@@ -6,6 +6,7 @@ from typing import Any, Dict, List, Tuple
 
 import pandas as pd
 
+import room
 from artifacts import UPLOAD_ROOT, describe, extract_zip, uri_for
 
 os.makedirs(UPLOAD_ROOT, exist_ok=True)
@@ -55,6 +56,7 @@ def unpack_submission_files(
     Saves uploaded files (including unpacking .zip bundles like cfd_run_14.zip),
     extracts CSV numeric stats with Pandas, collects text reports, and catalogs images.
     """
+    room.check(sum(len(content) for _, content in raw_files))  # raises before anything is saved
     sub_dir = os.path.join(UPLOAD_ROOT, sub_id)
     os.makedirs(sub_dir, exist_ok=True)
 

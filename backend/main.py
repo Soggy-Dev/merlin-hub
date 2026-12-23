@@ -26,6 +26,7 @@ import light
 import handoffs
 import mcp_tools
 import quota
+import room
 import topics
 from artifacts import HANDOFF_ROOT, scan_upload_folder
 from auditor import deferred_retry_loop, process_submission, rebuild_unpacked, sort_later_loop
@@ -194,6 +195,11 @@ app.add_middleware(
     allow_headers=["Content-Type", "X-Merlin-Secret"],
 )
 app.add_middleware(OriginGuard)  # added last, so it runs first
+
+@app.exception_handler(room.NoRoom)
+async def no_room(request: Request, exc: room.NoRoom):
+    return JSONResponse(status_code=507, content={"detail": str(exc)})
+
 
 os.makedirs(UPLOAD_ROOT, exist_ok=True)
 app.mount("/uploads", StaticFiles(directory=UPLOAD_ROOT), name="uploads")
