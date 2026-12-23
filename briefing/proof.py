@@ -11,7 +11,7 @@ from typing import Any, Dict, Iterable, List, Tuple
 from . import config
 from .vault import MARK
 
-PATHS = ("/", "/health", "/brief", "/sources", "/ask", "/private/settings", "/private/money", "/private/stocks", "/private/place", "/private/spoken", "/connect/x", "/hall", "/api/submissions", "/local/vault/keys.locked", "/mcp/../private/money", "/mcp%2f..%2fprivate%2fmoney")
+PATHS = ("/", "/health", "/brief", "/sources", "/ask", "/private/settings", "/private/money", "/private/stocks", "/private/place", "/private/spoken", "/private/talk", "/private/later", "/private/wake", "/hear", "/connect/x", "/hall", "/api/submissions", "/api/expert", "/mcp/../api/expert", "/upload/../api/expert", "/local/vault/keys.locked", "/mcp/../private/money", "/mcp%2f..%2fprivate%2fmoney")
 Row = Tuple[str, bool, str]
 
 

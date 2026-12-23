@@ -4,13 +4,16 @@ import re
 import secrets as chance
 import threading
 import time
+import urllib.error
+import urllib.request
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Dict, Optional
 from urllib.parse import urlsplit
 
-from . import config, proof, spoken, stocks, sums, wording
+from . import config, machine, manner, proof, spoken, stocks, sums, wording
 from . import place as places
+from . import talk as talking
 from . import voice as voices
 from .bank import LIMIT, Banks, say
 from .net import BankError
@@ -22,7 +25,7 @@ KEYS = {"plaid_client": ("Plaid client ID", r"[0-9a-f]{24}"), "plaid_sandbox": (
         "finnhub": ("Finnhub key", r"[A-Za-z0-9]{15,60}"), "tiingo": ("Tiingo key", r"[A-Za-z0-9]{30,60}"),
         "calendar": ("Google Calendar secret address", r"https://calendar\.google\.com/calendar/ical/[A-Za-z0-9%._@+-]+/private-[A-Za-z0-9]+/basic\.ics")}
 DEFAULTS = {"mode": "sandbox", "money_at": "06:00"}
-VOICE = {"voice": "blend", "volume": 80, "muted": False, "quiet": True, "from": "22:00", "to": "07:00"}
+VOICE = {"voice": "blend", "volume": 80, "muted": False, "quiet": True, "from": "22:00", "to": "07:00", "level": "unfiltered", "banker": "lewis", "banker_level": "casual", "wake": False}
 CLOCK = r"([01]\d|2[0-3]):[0-5]\d"
 
 
@@ -37,7 +40,7 @@ class Private:
         self.vault = Vault(config.path(cfg["vault"]), config.path(password) if password else None, [config.path(c) for c in cfg.get("vault_copies", [])])
         self.keys, self.home = Keys(self.vault), Shelf(self.vault, "home", NOTES)
         self.banks = {env: Banks(self.vault, self.keys, env, ask) for env in ("sandbox", "production")}
-        self.voice = voices.Voice(cfg)
+        self.voice, self.ears, self.talk, self.told_of = voices.Voice(cfg), None, None, []  # the server puts the ears and the conversation in here
         self.place = places.Place(self.vault, cfg)
         self.reading_near = lambda: False
         self.store, self.nearby = None, lambda: None  # the server puts the cache and its reader in here
@@ -45,8 +48,8 @@ class Private:
         cfg["topics"] = self.home.note("topics") or [t.strip() for t in cfg.get("interests", "").split(",") if t.strip()]
         self.prices = stocks.Prices(self.vault, self.keys, ask_prices)
         self.reading, self.told, self.pricing, self.seen = threading.Lock(), "", threading.Lock(), 0.0
-        self.gets = {"settings": self.settings, "money": self.money, "report": self.report, "marks": self.marks, "stocks": self.stocks, "trend": self.trend, "voice": self.how, "place": self.around, "spoken": self.spoken}
-        self.posts = {"key": self.key, "settings": self.change, "connect": self.connect, "read": self.read_now, "category": self.category, "unmark": self.unmark, "prove": self.prove, "watch": self.watch, "alerts": self.alerts, "voice": self.tune, "words": self.words, "say": self.say, "city": self.city, "topics": self.topics, "spoken": self.was_said, "amounts": self.amounts}
+        self.gets = {"settings": self.settings, "money": self.money, "report": self.report, "marks": self.marks, "stocks": self.stocks, "trend": self.trend, "voice": self.how, "place": self.around, "spoken": self.spoken, "later": self.later}
+        self.posts = {"key": self.key, "settings": self.change, "connect": self.connect, "read": self.read_now, "category": self.category, "unmark": self.unmark, "prove": self.prove, "watch": self.watch, "alerts": self.alerts, "voice": self.tune, "words": self.words, "say": self.say, "city": self.city, "topics": self.topics, "spoken": self.was_said, "amounts": self.amounts, "talk": self.speak_with, "ready": self.ready, "later": self.not_later}
 
     # ---------------------------------------------------------------- settings
 
@@ -189,16 +192,25 @@ class Private:
     # ---------------------------------------------------------------- voice
 
     def how(self, q: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
-        """How the butler speaks. `hush`: it is quiet time, so nothing is said unasked."""
+        """How Merlin and the banker speak. `hush`: it is quiet time, so nothing is said unasked."""
         v = {**VOICE, **(self.home.note("voice") or {})}
         now = time.strftime("%H:%M")
         hush = v["quiet"] and v["from"] != v["to"] and (v["from"] <= now < v["to"] if v["from"] < v["to"] else now >= v["from"] or now < v["to"])
-        return {**v, "hush": hush, "here": self.voice.here, "choices": [{"id": k, "name": n} for k, (n, _) in voices.VOICES.items()]}
+        return {**v, "hush": hush, "here": self.voice.here, "locked": machine.locked(), "hears": self.ears is not None and self.ears.here, "levels": list(manner.LEVELS), "choices": self._choices("merlin"), "banker_choices": self._choices("banker")}
+
+    @staticmethod
+    def _choices(who: str):
+        return [{"id": k, "name": voices.VOICES[k][0]} for k in voices.FOR[who]]
+
+    def manner(self) -> Dict[str, str]:
+        """How plainly each of them talks."""
+        v = {**VOICE, **(self.home.note("voice") or {})}
+        return {"merlin": v["level"], "banker": v["banker_level"]}
 
     def tune(self, b: Dict[str, Any]) -> Dict[str, Any]:
         new = {k: v for k, v in self.how().items() if k in VOICE}
         for k, v in b.items():
-            fits = {"voice": v in voices.VOICES if isinstance(v, str) else False, "volume": isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 100, "muted": isinstance(v, bool), "quiet": isinstance(v, bool),
+            fits = {"voice": isinstance(v, str) and v in voices.FOR["merlin"], "banker": isinstance(v, str) and v in voices.FOR["banker"], "level": isinstance(v, str) and v in manner.LEVELS, "banker_level": isinstance(v, str) and v in manner.LEVELS, "wake": isinstance(v, bool), "volume": isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 100, "muted": isinstance(v, bool), "quiet": isinstance(v, bool),
                     "from": bool(re.fullmatch(CLOCK, str(v))), "to": bool(re.fullmatch(CLOCK, str(v)))}
             if not fits.get(k):
                 raise Refusal("The voice can’t be set like that.")
@@ -210,11 +222,12 @@ class Private:
         return {"parts": voices.pieces(str(b.get("text") or ""))}
 
     def say(self, b: Dict[str, Any]) -> bytes:
-        text, who = str(b.get("text") or ""), b.get("voice") or self.how()["voice"]
+        text, whose = str(b.get("text") or ""), "banker" if b.get("who") == "banker" else "merlin"
+        who = b.get("voice") or self.how()["banker" if whose == "banker" else "voice"]
         if not self.voice.here:
             raise Refusal("The voice isn’t installed on this computer.")
         if b.get("sample"):
-            text = voices.SAMPLE
+            text = voices.SAMPLE[whose]
         if who not in voices.VOICES or not 0 < len(text) <= 2 * voices.LONGEST:
             raise Refusal("I can’t say that.")
         return self.voice.say(text, who)
@@ -268,11 +281,63 @@ class Private:
 
     def spoken(self, q: Dict[str, str]) -> Dict[str, Any]:
         d = spoken.daily(self.cfg, self.store, self)
+        self.told_of = d["about"]
         return {**d, "said": self.home.note("spoken") == d["day"], "waiting": self.place.busy.locked() or self.reading_near()}
 
     def was_said(self, b: Dict[str, Any]) -> Dict[str, Any]:
         self.home.note("spoken", str(b.get("day") or "")[:10])
+        if self.talk:
+            self.talk.was_told(self.told_of)
         return {}
+
+    # ---------------------------------------------------------------- being spoken to
+
+    def speak_with(self, b: Dict[str, Any]) -> Dict[str, Any]:
+        try:
+            return self.talk.ask(b)
+        except talking.Refused as e:
+            raise Refusal(str(e))
+
+    def ready(self, b: Dict[str, Any]) -> Dict[str, Any]:
+        """The button is being held: the ears and the voice are fetched into memory while the owner still speaks."""
+        for part in (self.ears, self.voice):
+            if part is not None and part.here:
+                threading.Thread(target=part.wake, daemon=True).start()
+        return {}
+
+    def later(self, q: Dict[str, str]) -> Dict[str, Any]:
+        return {"rows": self.home.note("later") or []}
+
+    def not_later(self, b: Dict[str, Any]) -> Dict[str, Any]:
+        """Taken off by hand, under the bell. Nobody can say it away."""
+        rows = self.home.note("later") or []
+        self.home.note("later", [r for r in rows if r["url"] != b.get("url")])
+        return {"said": "Taken off your list."}
+
+    def secret_in(self, text: str) -> bool:
+        """Whether a question that would go to Gemini holds something private: an amount, an account, a bank, a holding, a place, an appointment, an entry."""
+        t = f" {re.sub(r'[^a-z0-9$%]+', ' ', text.lower())} "
+        names = [str(a[k]) for a in self.bank.shelf.all("SELECT a.name, i.bank FROM accounts a JOIN items i ON i.id=a.item") for k in ("name", "bank") if a[k]]
+        names += [r["name"] for r in self.bank.shelf.all("SELECT q.name FROM held h JOIN papers q ON q.id=h.paper") if r["name"]] + [r["symbol"] for r in self.bank.shelf.all("SELECT q.symbol FROM held h JOIN papers q ON q.id=h.paper") if len(r["symbol"] or "") > 2]
+        p = self.place.now() or {}
+        names += re.split(r",\s*", f"{p.get('area') or ''},{self.cfg.get('area') or ''}") + ([i["title"] for s in ("calendar", "merlin") for i in self.store.items(s, most=500)] if self.store else [])
+        flat = lambda n: re.sub(r"[^a-z0-9]+", " ", n.lower()).strip()  # noqa: E731
+        return bool(re.search(r"\$ ?\d|\b\d[\d ]* dollars\b|\bmy (?:money|account|bank|stocks?|portfolio|balance|debt|loan|rent|salary|calendar|address|home|house|city|town|design|company|entry|entries|project)\b|\b(?:you|we) (?:said|told|talked)\b", t)) or any(len(f) > 2 and f" {f} " in t for n in names if (f := flat(n))) or any(f" {' '.join(w[k:k + 4])} " in t for n in names for w in [flat(n).split()] for k in range(len(w) - 3))
+
+    def ask_expert(self, url: str, question: str):
+        """(code, answer) from the hub, which fetches the article itself and counts the request against its limits. Only these two things are sent."""
+        body = json.dumps({"url": url, "question": question[:300]}).encode()
+        ask = urllib.request.Request(f"{self.cfg['hub']}/api/expert", body, {"Content-Type": "application/json", "X-Merlin-Secret": config.from_env("MERLIN_INGEST_SECRET")})
+        try:
+            with urllib.request.urlopen(ask, timeout=90) as r:
+                return r.status, json.loads(r.read(400_000))
+        except urllib.error.HTTPError as e:
+            try:
+                return e.code, json.loads(e.read(20_000))
+            except ValueError:
+                return e.code, {}
+        except (OSError, ValueError):
+            return 0, {"detail": "The hub didn’t answer, so nothing was sent."}
 
     def amounts(self, b: Dict[str, Any]) -> Dict[str, Any]:
         return {"text": spoken.amounts(self)}

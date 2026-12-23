@@ -35,7 +35,9 @@ DEFAULTS: Dict[str, Any] = {
     "speech": "base.en",  # the Whisper model that hears push-to-talk questions; "" turns it off
     "brain": {
         "use": "gemma",  # gemma, server, antigravity or none
-        "gemma": {"url": "http://127.0.0.1:11434", "model": "gemma4:e2b", "free_gb": 4.0},
+        "gemma": {"url": "http://127.0.0.1:11434", "model": "gemma4:e2b", "free_gb": 4.0, "graphics_gb": 5.0},  # fast: sorting and quick answers. graphics_gb: what must be free on the graphics card to load it beside a simulation
+        "smart": {"model": "", "free_gb": 7.0, "graphics_gb": 8.0},  # a bigger model in the same Ollama for explaining and follow-ups; empty: the fast one does that too
+        "expert": True,  # "think harder": one public article and the question go to Gemini through the hub, at most 5 times a day
         "server": {"url": "http://127.0.0.1:8080", "model": ""},  # any server that speaks the OpenAI chat format, for example on another computer
         "antigravity": {"program": "agy"},
         "private_to_cloud": False,  # entries and other private notes go only to a model on your own computers unless this is true

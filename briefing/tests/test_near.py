@@ -224,7 +224,7 @@ class Speaking(Case):
         d = spoken.daily(self.cfg, self.store, self.me)
         self.assertEqual([x["part"] for x in d["lines"]], ["hello", "weather", "needs", "news", "news"])
         self.assertIn("It’ll be mostly sunny today, with a high of 77, and a 40 percent chance of rain.", d["text"])
-        self.assertIn("Two things are waiting for you.", d["text"])
+        self.assertRegex(d["text"], r"(?i)two things (are )?waiting")
 
     def test_never_too_long(self):
         self.store.put("merlin", [{"id": 1, "title": "word " * 70, "at": NOW, "extra": {"rating": "needs_you", "agent": "CLAUDE", "status": "PENDING"}}], True)
@@ -249,7 +249,7 @@ class Speaking(Case):
         with mock.patch("briefing.spoken.money", side_effect=RuntimeError):
             d = spoken.daily(self.cfg, self.store, self.me)
         self.assertIn("couldn’t put together the part on money", d["text"])
-        self.assertIn("Two things are waiting for you.", d["text"])
+        self.assertRegex(d["text"], r"(?i)two things (are )?waiting")
 
     def test_a_reason_only_from_a_headline_that_fits(self):
         p, row = self.me.prices, {"symbol": "AAA", "name": "Demo Works Inc", "today_percent": 4.0, "price_at": NOW}

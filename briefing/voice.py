@@ -12,10 +12,13 @@ from .aloud import aloud
 
 STAY = 300  # seconds the voice stays in memory after it last spoke
 LONGEST = 700  # characters in one go; the hall asks sentence by sentence
-VOICES = {"george": ("George", {"bm_george": 1.0}), "fable": ("Fable", {"bm_fable": 1.0}), "blend": ("George and Fable", {"bm_george": 0.6, "bm_fable": 0.4})}
+VOICES = {"george": ("George", {"bm_george": 1.0}, "en-gb"), "fable": ("Fable", {"bm_fable": 1.0}, "en-gb"), "blend": ("George and Fable", {"bm_george": 0.6, "bm_fable": 0.4}, "en-gb"),
+          "lewis": ("Lewis", {"bm_lewis": 1.0}, "en-gb"), "daniel": ("Daniel", {"bm_daniel": 1.0}, "en-gb"), "michael": ("Michael, American", {"am_michael": 1.0}, "en-us")}
+FOR = {"merlin": ("blend", "george", "fable"), "banker": ("lewis", "daniel", "michael")}  # who may speak with which
 PACE = 1.0  # as the voice was recorded; stretched, it drags
 BREATH = 0.32  # seconds of silence after each piece, or the next sentence treads on its heels
-SAMPLE = "Good evening. It’s Tuesday, December 22, and the rain should clear by 9:30 PM. Your next appointment isn’t until tomorrow, and nothing in the house is on fire, which I consider a promising start."
+SAMPLE = {"merlin": "Hey, it’s Tuesday, December 22, and the rain should clear by 9:30 PM. Your next meeting isn’t until tomorrow, and you’re up 2% today, so honestly, not a bad day.",
+          "banker": "Good evening, Sir. A splendid month: you are up 14%, while the market rose 3%. The books are in order, and the vault is quiet."}
 
 SAID = [(r"\bM\.E\.R\.L\.I\.N\.?", "Merlin"), (r"\bS&P\b", "S and P"), (r"\s&\s", " and "), (r"\bNWS\b", "National Weather Service"), (r"\be\.g\.", "for example"), (r"\bi\.e\.", "that is"), (r"\bvs\.?(?=\s)", "versus"), (r"\bapprox\.", "approximately"),
         (r"°\s?F\b", " degrees"), (r"°\s?C\b", " degrees Celsius"), (r"(?<=\d)\s?mph\b", " miles an hour"), (r"(?<=\d)\s?km/h\b", " kilometres an hour"), (r"[−–](?=\$?\d)", "minus "), (r"\s[–—]\s", ", ")]
@@ -58,21 +61,35 @@ class Voice:
         self.model, self.styles = folder / "kokoro-v1.0.onnx", folder / "voices-v1.0.bin"
         self.here = self.model.exists() and self.styles.exists() and importlib.util.find_spec("kokoro_onnx") is not None
         self._it, self._used, self._lock = None, 0.0, threading.Lock()
+        self.lately: List[Any] = []  # (when, words) of the last half minute, so that he can tell his own voice from the owner's
+
+    def _load(self):
+        if self._it is None:
+            import onnxruntime
+            from kokoro_onnx import Kokoro
+            how = onnxruntime.SessionOptions()
+            how.intra_op_num_threads = 6
+            self._it = Kokoro.from_session(onnxruntime.InferenceSession(str(self.model), how, providers=["CPUExecutionProvider"]), str(self.styles))
+        self._used = time.time()
+
+    def wake(self) -> None:
+        with self._lock:
+            self._load()
+
+    def own(self) -> List[str]:
+        self.lately = [x for x in self.lately if time.time() - x[0] < 45]
+        return [t for _, t in self.lately]
 
     def say(self, text: str, voice: str = "blend") -> bytes:
         """A WAV of it. Neither the text nor the sound is saved."""
         import numpy
         text = spoken(text)[:LONGEST]
         with self._lock:
-            if self._it is None:
-                import onnxruntime
-                from kokoro_onnx import Kokoro
-                how = onnxruntime.SessionOptions()
-                how.intra_op_num_threads = 6
-                self._it = Kokoro.from_session(onnxruntime.InferenceSession(str(self.model), how, providers=["CPUExecutionProvider"]), str(self.styles))
-            self._used = time.time()
+            self._load()
+            self.own()
+            self.lately.append((time.time(), text))
             style = sum(self._it.get_voice_style(name) * part for name, part in VOICES[voice][1].items())
-            sound, rate = self._it.create(text, voice=style.astype("float32"), speed=PACE, lang="en-gb")
+            sound, rate = self._it.create(text, voice=style.astype("float32"), speed=PACE, lang=VOICES[voice][2])
             self._used = time.time()
         sound = numpy.concatenate([sound, numpy.zeros(int(rate * BREATH), sound.dtype)])
         out = io.BytesIO()

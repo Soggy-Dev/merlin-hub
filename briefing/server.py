@@ -12,7 +12,7 @@ from typing import Any, Dict
 
 from . import caller
 from . import ears as speech
-from . import music, write
+from . import machine, music, talk, write
 from .catalog import SOURCES
 from .net import Reader
 from .private import Private, Refusal
@@ -70,6 +70,8 @@ class Worker(threading.Thread):
             private.reading_near = self.near.locked
             private.place.changed = self.soon
         self.cfg, self.store, self.brain, self.busy, self.ears = cfg, store, brain, threading.Lock(), speech.Ears(cfg)
+        if private:
+            private.ears, private.talk = self.ears, talk.Talk(cfg, store, private, brain)
 
     def run(self):
         while True:
@@ -90,7 +92,10 @@ class Worker(threading.Thread):
                     self.private.voice.rest()
             except Exception as e:  # only its kind: what it says could hold something private
                 print(f"[briefing] private: {type(e).__name__}", flush=True)
-            time.sleep(30)
+            for _ in range(6):
+                if self.private and self.private.talk.turns and machine.locked():
+                    self.private.talk.forget()
+                time.sleep(5)
 
     def nearby(self):
         """Finds the place again if that is due, then reads what depends on it."""
@@ -189,6 +194,22 @@ def handler(cfg, store, brain, worker, private=None):
             self.end_headers()
             self.wfile.write(data)
 
+        def listen(self, q: Dict[str, str]) -> None:
+            """A few seconds from a microphone that is always on. Only what was said to Merlin comes back; the rest is dropped here, unread and unsaved."""
+            size = int(self.headers.get("Content-Length") or 0) if (self.headers.get("Content-Length") or "0").isdigit() else 0
+            if not worker.ears.here or size % 2 or not speech.RATE // 2 < size <= speech.RATE * 2 * 20 or self.headers.get("Content-Type") != "application/octet-stream":
+                self.drop(size)
+                return self.reply(400, {"error": "not a recording"})
+            how = private.how()
+            if not how["wake"] or how["hush"] or how["muted"] or how["locked"]:
+                self.drop(size)
+                return self.reply(200, {"text": "", "spoke": False, "off": True})
+            try:
+                self.reply(200, speech.heard_him(worker.ears.hear(self.take(size), sure=True), q.get("speaking") == "1", q.get("open") == "1", private.voice.own()))
+            except Exception as e:
+                print(f"[briefing] wake: {type(e).__name__}", flush=True)
+                self.reply(500, {"error": "I couldn’t make that out."})
+
         def drop(self, size: int) -> None:
             """Takes in what is refused, up to a point: closing the line on it would lose the answer on its way."""
             self.taken, left = True, min(size, 8_000_000)
@@ -258,6 +279,8 @@ def handler(cfg, store, brain, worker, private=None):
             if self.path.startswith("/private/"):
                 if not self.of_the_hall():
                     return
+                if self.path.partition("?")[0] == "/private/wake":
+                    return self.listen(dict(urllib.parse.parse_qsl(self.path.partition("?")[2])))
                 how, given = private.posts.get(self.path[9:]), self.body()
                 return self.told(how, given) if how and given is not None else self.reply(400 if how else 404, {"error": "not something I can do"})
             size = int(self.headers.get("Content-Length") or 0) if (self.headers.get("Content-Length") or "0").isdigit() else 0

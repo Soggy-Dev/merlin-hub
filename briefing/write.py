@@ -161,21 +161,21 @@ def dated(question: str, now: Optional[float] = None) -> str:
     return re.sub(r"\b(today|tonight|yesterday)\b", lambda m: f"{m[1]} ({name(-1 if m[1].lower() == 'yesterday' else 0)})", out, flags=re.I)
 
 
-def answer(cfg: Dict[str, Any], store, brain, question: str) -> Dict[str, Any]:
+def answer(cfg: Dict[str, Any], store, brain, question: str, style: str = "You are Merlin, a close friend of the owner. Relaxed, everyday words.", stay: str = "2m") -> Dict[str, Any]:
     found = [i for i in pick(store, question) if brain is None or brains.may_see(cfg, brain, BY_NAME[i["source"]].private)]
     card = lambda n, i: {"n": n, "title": i["title"], "source": BY_NAME[i["source"]].title, "url": i["url"], "entry": i["extra"].get("entry", ""), "at": i["at"]}  # noqa: E731
     all_cards = [card(n, i) for n, i in enumerate(found, 1)]
     if not found:
         return {"answer": "Nothing I have collected mentions that.", "notes": [], "by": "search"}
     listed = "\n\n".join(f"[{n}] {BY_NAME[i['source']].title}{', ' + datetime.fromtimestamp(i['at']).strftime('%A %Y-%m-%d') if i['at'] and i['source'] != 'airspace' else ''}: {i['title']}\n{i['text'][:1100]}" for n, i in enumerate(found, 1))
-    system = (f"You are Merlin and answer the owner's question from the numbered notes. It is {time.strftime('%A, %Y-%m-%d %H:%M')}.\n"
+    system = (f"{style} Answer the owner's question from the numbered notes. It is {time.strftime('%A, %Y-%m-%d %H:%M')}.\n"
               "Answer first, in at most 90 words of plain text without markup. Put the number of each note you used after the fact, like [2]. Copy numbers exactly. If the notes don't answer the question, say so and name what is closest.")
     if brain is None:
         return {"answer": "", "why": "No language model is chosen, so here is what fits your words.", "notes": all_cards[:8], "by": "search"}
     try:
-        text = clean(brain.ask(system, f"{brains.notes(listed)}\n\nQuestion: {dated(question)}", most=380, stay="2m"))
+        text = clean(brain.ask(system, f"{brains.notes(listed)}\n\nQuestion: {dated(question)}", most=380, stay=stay))
     except brains.Unavailable as e:
-        return {"answer": "", "why": f"{e} Here is what fits your words.", "notes": all_cards[:8], "by": "search"}
+        return {"answer": "", "why": f"{e} Here is what fits your words.", "notes": all_cards[:8], "by": "search", "busy": isinstance(e, brains.Busy)}
     text = re.sub(r"\[([\d,\s]+)\]", lambda m: "".join(f"[{n}]" for n in re.findall(r"\d+", m.group(1)) if 1 <= int(n) <= len(found)), text)
     text = re.sub(r"(?<=[.!?\]])\s*(?:\[\d+\][,;\s]*){2,}$", lambda m: "" if re.search(r"\[\d+\]", text[:m.start()]) else m.group(), text).strip()  # a bare list of numbers at the end repeats what stands above
     used = {int(n) for n in re.findall(r"\[(\d+)\]", text)}

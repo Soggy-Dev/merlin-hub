@@ -21,6 +21,7 @@ from starlette.requests import ClientDisconnect
 import agents
 import big_files
 import details
+import expert
 import light
 import handoffs
 import mcp_tools
@@ -571,6 +572,23 @@ async def api_set_handoff_active(handoff_id: str, req: HandoffActiveRequest, x_m
     if not row:
         raise HTTPException(status_code=404, detail="Hand-off not found")
     return row
+
+
+class ExpertRequest(BaseModel):
+    url: str = Field(..., max_length=2000)
+    question: str = Field(..., max_length=300)
+
+    model_config = {"extra": "forbid"}  # the address and the question; there is no field for anything else
+
+
+@app.post("/api/expert")
+async def api_expert(req: ExpertRequest, x_merlin_secret: Optional[str] = Header(default=None)):
+    """One public article and one question for Gemini. Only the briefing on this computer asks this; the gateway doesn't forward it."""
+    _require_secret(x_merlin_secret)
+    try:
+        return await expert.ask(req.url, req.question)
+    except expert.Refused as e:
+        raise HTTPException(status_code=e.code, detail=str(e))
 
 
 @app.get("/api/audit/status")

@@ -167,6 +167,10 @@ class ModelBudget:
         day = _pacific_day()
         return day if self._ask(self._counts.take, day, model.name, cap_of(model)) else None
 
+    def take_named(self, name: str, cap: int) -> bool:
+        """Counts one use of a feature that has a daily limit of its own, beside the models' caps."""
+        return self._ask(self._counts.take, _pacific_day(), name, cap)
+
     def record_failure(self, model: ModelChoice, day: str) -> None:
         self._ask(self._counts.failed, day, model.name)
 

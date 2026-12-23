@@ -32,7 +32,7 @@ def fresh(rows: List[Item], topic: str = "") -> List[Item]:
         if not r["at"] or not now - DAY < r["at"] <= now + 600 or not source or key in seen:
             continue
         seen.add(key)
-        by.setdefault(source, []).append({"id": r["id"], "title": title, "text": "", "url": r["url"], "at": r["at"], "extra": {"from": source, "topic": topic}})
+        by.setdefault(source, []).append({"id": r["id"], "title": title, "text": "", "url": r["url"], "at": r["at"], "extra": {"from": source, "topic": topic, "site": r["extra"].get("site", "")}})
     out = []
     while any(by.values()):
         out += [v.pop(0) for v in by.values() if v]

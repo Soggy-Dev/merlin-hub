@@ -1,0 +1,768 @@
+"""What Merlin and the banker can do when they are spoken to. A fixed list: code matches the words first, and the model only sorts what code doesn't know into the same list.
+Nothing here can delete, send, buy or change a setting. The last ten minutes are kept in memory only, and are gone after that, when the computer is locked and at a restart."""
+import json
+import re
+import secrets as chance
+import threading
+import time
+from datetime import date, datetime, timedelta
+from typing import Any, Callable, Dict, List, Optional, Tuple
+from zoneinfo import ZoneInfo
+
+from . import article, machine, manner, spoken, stocks, sums, write
+from . import brain as brains
+from .sources import link
+
+KEEP = 600  # seconds of the conversation that are remembered
+LATER = 60  # articles on the reading list, at most
+DAY = 86_400
+WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+PAPERS = ("near_news", "topics", "news", "xtech", "rules")
+PUBLIC = ("topics", "news", "xtech", "rules")  # what may go to Gemini: not the news near the owner, which gives away the place, and not headlines about what they own
+BOARDS = {"vault": r"\b(vault|treasury|safe|bank(er)?)\b", "needs": r"\bneeds? (you|me)\b|\bto.?do\b", "results": r"\bresults?\b", "great": r"\bgreat board\b|\bmain board\b|\bbig board\b", "brief": r"\b(morning )?brief(ing)?\b", "bell": r"\b(bell|settings|reading list)\b", "topics": r"\b(orb|topics|entries)\b"}
+SPANS = {"day": "today", "1w": "over the last week", "1m": "over the last month", "3m": "over the last three months", "1y": "over the last year", "all": "since you started"}
+NTH = {"first": 0, "1st": 0, "second": 1, "2nd": 1, "third": 2, "3rd": 2, "fourth": 3, "4th": 3, "fifth": 4, "5th": 4, "last": -1}
+
+POLITE = r"^(?:(?:hey|hi|ok|okay|yo|so|well|um|uh|and|but|please|now|just|alright|all right|bro|man|dude|then)[, ]+)*(?:(?:can|could|would|will) (?:you|u)(?: please| just| maybe)? |(?:i|i’d|i'd) (?:want|need|would like|like) you to |go ahead and |let(?:’s|'s) |i (?:want|wanna|need) to )?(?:please |just |quickly )*"
+FORBIDDEN = (r"(?:delete|remove|erase|trash|clear|wipe|archive|restore|get rid of|throw (?:out|away)|send|email|e-mail|mail|text|message|reply|respond|write (?:to|back|a reply)|post|tweet|publish|upload|share|forward|call|buy|sell|trade|invest|purchase|order|pay|transfer|wire|move (?:\$?\d|my|the|some|all)|deposit|withdraw|donate|"
+             r"change|set|switch|adjust|rename|edit|update|connect|disconnect|unlink|cancel|subscribe|unsubscribe|turn (?:on|off|up|down)|enable|disable|install|uninstall|download|run|execute|start|launch|restart|shut ?down|reboot|kill|approve|accept|decline|sign|submit|book|schedule|create|make (?:a|an|me)|add (?!.*(?:reading )?list)|merge|commit|push|rate|mark)\b")
+
+
+class Refused(Exception):
+    pass
+
+
+def tidy(text: str) -> Tuple[str, str]:
+    """(the words without courtesies, who was addressed)"""
+    t = " ".join(text.lower().replace("’", "'").split())
+    who = ""
+    m = re.match(r"^(?:(?:hey|hi|ok|okay|yo|hello)[, ]+)?(?:(merlin|merlyn|marlin|merlins)|((?:mister |mr\.? |the |ask (?:the )?|my )*banker))\b[,.!:]*\s*", t)
+    if m and (m[2] is None or len(t) > m.end() or t.startswith(("banker", "hey", "ask"))):
+        who, rest = ("merlin" if m[1] else "banker"), t[m.end():]
+        t = rest or "hello"
+    elif re.search(r"[, ](merlin|banker)[.?!]*$", t):
+        who = "merlin" if "merlin" in t[-9:] else "banker"
+        t = re.sub(r"[, ]+(merlin|banker)[.?!]*$", "", t)
+    t = re.sub(r"[.!]+$", "", re.sub(POLITE, "", t)).strip()
+    return t, who
+
+
+def day_in(t: str, today: date) -> Tuple[Optional[date], str]:
+    if re.search(r"day after tomorrow", t):
+        return today + timedelta(days=2), "the day after tomorrow"
+    if "tomorrow" in t:
+        return today + timedelta(days=1), "tomorrow"
+    if re.search(r"\b(today|tonight|this (morning|afternoon|evening))\b", t):
+        return today, "tonight" if "tonight" in t else "today"
+    if "weekend" in t:
+        return today + timedelta(days=(5 - today.weekday()) % 7 if today.weekday() < 5 else 0), "the weekend"
+    for n, name in enumerate(WEEKDAYS):
+        if re.search(rf"\b{name}\b", t):
+            return today + timedelta(days=(n - today.weekday()) % 7 or 7), name.capitalize()
+    return None, ""
+
+
+def span_in(t: str) -> str:
+    for span, words in (("all", r"since (?:i|we) (?:started|began)|overall|all[ -]time|\bever\b|in total|so far in total|from the start|since the beginning"), ("3m", r"three months|3 months|quarter"), ("1y", r"\byear"), ("1m", r"\bmonth"), ("1w", r"\bweek")):
+        if re.search(words, t):
+            return span
+    return "day"
+
+
+def content(t: str) -> List[str]:
+    """The words that say which one is meant."""
+    drop = r"^(?:article|story|stories|news|headline|piece|post|entry|entries|note|one|ones|thing|expand|elaborate|explain|read|open|show|save|later|more|about|on|upon|that|this|those|for|out|loud|aloud|again|please|from|with|into|up|down|go|dig|deeper|break|tell|say|says|said|does|mean|means|latest|new|last|next|first|second|third|fourth|fifth|another|other|same|it|its|me|my|the|a|an|to|of|in|and|is|was|what|what's|whats|which|who|how|why|you|your|i|bro|man|dude|harder|think|summarize|summary|sum)$"
+    return [w for w in re.findall(r"[a-z0-9][a-z0-9'&-]+", t) if not re.match(drop, w)]
+
+
+def short(title: str, most: int = 9) -> str:
+    words = title.split()
+    return " ".join(words[:most]).rstrip(",;:-–—") + ("…" if len(words) > most else "")
+
+
+class Talk:
+    def __init__(self, cfg: Dict[str, Any], store, private, brain):
+        self.cfg, self.store, self.private, self.brain = cfg, store, private, brain
+        self.turns: List[Dict[str, Any]] = []
+        self.later: Dict[str, Tuple[float, Callable[[], Dict[str, Any]]]] = {}
+        self.lock = threading.RLock()
+
+    # ---------------------------------------------------------------- memory
+
+    def forget(self) -> None:
+        with self.lock:
+            self.turns, self.later = [], {}
+
+    def recent(self) -> List[Dict[str, Any]]:
+        now = time.time()
+        with self.lock:
+            self.turns = [t for t in self.turns if now - t["at"] < KEEP][-30:]
+            self.later = {k: v for k, v in self.later.items() if now - v[0] < KEEP}
+            return self.turns
+
+    def remember(self, act: str, about: Optional[List[Dict[str, Any]]] = None, **more: Any) -> None:
+        self.recent()
+        with self.lock:
+            self.turns.append({"at": time.time(), "act": act, "about": about or [], "said": "", **more})
+
+    def was_told(self, items: List[Dict[str, Any]]) -> None:
+        """The briefing named these, so "that article" can mean them."""
+        self.remember("brief", items)
+
+    # ---------------------------------------------------------------- the way in
+
+    def ask(self, b: Dict[str, Any]) -> Dict[str, Any]:
+        """`text` is what was heard, `screen` what is open: ids that are looked up here, never words to trust."""
+        if b.get("later"):
+            with self.lock:
+                job = self.later.pop(str(b["later"]), None)
+            if not job:
+                raise Refused("I’ve lost the thread. Ask me again.")
+            return self._out(job[1](), "")
+        text = " ".join(str(b.get("text") or "").split())[:600]
+        screen = {k: str(v)[:600] for k, v in (b.get("screen") or {}).items() if k in ("entry", "board", "article", "vault", "piece", "symbol", "list") and isinstance(v, (str, bool)) and v} if isinstance(b.get("screen"), dict) else {}
+        t, called = tidy(text)
+        self.who = called or ("banker" if screen.get("vault") else "merlin")
+        if machine.locked():
+            self.forget()
+            raise Refused("The computer is locked.")
+        self.recent()
+        if not re.search(r"\w", t):
+            return self._out({"said": self.say("unheard")}, text)
+        return self._out(self.answer(t, text, screen), text)
+
+    def _out(self, a: Dict[str, Any], heard: str) -> Dict[str, Any]:
+        with self.lock:
+            if self.turns and a.get("said"):
+                self.turns[-1]["said"] = a["said"]
+        who = a.pop("who", None) or self.who
+        return {"heard": heard, "who": who, "name": manner.WHO[who], "said": "", "sources": [], "do": {}, "later": "", **a}
+
+    def say(self, key: str, **values: Any) -> str:
+        return manner.say(self.who, self.level(), key, **values)
+
+    def level(self) -> str:
+        return self.private.manner()[self.who]
+
+    def soon(self, line: str, job: Callable[[], Dict[str, Any]]) -> Dict[str, Any]:
+        """Something to say now, and a ticket for the rest: silence longer than three seconds feels like nothing happened."""
+        token, who = chance.token_urlsafe(9), self.who
+
+        def run():
+            self.who = who
+            return {"who": who, **job()}
+        with self.lock:
+            self.later[token] = (time.time(), run)
+        return {"said": line, "later": token}
+
+    # ---------------------------------------------------------------- what was meant
+
+    def answer(self, t: str, text: str, screen: Dict[str, str]) -> Dict[str, Any]:
+        act, extra = self.meant(t, screen)
+        if act:
+            return getattr(self, f"do_{act}")(t, screen, **extra)
+        return self.soon(self.say("thinking"), lambda: self.sorted(t, text, screen))
+
+    def meant(self, t: str, screen: Dict[str, str]) -> Tuple[str, Dict[str, Any]]:
+        last = self.turns[-1] if self.turns else {}
+        has = lambda words: re.search(words, t) is not None  # noqa: E731
+        if has(r"^(?:stop|shut up|shut it|quiet|be quiet|silence|enough|that's enough|okay enough|never ?mind|forget it|hush|pause|cancel that|zip it)(?: (?:it|now|talking|please|bro|man|speaking|reading|that))*$"):
+            return "stop", {}
+        if last.get("options"):  # the answer to "which one?"
+            n = self.chosen(t, last["options"])
+            if n is not None:
+                return last["then"], {"item": last["options"][n], **last.get("extra", {})}
+        if has(r"\b(?:should|shall|do) (?:i|we)\b.*\b(?:buy|sell|invest|hold|dump|short|get (?:in|out)|cash out)\b|\b(?:good|right|bad) (?:time|idea|moment) to (?:buy|sell|invest)|\b(?:what|which) (?:stock|stocks|shares?|company|etf)?\b.*\b(?:should|to) (?:i )?(?:buy|sell|invest)|worth buying|is .{2,40} a (?:good )?(?:buy|sell)\b"):
+            return "advice", {}
+        if has(r"\bthink (?:a lot |much |way )?harder\b|\bask gemini\b|\buse gemini\b|\bexpert\b"):
+            return "expert", {}
+        listed = has(r"\breading list\b|\bsaved (?:for later|articles|stories)\b|\bwhat did i save\b|\bmy saved\b")
+        if has(r"^(?:save|keep|bookmark|remember)\b.*\b(?:that|this|it|article|story|one|later|headline)\b|\bfor later$|^read (?:it|that|this) later|^add .*\blist\b"):
+            return "save", {}
+        if has("^" + FORBIDDEN) and not has(r"^(?:text|post|mail|order|share|shares|call|trade|run|rate|mark|book|start) (?:of|from|is|was|were|are|did|for)\b|^run (?:me )?(?:through|down)|^start (?:with|the brief|my brief)|^update me|^make me (?:smarter|laugh)|^set (?:me )?straight"):
+            return "refuse", {}
+        if has(r"\b(?:and|then|also) (?:please )?" + FORBIDDEN) and not has(r"^(?:what|how|why|when|who|where|did|does|is|are|was)\b"):
+            return "refuse", {}
+        if listed:
+            return "saved_list", {}
+        if has(r"^(?:open|enter|go (?:in)?to|take me (?:in)?to|show me|let me see|bring up|pull up|show)\b"):
+            board = next((b for b, words in BOARDS.items() if has(words)), "")
+            if has(r"\b(?:article|story|link|page|website|source|original)\b") and not board:
+                return "open_article", {}
+            if has(r"\b(?:entry|submission)\b") or has(r"^(?:open|show(?: me)?|pull up|bring up) (?:it|that|this|(?:the )?(?:first|second|third|fourth|fifth|last)(?: one)?)$"):
+                return ("open_article" if last.get("about") and last["about"][0]["kind"] == "article" and not has("entry") else "open_entry"), {}
+            if board and has(r"^(?:open|enter|go|take|bring|pull|show)\b") and not (board in ("results", "needs", "topics") and has(r"\bstocks?\b")):
+                return "open_board", {"board": board}
+        if has(r"^(?:close|leave|exit|go back|get out)\b"):
+            return "close", {}
+        if has(r"\bread\b.*\b(?:entry|submission|result|note)\b|^read (?:me )?(?:it|that|this|(?:the )?(?:first|second|third|fourth|fifth|last)(?: one)?)(?: (?:to me|out(?: loud)?|aloud|out loud))?$"):
+            return ("expand" if last.get("about") and last["about"][0]["kind"] == "article" and not has("entry|submission|result|note") and not screen.get("entry") else "read_entry"), {}
+        if has(r"^(?:say (?:that|it) again|repeat(?: that| it)?|what did you (?:just )?say|come again|pardon|what\??)$"):
+            return "again", {}
+        if has(r"^(?:brief me|(?:give me |do )?(?:my |the )?(?:morning |daily )?brief(?:ing)?|catch me up|update me|what did i miss)\b"):
+            return "brief", {}
+        if has(r"\b(?:expand|elaborate)\b|\b(?:article|story|headline)\b.*\b(?:about|say|mean|summar)|\b(?:explain|summari[sz]e|sum up|break down|go deeper|dig (?:deeper )?into|tell me (?:more )?about|read|what's|what is)\b.*\b(?:article|story|headline|piece)\b|^(?:explain|break down|summari[sz]e) (?:it|that|this)\b|^(?:tell me more|more) about (?:it|that|this|the (?:first|second|third|fourth|fifth|last))\b|^(?:explain|expand on) the (?:first|second|third|fourth|fifth|last)"):
+            if has(r"^(?:tell me more|more) about (?:it|that|this)\b") and last.get("read"):
+                return "more", {}
+            return "expand", {}
+        if has(r"^(?:go on|continue|keep going|carry on|and then|then what|more|tell me more|what else|anything else|go ahead)\??$"):
+            return "more", {}
+        if has(r"^(?:the )?(?:first|second|third|fourth|fifth|last)(?: one)?$") and last.get("about"):
+            return ("expand" if last["about"][0]["kind"] == "article" else "read_entry"), {}
+        if m := re.match(r"^(?:what about |how about |for |on )?((?:\S+ ?){1,5}?)\??$", t):
+            if last.get("act") in ("weather", "calendar", "stocks", "spending") and (day_in(m[1], date.today())[0] or re.search(r"\b(?:week|month|year|quarter|started|overall)", m[1])):
+                return last["act"], {}
+        if has(r"^(?:hello|hi|hey|yo|sup|good (?:morning|afternoon|evening|day))(?: (?:there|merlin|bro|man|sir))?\??$|^what's up\??$"):
+            return "hi", {}
+        if has(r"\bhow (?:are|r) (?:you|u)\b|\bhow's it going\b|\bhow you doing\b|\byou (?:ok|good|alright)\b"):
+            return "fine", {}
+        if has(r"^(?:thanks|thank you|thx|cheers|nice|great|cool|awesome|perfect|good (?:job|work))\b.{0,24}$"):
+            return "thanks", {}
+        if has(r"\bwhat (?:time|day|date)(?: is it| is today|'s today)?\b|\bwhat's the (?:time|date|day)\b"):
+            return "clock", {}
+        if has(r"\bneeds? (?:me|my)\b|\bwaiting (?:for|on) me\b|\b(?:do i|i) (?:need|have) to do\b|\bon my plate\b|\bto.?do list\b|\banything (?:urgent|waiting)\b|\bwhat should i do\b|\bwhat's (?:urgent|waiting)\b"):
+            return "needs", {}
+        if has(r"\b(?:weather|forecast|umbrella|jacket|temperature|degrees|rain|raining|snow|snowing|windy|sunny|hot out|cold out|how (?:hot|cold|warm)|is it (?:cold|hot|warm))\b"):
+            return "weather", {}
+        if has(r"\b(?:calendar|appointments?|meetings?|schedule|agenda|events?)\b|\bam i (?:free|busy)\b|\b(?:do i have|have i got|what do i have|what've i got) (?:anything |something )?(?:on |going on |planned )?(?:today|tonight|tomorrow|this|next|on|" + "|".join(WEEKDAYS) + r")\b|^what's next\??$|\bwhen's my next\b"):
+            return "calendar", {}
+        if has(r"\b(?:overdraft|overdrawn|debts?|owe|owing|below zero|in the red|behind on)\b"):
+            return "debt", {}
+        if has(r"\b(?:bills?|due|rent)\b"):
+            return "bills", {}
+        if has(r"\bnet worth\b|\bhow much (?:am i|are we) worth\b|\bhow much (?:money )?(?:do i|have i|i) (?:have|got)\b|\b(?:balance|balances)\b|\bhow much is in\b"):
+            return "worth", {}
+        if has(r"\b(?:spend|spent|spending|expenses|income|earn(?:ed)?|money (?:in|come|came)|(?:did|do|have) i (?:make|made)|subscriptions?|money|finances)\b") and not has(r"\bstocks?|shares|portfolio|market\b"):
+            return "spending", {}
+        if has(r"\b(?:stocks?|portfolio|shares|investments?|holdings|market|s ?& ?p|s and p|etfs?|movers?|winners?|losers?|roth|ira)\b") or self.held(t):
+            return "stocks", {}
+        if has(r"\b(?:news|headlines?|going on|happening|stories|articles?)\b"):
+            return "news", {}
+        if last.get("read") and (has(r"\b(?:it|that|this|they|them|he|she|those|there)\b") or has(r"^(?:why|how|who|when|where|what|so|and|does|did|is|are|was|will)\b")):
+            return "more", {"question": t}
+        return "", {}
+
+    def chosen(self, t: str, options: List[Dict[str, Any]]) -> Optional[int]:
+        for w, n in NTH.items():
+            if re.search(rf"\b{w}\b", t) and (n < len(options)):
+                return n % len(options)
+        if m := re.match(r"^(?:number |the )?(one|two|three|1|2|3)\b(?: one)?$", t):
+            n = {"one": 0, "1": 0, "two": 1, "2": 1, "three": 2, "3": 2}[m[1]]
+            return n if n < len(options) else None
+        words = set(content(t))
+        hits = [len(words & set(content(o["title"].lower()))) for o in options]
+        return hits.index(max(hits)) if words and max(hits) and hits.count(max(hits)) == 1 else None
+
+    def sorted(self, t: str, text: str, screen: Dict[str, str]) -> Dict[str, Any]:
+        """The model puts what code didn't know into the same list. It has no say beyond that."""
+        kinds = {"needs": "what is waiting for them or needs a decision", "calendar": "their appointments", "weather": "the weather", "stocks": "how their stocks or the market did", "spending": "their spending or income", "news": "the news in general", "expand": "wants an article explained", "vault": "wants the vault opened", "question": "any other question, or a request for something else"}
+        if self.brain is not None and brains.here(self.brain):
+            try:
+                said = self.brain.ask("Sort what the owner said into one kind. Reply with JSON only: {\"kind\": \"...\"}. The kinds: " + "; ".join(f"{k}: {v}" for k, v in kinds.items()) + ".", brains.notes(text), most=20, as_json=True, stay=brains.STAY)
+                kind = str(json.loads(re.search(r"\{.*?\}", said, re.S).group()).get("kind"))
+                if kind == "vault":
+                    return self.do_open_board(t, screen, board="vault")
+                if kind in kinds and kind != "question":
+                    return getattr(self, f"do_{kind}")(t, screen)
+            except (brains.Unavailable, AttributeError, ValueError):
+                pass
+        return self.do_question(t, screen, text)
+
+    # ---------------------------------------------------------------- which one
+
+    def row(self, kind: str) -> List[Dict[str, Any]]:
+        """The last list that was read out: "the second one" counts from there, also after one of them was opened."""
+        return next((x["about"] for x in reversed(self.turns) if len(x["about"]) > 1 and x["about"][0]["kind"] == kind), [])
+
+    def articles(self) -> Dict[str, Dict[str, Any]]:
+        """Every article that is known here, by its address."""
+        out: Dict[str, Dict[str, Any]] = {}
+        for s in PAPERS:
+            for i in self.store.items(s, most=120):
+                if link(i["url"]):
+                    out[i["url"]] = {"kind": "article", "id": i["url"], "url": i["url"], "title": i["title"], "from": i["extra"].get("from") or {"xtech": "Army xTech", "rules": "Federal Register"}.get(s, ""), "site": i["extra"].get("site", ""), "at": i["at"], "source": s, "rank": i["extra"].get("rank", 99)}
+        for n in self.private.prices.shelf.all("SELECT * FROM news ORDER BY at DESC LIMIT 300"):
+            if link(n["url"]):
+                out.setdefault(n["url"], {"kind": "article", "id": n["url"], "url": n["url"], "title": n["title"], "from": n["source"], "site": "", "at": n["at"], "source": "stocks", "symbol": n["symbol"], "rank": 99})
+        return out
+
+    def which(self, t: str, screen: Dict[str, str], then: str, **extra: Any) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
+        """(the article, or what to ask back)"""
+        known = self.articles()
+        told = next((x for x in reversed(self.turns) if x["about"] and x["about"][0]["kind"] == "article"), None)
+        near = told["about"] if told else []
+        row = self.row("article")
+        for w, n in NTH.items():
+            if re.search(rf"\b{w}\b", t) and row and n < len(row) and not (w == "last" and re.search(r"last (?:night|week|month|year)", t)):
+                return row[n], None
+        words = content(t)
+        if words:
+            score = lambda a: sum(1 if w in (h := set(re.findall(r"[a-z0-9'&-]+", a["title"].lower()))) else 0.8 if any(len(w) > 3 and (x.startswith(w[:max(4, len(w) - 2)])) for x in h) else 0.6 if w in (a["from"] or "").lower().split() else 0 for w in words)  # noqa: E731
+            for pool in (near, list(known.values())):
+                best = sorted(((score(a), a) for a in pool), key=lambda x: (-x[0], -(x[1]["at"] or 0)))
+                if best and best[0][0] >= max(0.8, 0.5 * len(words)):
+                    top = [a for s, a in best if s >= best[0][0] - 0.01]
+                    if len(top) == 1 or best[0][0] >= 3:
+                        return top[0], None
+                    return None, self.choose(top[:3], then, **extra)
+            return None, None
+        if screen.get("article") in known:
+            return known[screen["article"]], None
+        if len(near) == 1 or told and told.get("read"):
+            return near[0], None
+        if near:
+            return None, self.choose(near[:3], then, **extra)
+        seen = [a for a in known.values() if a["source"] == "stocks" and a.get("symbol") == screen.get("symbol")] if screen.get("symbol") else self.shown() if screen.get("list") else []
+        if len(seen) == 1:
+            return seen[0], None
+        return (None, self.choose(seen[:3], then, **extra)) if seen else (None, None)
+
+    def shown(self) -> List[Dict[str, Any]]:
+        """The headlines as the bell and the brief list them."""
+        now = time.time()
+        return [a for s in ("near_news", "topics") for a in sorted((a for a in self.articles().values() if a["source"] == s and (a["at"] or 0) > now - DAY), key=lambda a: a["rank"])[:2]]
+
+    def choose(self, options: List[Dict[str, Any]], then: str, **extra: Any) -> Dict[str, Any]:
+        self.remember("which", options, options=options, then=then, extra=extra)
+        nth = ["First", "second", "third"]
+        return {"said": self.say("which", list=", ".join(f"{'the ' if n else ''}{nth[n] if n else 'The first'}: {short(o['title'], 7)}" for n, o in enumerate(options)) + "?"), "sources": [self.card(o) for o in options]}
+
+    @staticmethod
+    def card(a: Dict[str, Any]) -> Dict[str, Any]:
+        return {"title": a["title"], "url": a.get("url", ""), "from": a.get("from", ""), "at": a.get("at"), "entry": a["id"] if a["kind"] == "entry" else ""}
+
+    def entries(self) -> List[Dict[str, Any]]:
+        return [{"kind": "entry", "id": e["id"], "title": e["title"], "at": e["at"], "needs": e["extra"].get("rating") == "needs_you", "from": str(e["extra"].get("agent") or "").title()} for e in self.store.items("merlin", most=500)]
+
+    def entry(self, t: str, screen: Dict[str, str]) -> Optional[Dict[str, Any]]:
+        all_ = self.entries()
+        told = next((x["about"] for x in reversed(self.turns) if x["about"] and x["about"][0]["kind"] == "entry"), [])
+        row = self.row("entry")
+        for w, n in NTH.items():
+            if re.search(rf"\b{w}\b", t) and row and n < len(row):
+                return row[n]
+        words = [w for w in content(t) if w not in ("submission", "result", "results", "latest", "newest")]
+        if words:
+            hits = sorted(((len(set(words) & set(re.findall(r"\w+", e["title"].lower()))), e["at"] or 0, n) for n, e in enumerate(all_)), reverse=True)
+            if hits and hits[0][0]:
+                return all_[hits[0][2]]
+        if screen.get("entry"):
+            return next((e for e in all_ if e["id"] == screen["entry"]), None)
+        if re.search(r"\b(?:latest|newest|new|last)\b", t) and all_:
+            return max(all_, key=lambda e: e["at"] or 0)
+        return told[0] if told else None
+
+    # ---------------------------------------------------------------- what he does
+
+    def do_stop(self, t, screen):
+        return {"do": {"stop": True}}
+
+    def do_refuse(self, t, screen):
+        self.remember("refuse")
+        return {"said": self.say("refuse")}
+
+    def do_advice(self, t, screen):
+        self.remember("advice")
+        return {"said": self.say("advice")}
+
+    def do_hi(self, t, screen):
+        return {"said": self.say("hi")}
+
+    def do_fine(self, t, screen):
+        return {"said": self.say("fine")}
+
+    def do_thanks(self, t, screen):
+        return {"said": self.say("thanks")}
+
+    def do_again(self, t, screen):
+        said = next((x["said"] for x in reversed(self.turns) if x["said"]), "")
+        return {"said": said or self.say("unheard")}
+
+    def do_clock(self, t, screen):
+        now = datetime.now(self.zone())
+        return {"said": f"It’s {spoken.clock(now)}, {now:%A}, {now:%B} {now.day}."}
+
+    def do_brief(self, t, screen):
+        d = self.private.spoken({})
+        self.was_told(d["about"])
+        return {"who": "merlin", "said": d["text"], "sources": [self.card(a) for a in d["about"]]}
+
+    def do_close(self, t, screen):
+        return {"do": {"close": True}}
+
+    def do_open_board(self, t, screen, board=""):
+        self.remember("open")
+        if board == "vault":
+            return {"said": self.say("vault"), "do": {} if screen.get("vault") else {"open": "vault"}}
+        return {"said": self.say("opened"), "do": {"open": board}}
+
+    def do_open_article(self, t, screen, item=None):
+        a, ask = (item, None) if item else self.which(t, screen, "open_article")
+        if not a:
+            return ask or {"said": self.say("no_article")}
+        self.remember("open", [a])
+        return {"said": self.say("opened"), "sources": [self.card(a)]}
+
+    def do_open_entry(self, t, screen):
+        e = self.entry(t, screen)
+        if not e:
+            return {"said": self.say("no_entry")}
+        self.remember("entry", [e])
+        return {"said": self.say("opened"), "do": {"entry": e["id"]}}
+
+    def do_read_entry(self, t, screen):
+        e = self.entry(t, screen)
+        if not e:
+            return {"said": self.say("no_entry")}
+        self.remember("entry", [e])
+        return {"do": {"read": e["id"]}}
+
+    def do_needs(self, t, screen):
+        rows = [e for e in self.entries() if e["needs"]]
+        self.remember("needs", rows[:5])
+        n = len(rows)
+        said = self.say("nothing_needs") if not n else self.say("one_need", first=spoken.whole(rows[0]["title"])) if n == 1 else self.say("needs", N=spoken.number(n).capitalize(), n=spoken.number(n), first=spoken.whole(rows[0]["title"]))
+        return {"said": said, "sources": [self.card(e) for e in rows[:5]]}
+
+    def zone(self):
+        return ZoneInfo(self.cfg["zone"]) if self.cfg.get("zone") else datetime.now().astimezone().tzinfo
+
+    def do_weather(self, t, screen):
+        now, zone = time.time(), self.zone()
+        today = datetime.fromtimestamp(now, zone).date()
+        day, name = day_in(t, today)
+        self.remember("weather")
+        if day is None or day == today:
+            said = spoken.weather(self.store, now)
+            return {"said": self.wet(said or self.say("no_weather", day="today"), said)}
+        days = [day] + ([day + timedelta(days=1)] if name == "the weekend" and day.weekday() == 5 else [])
+        said = " ".join(x for d in days if (x := spoken.weather_on(self.store, d, zone, now, f"on {d:%A}" if name == "the weekend" else name if name.startswith(("t", "T")) and name != "Thursday" and name != "Tuesday" else f"on {name}")))
+        return {"said": self.wet(said, said) if said else self.say("no_weather", day=name)}
+
+    def wet(self, said: str, words: str) -> str:
+        chance_ = max([int(x) for x in re.findall(r"(\d+) percent chance", words)] or [0])
+        sure = re.search(r"\b(rain|showers|storms?|snow|sleet)\b", words) and "chance" not in words
+        return f"{said} {self.say('umbrella')}" if chance_ >= 60 or sure else said
+
+    def do_calendar(self, t, screen):
+        self.remember("calendar")
+        if not self.private.keys.has("calendar"):
+            return {"said": self.say("no_calendar")}
+        now, zone = time.time(), self.zone()
+        today = datetime.fromtimestamp(now, zone).date()
+        day, name = day_in(t, today)
+        rows = sorted((e for e in self.store.items("calendar") if e["extra"]["until"] > now), key=lambda e: (e["at"], e["extra"]["whole"]))
+        when = lambda e: spoken.named(datetime.fromtimestamp(e["at"], zone).date(), today, "on ") + ("" if e["extra"]["whole"] else f" at {spoken.clock(datetime.fromtimestamp(e['at'], zone))}")  # noqa: E731
+        if day is None:
+            nxt = next((e for e in rows if not e["extra"]["whole"] and e["at"] > now - 900), None)
+            whole = next((e for e in rows if e["extra"]["whole"]), None)
+            e = min((x for x in (nxt, whole) if x), key=lambda x: x["at"], default=None)
+            return {"said": self.say("next", title=e["title"].rstrip("."), when=when(e)) if e else self.say("calendar_clear", span="the next two weeks")}
+        days = {day, day + timedelta(days=1)} if name == "the weekend" and day.weekday() == 5 else {day}
+        on = [e for e in rows if any(datetime.fromtimestamp(e["at"], zone).date() <= d <= datetime.fromtimestamp(max(e["at"], e["extra"]["until"] - 1), zone).date() for d in days)]
+        if not on:
+            return {"said": self.say("calendar_clear", span=name)}
+        list_ = "; ".join(f"{e['title'].rstrip('.')}, {'all day' if e['extra']['whole'] else 'at ' + spoken.clock(datetime.fromtimestamp(e['at'], zone))}" for e in on[:5])
+        return {"said": f"{spoken.count(len(on), 'thing', 'things').capitalize()} {name if name[0] == 't' else 'on ' + name}: {list_}." + (f" And {len(on) - 5} more." if len(on) > 5 else "")}
+
+    # ---- money: percentages and names, amounts only when the question asks for one
+
+    def money(self) -> Optional[Dict[str, Any]]:
+        m = sums.overview(self.private.bank.shelf, self.private.bank.env)
+        return m if m["accounts"] else None
+
+    def real(self, said: str) -> str:
+        return said if self.private.bank.env == "production" else f"{self.say('practice')} {said}"
+
+    def held(self, t: str) -> Optional[Dict[str, Any]]:
+        """A holding that is named: by its letters, as they were said, or by the first word of its name."""
+        rows = stocks.holdings(self.private.bank.shelf, self.private.prices)["rows"]
+        for r in rows:
+            first = re.sub(r"[^\w ]", " ", (r["name"] or "").lower()).split()
+            if first and len(first[0]) > 3 and first[0] not in spoken.GENERAL and re.search(rf"\b{re.escape(first[0])}(?:'s)?\b", t):
+                return r
+            if r["symbol"] and len(r["symbol"]) > 2 and re.search(rf"\b{re.escape(r['symbol'].lower())}\b", t):
+                return r
+        return None
+
+    def do_stocks(self, t, screen):
+        shelf, prices, now = self.private.bank.shelf, self.private.prices, time.time()
+        self.private._soon()
+        part = stocks.parts(shelf)
+        if not part:
+            return {"said": self.say("no_accounts")}
+        self.remember("stocks")
+        id_ = "retirement" if re.search(r"\b(roth|ira|retirement)\b", t) and "retirement" in part else next(iter(part))
+        who, span, one = part[id_]["accounts"], span_in(t), self.held(t)
+        if one and one["symbol"]:
+            return {"said": self.real(self.one_stock(one, span, now))}
+        if re.search(r"\b(movers?|winners?|losers?|moved (?:the )?most|best|worst)\b", t):
+            said = spoken.stock(shelf, prices, now, self.who, self.level(), fresh=True)
+            return {"said": self.real(said) if said else self.say("no_stocks", why="there are no fresh prices.")}
+        if span == "day":
+            return {"said": self.real(self.today(who, now))}
+        p = stocks.performance(shelf, prices, span, who)
+        if p.get("missing"):
+            return {"said": self.say("no_stocks", why=p["missing"])}
+        own, why, said = stocks.holdings(shelf, prices, who), "", SPANS[span]
+        late = (date.today() - date.fromisoformat(p["days"][-1])).days
+        gap = sum(r["share"] or 0 for r in own["rows"] if r["name"] in p["left_out"] or r["symbol"] in p["left_out"])
+        unknown = any((r["name"] in p["left_out"] or r["symbol"] in p["left_out"]) and r["share"] is None for r in own["rows"])
+        begun = (date.today() - date.fromisoformat(p["from"])).days
+        if p["broken"]:
+            said = f"since {date.fromisoformat(p['from']):%B} {int(p['from'][-2:])}" if span == "all" or begun < stocks.RANGES[span] - 5 else said
+            why = "my trades don’t go back to the beginning" if span == "all" or begun < stocks.RANGES[span] - 5 else ""
+        elif span not in ("all",) and begun < stocks.RANGES[span] - 5:
+            said = "since you started"
+        if late > 5:
+            why = f"my last prices are {late} days old"
+        elif gap >= 5 or unknown:
+            why = "I have no prices for part of what you hold"
+        end = manner.stocks(self.who, self.level(), p["change"], p["index_change"], span, said, why)
+        return {"said": self.real(end + (" That leaves out what has no daily price." if gap and not why else ""))}
+
+    def today(self, who: set, now: float) -> str:
+        shelf, prices = self.private.bank.shelf, self.private.prices
+        rows = [r for r in stocks.holdings(shelf, prices, who)["rows"] if r["kind"] in ("stock", "fund")]
+        live = [r for r in rows if r["today"] is not None and r["value"]]
+        if not live:
+            return self.say("no_stocks", why="there are no fresh prices.")
+        at = max(r["price_at"] for r in live)
+        same = [r for r in live if stocks.ny(r["price_at"]).date() == stocks.ny(at).date()]
+        was = sum(r["value"] - r["today"] for r in same)
+        change = sum(r["today"] for r in same) / was * 100 if was else 0.0
+        spy = prices.shelf.one("SELECT * FROM quotes WHERE symbol=?", stocks.INDEX)
+        index = (spy["price"] / spy["before"] - 1) * 100 if spy and spy["before"] and stocks.ny(spy["at"]).date() == stocks.ny(at).date() else None
+        day, here = stocks.ny(at).date(), stocks.ny(now).date()
+        said = "so far today" if day == here and stocks.trading(now) else spoken.named(day, here) if (here - day).days <= 1 else f"on {day:%A}"
+        rest = sum(r["value"] or 0 for r in rows if r not in same)
+        old = (here - day).days > 5
+        why = "my last prices are days old" if old else "I have no fresh prices for part of what you hold" if rest > 0.05 * (was + rest) or any(r["value"] is None for r in rows) else ""
+        best = max(same, key=lambda r: abs(r["today_percent"]))
+        end = manner.stocks(self.who, self.level(), change, index, "day", said, why)
+        return end + (f" {spoken.plain_name(best['name'])} moved the most, {'up' if best['today_percent'] > 0 else 'down'} {manner.percent(best['today_percent'])}." if len(same) > 1 and abs(best["today_percent"]) >= 1 and not why else "")
+
+    def one_stock(self, r: Dict[str, Any], span: str, now: float) -> str:
+        name = spoken.plain_name(r["name"])
+        if span == "day":
+            if not r["live"] or r["today_percent"] is None:
+                return self.say("no_stocks", why=f"there’s no fresh price for {name}.")
+            day, here = stocks.ny(r["price_at"]).date(), stocks.ny(now).date()
+            when = "so far today" if day == here and stocks.trading(now) else spoken.named(day, here) if (here - day).days <= 1 else f"on {day:%A}"
+            n = spoken.why(self.private.prices, r, now) if abs(r["today_percent"]) >= 1 else None
+            return f"{name} is {'up' if r['today_percent'] >= 0 else 'down'} {manner.percent(r['today_percent'])} {when}." + (f" {spoken.quote(n['source'], n['title'])}" if n else "")
+        c = stocks.trend(self.private.prices, r["symbol"], "1y" if span == "all" else span)
+        if c.get("change") is None:
+            return self.say("no_stocks", why=f"there are no daily prices for {name} yet.")
+        index = c.get("index_change")
+        return f"{name} is {'up' if c['change'] >= 0 else 'down'} {manner.percent(c['change'])} {SPANS['1y' if span == 'all' else span]}" + (f", and the S&P is {'up' if index >= 0 else 'down'} {manner.percent(index)}." if index is not None else ".")
+
+    def do_spending(self, t, screen):
+        m, shelf, today = self.money(), self.private.bank.shelf, date.today()
+        if not m:
+            return {"said": self.say("no_accounts")}
+        self.remember("spending")
+        amount, inward = re.search(r"\bhow much\b|\bamount\b|\bin total\b", t), re.search(r"\b(income|earn(?:ed)?|make|made|come in|came in|money in)\b", t)
+        if "subscription" in t:
+            n = len(m["subscriptions"])
+            return {"said": self.real((f"You have {spoken.count(n, 'subscription', 'subscriptions')}" if n else "I see no subscriptions") + (f", about {usd(m['subscriptions_monthly'])} a month." if amount and n else ".") + (f" {', '.join(s['name'] for s in m['subscriptions'][:4])}{' and others' if n > 4 else ''}." if n else ""))}
+        kind, day, name = ("day", today - timedelta(days=1), "yesterday") if "yesterday" in t else ("day", today, "today") if re.search(r"\btoday\b", t) else ("month", today.replace(day=1) - timedelta(days=1), "last month") if "last month" in t else ("month", today, "this month") if "month" in t else ("week", today - timedelta(days=7), "last week") if "last week" in t else ("week", today, "this week")
+        r = sums.report(shelf, kind, day)
+        if amount:
+            return {"said": self.real(f"{'You had ' + usd(r['money_in']) + ' come in' if inward else 'You spent ' + usd(r['net_spent'])} {name}.")}
+        if inward:
+            return {"said": self.real(f"Money {'came in' if r['money_in'] > 0 else 'hasn’t come in'} {name}. Ask how much if you want the figure.")}
+        if r["before"] and r["before"]["net_spent"] > 0 and r["net_spent"] >= 0:
+            p = (r["net_spent"] / r["before"]["net_spent"] - 1) * 100
+            than = {"day": "the day before", "week": "the week before, up to the same day", "month": "the month before, up to the same day"}[kind]
+            return {"said": self.real(f"You’ve spent {'about as much' if abs(p) < 5 else manner.percent(p) + (' more' if p > 0 else ' less')} {name} {'as' if abs(p) < 5 else 'than'} {than}.")}
+        return {"said": self.real(spoken.money(shelf, self.private.bank.env, today, plain=True))}
+
+    def do_worth(self, t, screen):
+        m = self.money()
+        if not m:
+            return {"said": self.say("no_accounts")}
+        self.remember("worth")
+        kind = next((k for k in ("checking", "savings", "roth") if k in t), "")
+        if kind or re.search(r"\bbalances?\b|\bhow much is in\b", t):
+            rows = [a for a in m["accounts"] if a["current"] is not None and a["type"] in ("depository", "investment", "brokerage") and (not kind or a["subtype"] == kind)]
+            if kind and rows:
+                return {"said": self.real(f"Your {'Roth IRA' if kind == 'roth' else kind} {'accounts hold' if len(rows) > 1 else 'account holds'} {usd(sum(a['current'] for a in rows))}.")}
+        w = m["worth"]
+        return {"said": self.real(f"Your net worth is {usd(w['net'])}." + (" Not everything could be counted." if w.get("left_out") else ""))}
+
+    def do_bills(self, t, screen):
+        m, today = self.money(), date.today()
+        if not m:
+            return {"said": self.say("no_accounts")}
+        self.remember("bills")
+        late = [b for b in m["bills"] if b["overdue"]]
+        soon = [b for b in m["bills"] if b["day"] and not b["overdue"] and date.fromisoformat(b["day"]) <= today + timedelta(days=31)]
+        amount = re.search(r"\bhow much\b", t)
+        said = [self.say("overdue", what=spoken.count(len(late), "bill looks", "bills look").capitalize())] if late else []
+        if soon:
+            said.append("; ".join(f"{b['name']} is due {spoken.named(date.fromisoformat(b['day']), today, 'on ')}" + (f", {usd(b['amount'])}" if amount and b["amount"] else "") for b in soon[:4]) + ".")
+        return {"said": self.real(" ".join(said) or self.say("no_bills"))}
+
+    def do_debt(self, t, screen):
+        m, today = self.money(), date.today()
+        if not m:
+            return {"said": self.say("no_accounts")}
+        self.remember("debt")
+        under = [a for a in m["accounts"] if a["type"] == "depository" and (a["current"] or 0) < 0]
+        owed = [a for a in m["accounts"] if a["type"] in ("credit", "loan") and (a["current"] or 0) > 0]
+        late = [b for b in m["bills"] if b["overdue"]]
+        said = [self.say("overdrawn")] if under else []
+        if late:
+            said.append(self.say("overdue", what=spoken.count(len(late), "bill looks", "bills look").capitalize()))
+        if owed:
+            due = min((b for b in m["bills"] if b["day"] and not b["overdue"]), key=lambda b: b["day"], default=None)
+            said.append(self.say("owing", n=spoken.count(len(owed), "account", "accounts") + (f", {usd(sum(a['current'] for a in owed))} in all" if re.search(r"\bhow much\b", t) else ""), next=f"The next payment is due {spoken.named(date.fromisoformat(due['day']), today, 'on ')}." if due else "Nothing is due soon that I know of."))
+        return {"said": self.real(" ".join(said) or self.say("no_debt"))}
+
+    # ---- articles
+
+    def do_news(self, t, screen):
+        now, known = time.time(), self.articles()
+        words = [w for w in content(t) if w not in ("going", "happening", "today", "any", "there", "around", "here", "near", "local", "world", "anything", "some")]
+        rows = sorted((a for a in known.values() if (a["at"] or 0) > now - 2 * DAY), key=lambda a: (a["rank"], -(a["at"] or 0)))
+        if re.search(r"\b(local|near|around here|town)\b", t):
+            rows = [a for a in rows if a["source"] == "near_news"]
+        elif words:
+            rows = [a for a in rows if any(w in a["title"].lower() for w in words)] or ([] if len(words) < 3 else rows)
+        else:
+            by: Dict[str, List[Dict[str, Any]]] = {}
+            for a in rows:
+                by.setdefault(a["source"], []).append(a)
+            rows = [v[n] for n in range(3) for s in ("near_news", "topics", "news") if len(v := by.get(s, [])) > n]
+        rows = rows[:3]
+        if not rows:
+            return {"said": self.say("no_news")}
+        self.remember("news", rows)
+        return {"said": " ".join(spoken.quote(a["from"], a["title"], lead) for a, lead in zip(rows, ("", "Then", "And"))), "sources": [self.card(a) for a in rows]}
+
+    def do_expand(self, t, screen, item=None):
+        a, ask = (item, None) if item else self.which(t, screen, "expand")
+        if not a:
+            return ask or {"said": self.say("no_article")}
+        return self.soon(self.say("reading"), lambda: self.explained(a))
+
+    def explained(self, a: Dict[str, Any]) -> Dict[str, Any]:
+        cards = [self.card(a)]
+        try:
+            got = article.read(a)
+        except article.NotRead as e:
+            self.remember("expand", [a])
+            return {"said": self.say("not_loaded", why=e), "sources": cards}
+        cards = [{**self.card(a), "url": got["url"], "from": got["site"] or a["from"], "at": a["at"], "day": got["day"]}]
+        self.remember("expand", [a], read=got, told=[])
+        lead = f"{got['site'] or a['from']}{', ' + spoken.named(date.fromisoformat(got['day']), date.today()) if got['day'] else ''}. " if got["site"] or a["from"] else ""
+        brain = brains.smart(self.cfg, self.brain)
+        try:
+            if brain is None or not brains.here(brain) and a["source"] not in PUBLIC:
+                raise brains.Unavailable("")
+            said = article.explain(brain, self.who, self.level(), got)
+        except brains.Unavailable as e:
+            first = " ".join(re.split(r"(?<=[.!?])\s+", got["text"].replace("\n", " "))[:2])[:420]
+            return {"said": f"{self.say('simulation' if isinstance(e, brains.Busy) else 'no_brain')} {self.say('opens_with', text=first)}", "sources": cards}
+        if not said:
+            return {"said": self.say("no_sum"), "sources": cards}
+        self.turns[-1]["told"] = [said]
+        return {"said": lead + said, "sources": cards}
+
+    def do_more(self, t, screen, question=""):
+        last = next((x for x in reversed(self.turns) if x.get("read")), None)
+        if not last:
+            told = next((x for x in reversed(self.turns) if x["about"]), None)
+            if told and told["about"][0]["kind"] == "article":
+                return self.do_expand("that", screen)
+            if told and told["act"] == "needs" and len(told["about"]) > 1:
+                rest = told["about"][1:5]
+                return {"said": f"Then there’s {'; '.join(short(e['title'], 14) for e in rest)}.", "sources": [self.card(e) for e in rest]}
+            return {"said": self.say("unheard")}
+        return self.soon(self.say("thinking"), lambda: self.further(last, question))
+
+    def further(self, last: Dict[str, Any], question: str) -> Dict[str, Any]:
+        got, a = last["read"], last["about"][0]
+        cards = [{**self.card(a), "url": got["url"], "day": got["day"]}]
+        brain = brains.smart(self.cfg, self.brain)
+        try:
+            if brain is None or not brains.here(brain) and a["source"] not in PUBLIC:
+                raise brains.Unavailable("")
+            said = article.ask(brain, self.who, self.level(), got, question, last["told"])
+        except brains.Unavailable as e:
+            return {"said": self.say("simulation" if isinstance(e, brains.Busy) else "no_brain"), "sources": cards}
+        if said:
+            last["told"].append(said)
+            last["at"] = time.time()
+        return {"said": said or (self.say("no_sum") if question else self.say("that_is_all")), "sources": cards}
+
+    def do_expert(self, t, screen, item=None):
+        """The only thing here that leaves this computer: the address of one public article and the words of this question."""
+        question = re.sub(r"^[,:. ]*(?:and |about (?:it|that|this)[,:. ]*)?", "", re.sub(r"\b(?:please )?(?:think (?:a lot |much |way )?harder|ask gemini|use gemini|(?:ask )?(?:the )?expert)\b", "", t)).strip(" ,.:")
+        last = next((x for x in reversed(self.turns) if x["about"] and x["about"][0]["kind"] == "article"), None)
+        a = item or (last["about"][0] if last and (last.get("read") or len(last["about"]) == 1) else self.articles().get(screen.get("article", "")))
+        if not a and content(question):
+            a, _ = self.which(question, screen, "expert")
+        if not a or not self.cfg["brain"].get("expert"):
+            return {"said": self.say("gemini_only_articles")}
+        if a["source"] not in PUBLIC or self.private.secret_in(question):
+            return {"said": self.say("gemini_private")}
+        url = (last or {}).get("read", {}).get("url", "") if last and last["about"][0]["id"] == a["id"] else ""
+        return self.soon(self.say("gemini"), lambda: self.sent(a, url, question or "Explain this article: what happened, why it matters and what is unclear."))
+
+    def sent(self, a: Dict[str, Any], url: str, question: str) -> Dict[str, Any]:
+        try:
+            url = url or article.find(a)
+        except article.NotRead as e:
+            return {"said": self.say("not_loaded", why=e), "sources": [self.card(a)]}
+        code, r = self.private.ask_expert(url, question)
+        cards = [{**self.card(a), "url": url, "by": "Gemini" if code == 200 else ""}]
+        if code != 200:
+            return {"said": str(r.get("detail") or "Gemini didn’t answer."), "sources": cards}
+        said = article.checked(r["answer"], f"{a['title']} {r['text']}")
+        self.remember("expand", [a], read={"title": a["title"], "site": a["from"], "day": "", "url": url, "text": r["text"]}, told=[said])
+        return {"said": said or self.say("no_sum"), "sources": cards}
+
+    # ---- the reading list: kept encrypted with the rest
+
+    def saved(self) -> List[Dict[str, Any]]:
+        return self.private.home.note("later") or []
+
+    def do_save(self, t, screen, item=None):
+        a, ask = (item, None) if item else self.which(re.sub(r"\b(save|keep|bookmark|remember|add|list|reading)\b", "", t), screen, "save")
+        if not a:
+            return ask or {"said": self.say("no_article")}
+        rows = self.saved()
+        if any(r["url"] == a["url"] for r in rows):
+            return {"said": self.say("already")}
+        if len(rows) >= LATER:
+            return {"said": self.say("list_full")}
+        self.private.home.note("later", [{"title": a["title"], "url": a["url"], "from": a["from"], "at": time.time()}, *rows])
+        self.remember("save", [a])
+        return {"said": self.say("saved"), "sources": [self.card(a)]}
+
+    def do_saved_list(self, t, screen):
+        known = self.articles()
+        rows = [known.get(r["url"]) or {"kind": "article", "id": r["url"], "url": r["url"], "title": r["title"], "from": r["from"], "site": "", "at": r["at"], "source": "saved", "rank": 0} for r in self.saved()]
+        if not rows:
+            return {"said": self.say("list_empty")}
+        self.remember("saved", rows[:5])
+        return {"said": f"{spoken.count(len(rows), 'article', 'articles').capitalize()} on your list. " + " ".join(f"{spoken.whole(short(r['title'], 12))}" for r in rows[:3]), "sources": [self.card(r) for r in rows[:5]]}
+
+    # ---- anything else: the notes that were collected, with the sources shown
+
+    def do_question(self, t, screen, text=""):
+        a = write.answer(self.cfg, self.store, self.brain, text or t, manner.STYLE[self.who][self.level()], stay=brains.STAY)
+        cards = [{"title": n["title"], "url": n["url"], "from": n["source"], "at": n["at"], "entry": n["entry"]} for n in a["notes"][:4]]
+        self.remember("question", [{"kind": "entry", "id": n["entry"], "title": n["title"], "at": n["at"], "from": n["source"]} for n in a["notes"][:4] if n["entry"]])
+        if not a["notes"]:
+            return {"said": self.say("unknown")}
+        said = re.sub(r"\s*\[\d+\]", "", a["answer"]).strip()
+        if not said:
+            return {"said": f"{self.say('simulation')} {self.say('found')}" if a.get("busy") else self.say("found"), "sources": cards}
+        return {"said": said, "sources": cards}
+
+
+def usd(c: int) -> str:
+    return "nothing" if c == 0 else f"{'minus ' if c < 0 else ''}{abs(c) // 100:,} dollars" + (f" and {abs(c) % 100} cents" if abs(c) % 100 and abs(c) < 100_000 else "")

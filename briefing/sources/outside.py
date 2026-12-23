@@ -58,7 +58,7 @@ def feed(text: str) -> List[Item]:
     for i in ET.fromstring(text).iter("item"):
         get = lambda tag: (i.findtext(tag) or "").strip()  # noqa: E731
         if get("title"):
-            out.append({"id": get("guid") or get("link") or get("title"), "title": plain(get("title"), 240), "text": plain(get("description"), 900), "url": link(get("link")), "at": when(get("pubDate")), "extra": {"from": plain(get("source"), 80)} if get("source") else {}})
+            out.append({"id": get("guid") or get("link") or get("title"), "title": plain(get("title"), 240), "text": plain(get("description"), 900), "url": link(get("link")), "at": when(get("pubDate")), "extra": {"from": plain(get("source"), 80), "site": link(i.find("source").get("url"))} if get("source") else {}})
     return out
 
 

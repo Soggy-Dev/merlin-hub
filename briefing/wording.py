@@ -9,17 +9,22 @@ from . import brain as brains
 from . import sums
 from .write import clean
 
-SYSTEM = ("You are Merlin, a dry and courteous British butler. Sum up the notes on the owner's money in two or three short sentences of plain text. "
+SYSTEM = ("You are Merlin, a close friend of the owner: relaxed, direct, everyday words, never 'Sir'. Sum up the notes on the owner's money in two or three short sentences of plain text. Stay calm about fees and debt, no jokes. "
           "Copy every amount exactly as it is written. Never add, subtract, compare or estimate, and never give advice. If nothing stands out, say so in one sentence.")
 
 
 here = brains.here  # only a model whose address is this computer itself
 
 
+def _mark(given) -> str:
+    """The same figures in the same manner of speaking."""
+    return hashlib.sha256(json.dumps([SYSTEM, given]).encode()).hexdigest()
+
+
 def word(shelf, brain, kind: str, day: date, moves=None) -> str:
     r = sums.report(shelf, kind, day, moves=moves)
     given = sums.facts(r)
-    mark = hashlib.sha256(json.dumps(given).encode()).hexdigest()
+    mark = _mark(given)
     old = shelf.one("SELECT * FROM wordings WHERE kind=? AND start=?", kind, r["start"])
     if old and old["facts"] == mark:
         return old["text"]
@@ -35,7 +40,7 @@ def word(shelf, brain, kind: str, day: date, moves=None) -> str:
 def kept(shelf, kind: str, r) -> str:
     """The sentences for this report, if they were written about these very figures."""
     old = shelf.one("SELECT * FROM wordings WHERE kind=? AND start=?", kind, r["start"])
-    return old["text"] if old and old["facts"] == hashlib.sha256(json.dumps(sums.facts(r)).encode()).hexdigest() else ""
+    return old["text"] if old and old["facts"] == _mark(sums.facts(r)) else ""
 
 
 def all_due(shelf, brain) -> None:
