@@ -1,4 +1,5 @@
 """Talking to Merlin and the banker: what is understood, what is refused, what may leave the computer, and whether the mood fits the numbers. Everything here is made up."""
+import io
 import json
 import re
 import time
@@ -223,9 +224,21 @@ class Explaining(Case):
     def test_a_real_model_is_not_loaded_beside_a_simulation(self):
         machine.simulation.return_value = "Fluent"
         g = brain.Gemma({"brain": {"gemma": {"url": "http://127.0.0.1:1", "model": "x", "free_gb": 1, "graphics_gb": 5}, "smart": {}}})
-        with mock.patch.object(machine, "graphics_free", return_value=2.0), mock.patch("urllib.request.urlopen") as net, self.assertRaises(brain.Busy):
-            g.ask("a", "b")
-        net.assert_not_called()
+        class Said(io.BytesIO):
+            pass
+        def ollama(awake, asked):
+            def go(req, timeout=0):
+                url = req if isinstance(req, str) else req.full_url
+                asked.append(url.rsplit("/", 1)[-1])
+                return Said(json.dumps({"models": [{"name": "x"}] if awake else []} if url.endswith("ps") else {"message": {"content": "ok"}}).encode())
+            return go
+        with mock.patch.object(machine, "graphics_free", return_value=2.0), mock.patch.object(brain, "memory", return_value={"free": 9.0}):
+            asked = []
+            with mock.patch("urllib.request.urlopen", ollama(False, asked)), self.assertRaises(brain.Busy):
+                g.ask("a", "b")
+            self.assertEqual(asked, ["ps"])
+            with mock.patch("urllib.request.urlopen", ollama(True, asked)):  # already on the graphics card: the little that is left is left by itself
+                self.assertEqual(g.ask("a", "b"), "ok")
 
     def test_solvers_are_known_by_name(self):
         for name, title in (("fl_mpi2710.exe", "Fluent"), ("cx2710.exe", "Fluent"), ("solver-pcmpi.exe", "CFX"), ("simplefoam", "OpenFOAM"), ("su2_cfd.exe", "SU2")):

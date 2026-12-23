@@ -44,13 +44,13 @@ class Gemma:
 
     def ask(self, system: str, text: str, most: int = 500, as_json: bool = False, stay: str = "0s") -> str:
         c = self.cfg
-        if (sim := machine.simulation()) and (machine.graphics_free() or 0) < c["graphics_gb"]:  # it would land on the processor, which the simulation needs
-            raise Busy(f"A simulation is running ({sim}), so I don’t load a language model beside it.")
         try:
             with urllib.request.urlopen(f"{c['url']}/api/ps", timeout=4) as r:
                 awake = any(m.get("name") == c["model"] for m in json.loads(r.read())["models"])
         except OSError:
             raise Unavailable("Gemma isn’t running on this computer.")
+        if not awake and (sim := machine.simulation()) and (machine.graphics_free() or 0) < c["graphics_gb"]:  # awake, it already has its place; else it would land on the processor, which the simulation needs
+            raise Busy(f"A simulation is running ({sim}), so I don’t load a language model beside it.")
         free = memory()["free"]
         if not awake and free < c["free_gb"]:
             raise Unavailable(f"Gemma needs {c['free_gb']:g} GB of free memory and there are {free:.1f} GB right now.")

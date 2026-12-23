@@ -195,7 +195,7 @@ class Answers(Case):
 
 class Brains(Case):
     def test_gemma_is_not_woken_when_memory_is_short(self):
-        with mock.patch("urllib.request.urlopen") as u, mock.patch.object(brain, "memory", return_value={"free": 1.5, "total": 31}):
+        with mock.patch("urllib.request.urlopen") as u, mock.patch.object(brain, "memory", return_value={"free": 1.5, "total": 31}), mock.patch.object(brain.machine, "simulation", return_value=""):
             u.return_value.__enter__.return_value.read.return_value = b'{"models": []}'
             with self.assertRaisesRegex(brain.Unavailable, "1.5 right now|are 1.5 GB"):
                 brain.Gemma(self.cfg).ask("s", "t")
