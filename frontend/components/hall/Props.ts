@@ -13,22 +13,33 @@ export const warm = (list: THREE.MeshStandardMaterial[]) => { const f = fireMean
 export const box = (w: number, h: number, d: number, x = 0, y = 0, z = 0, rz = 0) => new THREE.BoxGeometry(w, h, d).rotateZ(rz).translate(x, y, z);
 export const pole = (r0: number, r1: number, h: number, x: number, y: number, z: number, n = 20) => new THREE.CylinderGeometry(r1, r0, h, n).translate(x, y, z);
 export const join = (all: THREE.BufferGeometry[]) => mergeGeometries(all.map((g) => (g.index ? g.toNonIndexed() : g)))!;
+/** A solid through rounded rectangles, one above the other: height, half as wide, half as deep, how far along z. The bend between them is smooth where they are close. */
+const cast = (rows: [number, number, number, number][], n = 40, square = 0.32) => {
+  const p: number[] = [], ix: number[] = [], sg = (v: number) => Math.sign(v) * Math.abs(v) ** square;
+  for (const [y, w, d, z] of rows) for (let i = 0; i < n; i++) { const a = (i / n) * Math.PI * 2; p.push(sg(Math.cos(a)) * w, y, z + sg(Math.sin(a)) * d); }
+  for (let j = 0; j < rows.length - 1; j++) for (let i = 0; i < n; i++) { const a = j * n + i, b = j * n + ((i + 1) % n); ix.push(a, a + n, b, b, a + n, b + n); }
+  for (const j of [0, rows.length - 1]) { const at = p.length / 3, [y, w, d, z] = rows[j]; p.push(0, y, z); for (let i = 0; i < n; i++) { const a = (i / n) * Math.PI * 2; p.push(sg(Math.cos(a)) * w, y, z + sg(Math.sin(a)) * d); } for (let i = 0; i < n; i++) { const a = at + 1 + i, b = at + 1 + ((i + 1) % n); if (j) ix.push(at, b, a); else ix.push(at, a, b); } }
+  const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(p, 3)); g.setIndex(ix); g.setAttribute("uv", new THREE.Float32BufferAttribute(new Float32Array((p.length / 3) * 2), 2)); g.computeVertexNormals(); return g;
+};
+const spun = (rows: [number, number][], n = 36) => new THREE.LatheGeometry(rows.map(([r, y]) => new THREE.Vector2(r, y)), n);
 const group = (...o: THREE.Object3D[]) => { const g = new THREE.Group(); g.add(...o); g.traverse((c) => { if ((c as THREE.Mesh).isMesh) c.castShadow = !((c as THREE.Mesh).material as THREE.Material).transparent; }); return g; };
 const glow = (fragmentShader: string, uniforms: Record<string, THREE.IUniform>, more: THREE.ShaderMaterialParameters = {}) => new THREE.ShaderMaterial({ uniforms, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, vertexShader: "varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }", fragmentShader, ...more });
 
 /* the reaper's hourglass */
 const hourglass: Make = () => {
   const oak = stuff("#2a1a10", 0.55), brass = stuff("#9a6a2a", 0.3, 0.9, 1.6), H = 0.105;
-  const glassAt = (y: number) => 0.0085 + 0.042 * Math.min(1, Math.abs(y) / 0.075) ** 0.8 * (1 - 0.25 * span(Math.abs(y), 0.075, 0.095)), rows = Array.from({ length: 33 }, (_, i) => -0.092 + (0.184 * i) / 32);
-  const glass = new THREE.Mesh(new THREE.LatheGeometry(rows.map((y) => new THREE.Vector2(glassAt(y), y)), 36), new THREE.MeshPhysicalMaterial({ color: "#cfe0ea", roughness: 0.05, transparent: true, opacity: 0.20, side: THREE.DoubleSide, depthWrite: false })); mirrors(glass.material as THREE.Material, 1.4);
-  const posts = [0, 1, 2].map((i) => pole(0.0055, 0.0055, 2 * H, Math.cos(i * 2.094 + 0.5) * 0.062, 0, Math.sin(i * 2.094 + 0.5) * 0.062, 10)), caps = [-1, 1].map((s) => pole(s < 0 ? 0.08 : 0.072, s < 0 ? 0.072 : 0.08, 0.02, 0, s * H, 0, 36));
+  const glassAt = (y: number) => { const t = Math.abs(y) / 0.092, up = ease(Math.min(1, t / 0.62)); return 0.0042 + 0.0455 * up ** 0.85 * Math.sqrt(1 - 0.62 * Math.max(0, (t - 0.55) / 0.45) ** 2); }, rows = Array.from({ length: 65 }, (_, i) => -0.092 + (0.184 * i) / 64);
+  const glass = new THREE.Mesh(new THREE.LatheGeometry(rows.map((y) => new THREE.Vector2(glassAt(y), y)), 48), new THREE.MeshPhysicalMaterial({ color: "#cfe0ea", roughness: 0.05, transparent: true, opacity: 0.20, side: THREE.DoubleSide, depthWrite: false })); mirrors(glass.material as THREE.Material, 1.4);
+  const turnedPost: [number, number][] = [[0, -H], [0.0085, -H], [0.0085, -0.092], [0.0055, -0.088], [0.0072, -0.080], [0.0042, -0.070], [0.0058, -0.045], [0.0062, -0.020], [0.0046, -0.012], [0.0082, -0.005], [0.0088, 0], [0.0082, 0.005], [0.0046, 0.012], [0.0062, 0.020], [0.0058, 0.045], [0.0042, 0.070], [0.0072, 0.080], [0.0055, 0.088], [0.0085, 0.092], [0.0085, H], [0, H]];
+  const posts = [...[0, 1, 2].map((i) => spun(turnedPost, 16).translate(Math.cos(i * 2.094 + 0.5) * 0.064, 0, Math.sin(i * 2.094 + 0.5) * 0.064)), ...[-1, 1].map((s) => new THREE.TorusGeometry(0.0445, 0.0030, 8, 48).rotateX(Math.PI / 2).translate(0, s * 0.0935, 0))];
+  const caps = [-1, 1].map((s) => spun([[0, -0.011], [0.075, -0.011], [0.079, -0.008], [0.079, -0.003], [0.076, 0.002], [0.070, 0.005], [0.064, 0.006], [0.062, 0.010], [0.058, 0.012], [0, 0.012]], 48).rotateX(s < 0 ? 0 : Math.PI).translate(0, s * H, 0));
   // Sand: two bodies that fill and empty, and the thread between them. In the glass's own space, so "down" turns with it.
   const u = { uRun: { value: 0 }, uFlip: { value: 1 }, uGlow: { value: 0 } }, sand = new THREE.Mesh(new THREE.LatheGeometry(rows.map((y) => new THREE.Vector2(glassAt(y) * 0.92, y)), 28), new THREE.ShaderMaterial({ uniforms: u, side: THREE.DoubleSide,
     vertexShader: "varying vec3 vP; void main(){ vP=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }",
     fragmentShader: `uniform float uRun,uFlip,uGlow; varying vec3 vP; float h(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
       void main(){ float y=vP.y*uFlip, r=length(vP.xz); bool top=y>0.0&&y<0.075*(1.0-uRun)-0.12*r*uRun+0.004, low=y<0.0&&y<-0.092+0.075*uRun-0.35*r*(1.0-uRun*0.6)+0.012; if(!top&&!low) discard;
       float g=0.8+0.35*h(floor(vP.xz*900.0)+floor(vP.y*900.0)); gl_FragColor=vec4(vec3(0.80,0.52,0.22)*g*(0.34+0.9*uGlow),1.0); }` }));
-  const fall = new THREE.Mesh(new THREE.CylinderGeometry(0.0016, 0.0016, 0.09, 6), new THREE.MeshBasicMaterial({ color: "#e0a050" }));
+  const fall = new THREE.Mesh(new THREE.CylinderGeometry(0.0009, 0.0012, 0.09, 8), new THREE.MeshBasicMaterial({ color: "#e0a050" }));
   const turn = group(new THREE.Mesh(join(posts), brass), new THREE.Mesh(join(caps), oak), sand, glass), g = new THREE.Group(); g.add(turn, fall); g.scale.setScalar(1.3); g.position.set(0.02, TOP + 1.3 * (H + 0.011), 0.735); fall.position.y = -0.046;
   return { group: g, tick(job, _p, t) {
     const n = Math.floor(t / GLASS), v = t % GLASS, k = ease((v - 0.35) / 0.6); // turned once a round while at work; the sand goes on by itself
@@ -108,10 +119,19 @@ const book: Make = () => {
 /* Claude Code's anvil, on a block beside the chair */
 const anvil: Make = () => {
   const iron = stuff("#2b2d31", 0.42, 0.85, 1.7), oak = stuff("#4a2e18", 0.75), hot = new THREE.MeshStandardMaterial({ color: "#3a1408", emissive: "#ff5a14", roughness: 0.6 }); mirrors(hot, 0.2);
-  const horn = new THREE.ConeGeometry(0.043, 0.15, 24).rotateX(Math.PI / 2).scale(1, 0.8, 1).translate(0, 0.856, 0.235 + 0.30);
-  const o = group(new THREE.Mesh(join([box(0.095, 0.055, 0.21, 0, 0.862, 0.36), box(0.055, 0.075, 0.12, 0, 0.80, 0.36), box(0.13, 0.03, 0.19, 0, 0.752, 0.36), horn]), iron), new THREE.Mesh(join([pole(0.125, 0.115, 0.735, 0, 0.3675, 0.36, 28)]), oak), new THREE.Mesh(join([pole(0.129, 0.122, 0.03, 0, 0.62, 0.36, 28), pole(0.132, 0.128, 0.03, 0, 0.14, 0.36, 28)]), iron), new THREE.Mesh(box(0.028, 0.018, 0.17, 0, 0.898, 0.385), hot));
+  // As a smith's anvil is cast: feet drawn out at the corners, a narrow waist, a broad body, a steel face with its two holes, a step, and a horn that rises to its point.
+  const Z = 0.36, body = cast([[0.735, 0.070, 0.100, Z], [0.742, 0.073, 0.103, Z], [0.752, 0.072, 0.101, Z], [0.762, 0.060, 0.082, Z], [0.774, 0.044, 0.064, Z], [0.790, 0.033, 0.053, Z], [0.804, 0.031, 0.052, Z], [0.818, 0.035, 0.062, Z], [0.830, 0.042, 0.080, Z + 0.002], [0.842, 0.046, 0.096, Z + 0.003], [0.872, 0.047, 0.101, Z + 0.004]]);
+  const face = cast([[0.871, 0.0475, 0.098, Z - 0.006], [0.873, 0.0490, 0.099, Z - 0.006], [0.888, 0.0490, 0.099, Z - 0.006], [0.8895, 0.0478, 0.098, Z - 0.006]], 48, 0.18), step = cast([[0.845, 0.040, 0.020, Z + 0.104], [0.876, 0.041, 0.020, Z + 0.104], [0.878, 0.039, 0.019, Z + 0.104]], 32, 0.22);
+  const horn = new THREE.CylinderGeometry(1, 1, 1, 28, 18).rotateX(Math.PI / 2), hp = horn.getAttribute("position"); for (let i = 0; i < hp.count; i++) { const k = hp.getZ(i) + 0.5, r = 0.039 * Math.sqrt(Math.max(0, 1 - k ** 1.7)) + 0.0015, x = hp.getX(i), y = hp.getY(i); hp.setXYZ(i, x * r, 0.8745 - r * 0.86 * (1 - y) + 0.006 * k * k, Z + 0.118 + k * 0.165); } horn.computeVertexNormals();
+  const holes = [box(0.013, 0.0012, 0.013, 0.018, 0.8898, Z - 0.082), pole(0.0050, 0.0050, 0.0012, -0.020, 0.8898, Z - 0.084, 14)], dark = stuff("#050506", 0.9), bolts = [0, 1, 2, 3].map((i) => pole(0.0075, 0.0065, 0.008, (i % 2 ? 1 : -1) * 0.060, 0.758, Z + (i < 2 ? 1 : -1) * 0.086, 6));
+  const log = new THREE.CylinderGeometry(0.115, 0.127, 0.735, 72, 12), lp = log.getAttribute("position"); for (let i = 0; i < lp.count; i++) { const a = Math.atan2(lp.getZ(i), lp.getX(i)), y = lp.getY(i), flat = Math.hypot(lp.getX(i), lp.getZ(i)); if (flat < 0.02) continue; const k = 1 + 0.012 * Math.sin(a * 23 + 2 * Math.sin(y * 9)) + 0.010 * Math.sin(a * 5 + 1) - 0.010 * Math.abs(Math.sin(a * 11.5 + y * 3)); lp.setX(i, lp.getX(i) * k); lp.setZ(i, lp.getZ(i) * k); } log.computeVertexNormals(); log.translate(0, 0.3675, Z);
+  const hoop = (y: number, r: number) => [spun([[r, y - 0.016], [r + 0.0045, y - 0.015], [r + 0.0050, y], [r + 0.0045, y + 0.015], [r, y + 0.016]], 48).translate(0, 0, Z), ...[0, 1, 2, 3, 4, 5].map((i) => new THREE.SphereGeometry(0.0052, 8, 6).translate(Math.cos(i * 1.047) * (r + 0.004), y, Z + Math.sin(i * 1.047) * (r + 0.004)))];
+  // The iron in the fire: brightest where the hammer falls, dark towards its cold end.
+  const c = document.createElement("canvas"); c.width = 64; c.height = 4; const cg = c.getContext("2d")!, warmth = cg.createLinearGradient(0, 0, 64, 0); for (const [k, v] of [[0, "#ffffff"], [0.45, "#ffd9b0"], [0.72, "#a03c14"], [1, "#140402"]] as const) warmth.addColorStop(k, v); cg.fillStyle = warmth; cg.fillRect(0, 0, 64, 4); const heat = new THREE.CanvasTexture(c); heat.colorSpace = THREE.SRGBColorSpace; hot.emissiveMap = heat;
+  const bar = cast([[-0.098, 0.0125, 0.0085, 0], [-0.096, 0.0142, 0.0100, 0], [0.060, 0.0142, 0.0100, 0], [0.095, 0.0110, 0.0088, 0], [0.098, 0.0095, 0.0070, 0]], 20, 0.4), bp = bar.getAttribute("position"), bu = bar.getAttribute("uv"); for (let i = 0; i < bp.count; i++) bu.setXY(i, 1 - (bp.getY(i) + 0.098) / 0.196, 0.5); bar.rotateX(Math.PI / 2).translate(0, 0.899, Z + 0.022);
+  const o = group(new THREE.Mesh(join([body, face, step, horn, ...bolts, ...hoop(0.62, 0.119), ...hoop(0.14, 0.127)]), iron), new THREE.Mesh(join(holes), dark), new THREE.Mesh(log, oak), new THREE.Mesh(bar, hot));
   o.position.set(0.615, 0, 0);
-  return { group: o, tick(job, poke, t) { const hit = Math.max(job * blows(t % BLOW, [0.55], 1)[1], poke < 2.4 ? blows(poke, [0.5, 1, 1.6], 1)[1] : 0); hot.emissiveIntensity = (0.35 + 1.1 * job + (poke < 2.4 ? 1 : 0) + 3.2 * hit) * fireMean(); warm([iron, oak]); } };
+  return { group: o, tick(job, poke, t) { const hit = Math.max(job * blows(t % BLOW, [0.55], 1)[1], poke < 2.4 ? blows(poke, [0.5, 1, 1.6], 1)[1] : 0); hot.emissiveIntensity = (0.35 + 1.1 * job + (poke < 2.4 ? 1 : 0) + 3.2 * hit) * fireMean(); warm([iron, oak, dark]); } };
 };
 
 /* Gemini's map of the stars */

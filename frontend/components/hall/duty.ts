@@ -25,7 +25,7 @@ const glowing = (color: string, power: number) => new THREE.MeshBasicMaterial({ 
 /* ---------- the reaper whets the scythe ---------- */
 const STROKE = 1.15, LIE = new THREE.Vector3(0, 0.49, 0.872).normalize(), TANG = new THREE.Vector3(-0.50, 1.15, 0.50);
 const whet: Make = (rig, _arms, hands) => {
-  const group = new THREE.Group(), grit = stuff("#8d8f94", 0.9), stone = quiet(new THREE.Mesh(box(0.17, 0.020, 0.032), grit)), o = rig.Scythe!, edge: THREE.Vector3[] = [], from = new THREE.Vector3(), turn = new THREE.Quaternion();
+  const group = new THREE.Group(), grit = stuff("#8d8f94", 0.9), stone = quiet(new THREE.Mesh(new THREE.CapsuleGeometry(0.0165, 0.148, 8, 28).rotateZ(Math.PI / 2).scale(1, 0.62, 1), grit)) /* a scythe stone, slim at both ends */, o = rig.Scythe!, edge: THREE.Vector3[] = [], from = new THREE.Vector3(), turn = new THREE.Quaternion();
   const ends = (JSON.parse(o.userData.pole ?? "[[0,0,0],[0,1,0]]") as V3[]).map((v) => new THREE.Vector3(...v)), along = ends[1].clone().sub(ends[0]).normalize(); turn.setFromUnitVectors(along, LIE); from.copy(TANG).addScaledVector(LIE, -2.32);
   // The ground edge, read from the blade itself: in each step along it, the point nearest the foot.
   o.updateMatrixWorld(true); const into = o.matrixWorld.clone().invert(), low = new Map<number, THREE.Vector3>();
