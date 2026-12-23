@@ -231,6 +231,7 @@ class Speaking(Case):
         self.assertLessEqual(spoken.length([spoken.daily(self.cfg, self.store, self.me)["text"]]), spoken.MOST + 30)
 
     def test_no_amounts_unless_asked(self):
+        self.cfg.update(zone="")  # the same clock as the made-up bill, or this fails for an hour every night
         for name, value in (("plaid_client", "0123456789abcdef01234567"), ("plaid_sandbox", "0" * 30)):
             self.me.key({"name": name, "value": value})
         b = self.me.bank
