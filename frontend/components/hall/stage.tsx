@@ -10,7 +10,7 @@ import { useFrame } from "./frame";
 import FLAMES from "./flames.json";
 
 /**
- * What the opening has brought to light so far, and how much is really loaded. Written by Opening.tsx and read by everything
+ * What there is to see, and how much is really loaded. Written by Opening.tsx and read by everything
  * in the hall every frame, so it lives here rather than in React state. The uniforms are shared by all the shaders that use them.
  */
 const N = FLAMES.length;
@@ -20,8 +20,9 @@ export const STAGE = {
   hall: { value: 0 }, // moonlight, windows, dust
   orb: { value: 0 },
   boards: { value: 0 },
-  cam: 0, // 0 where the opening starts, 1 at the viewer's own place
-  open: false, // the opening is over
+  written: false, // every board has something on it
+  reading: 0, // 0 to 1: the viewer stands in front of a board, and nothing may move between them
+  open: false, // everything is loaded and shown
 };
 export const fireMean = () => STAGE.lit.value.reduce((a, b) => a + Math.min(b, 1), 0) / N;
 
@@ -42,10 +43,10 @@ export function placeTag(id: string, at: THREE.Vector3, camera: THREE.Camera, si
   el.style.transform = `translate(${((spot.x * 0.5 + 0.5) * size.width).toFixed(1)}px, ${((0.5 - spot.y * 0.5) * size.height).toFixed(1)}px)`;
 }
 
-/** Everything as it is after the opening. */
+/** Everything at once: fires, council, orb and boards. */
 export function showAll() {
   STAGE.lit.value.fill(1); STAGE.candles.value.fill(1);
-  STAGE.hall.value = STAGE.orb.value = STAGE.boards.value = STAGE.cam = 1;
+  STAGE.hall.value = STAGE.orb.value = STAGE.boards.value = 1;
   for (const u of awake.values()) u.value = 1;
   STAGE.open = true;
 }
@@ -89,7 +90,7 @@ const STAGES = ["hall", "council", "events"] as const;
 export type StageName = (typeof STAGES)[number];
 const prepared = new Map<StageName, number>(); // 0 to 1 each
 let files = 0;
-const FILES = 26; // about as many as there are; only the pace of the torches depends on it
+const FILES = 26; // about as many as there are; only the line on the loading page depends on it
 {
   const m = THREE.DefaultLoadingManager;
   m.onProgress = (_u, loaded) => { files = Math.max(files, loaded); };

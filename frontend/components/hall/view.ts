@@ -11,9 +11,6 @@ export type Pose = { pos: THREE.Vector3; at: THREE.Vector3 };
 /** Where the viewer sits: their own place at the near side of the table. */
 export const HOME: Pose = { pos: new THREE.Vector3(0, C.eyeHeight, 0.35), at: new THREE.Vector3(0, C.eyeHeight, -C.tableDistance) };
 
-/** Where the opening is seen from: closer in, looking up the dark hall. */
-export const FIRST: Pose = { pos: new THREE.Vector3(0, 3.35, -0.9), at: new THREE.Vector3(0, 4.35, -14) };
-
 /** Leaning in to the orb. */
 export const ORB_POSE: Pose = { pos: new THREE.Vector3(0, C.orbHeight - 0.12, -2.35), at: new THREE.Vector3(0, C.orbHeight - 0.05, -C.tableDistance) };
 

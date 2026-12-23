@@ -24,7 +24,7 @@ const glowing = (color: string, power: number) => new THREE.MeshBasicMaterial({ 
 
 /* ---------- the reaper whets the scythe ---------- */
 const STROKE = 1.15, LIE = new THREE.Vector3(0, 0.49, 0.872).normalize(), TANG = new THREE.Vector3(-0.50, 1.15, 0.50);
-const whet: Make = (rig, _arms, hands) => {
+const whet: Make = (rig, _arms, hands, hue) => {
   const group = new THREE.Group(), grit = stuff("#8d8f94", 0.9), stone = quiet(new THREE.Mesh(new THREE.CapsuleGeometry(0.0165, 0.148, 8, 28).rotateZ(Math.PI / 2).scale(1, 0.62, 1), grit)) /* a scythe stone, slim at both ends */, o = rig.Scythe!, edge: THREE.Vector3[] = [], from = new THREE.Vector3(), turn = new THREE.Quaternion();
   const ends = (JSON.parse(o.userData.pole ?? "[[0,0,0],[0,1,0]]") as V3[]).map((v) => new THREE.Vector3(...v)), along = ends[1].clone().sub(ends[0]).normalize(); turn.setFromUnitVectors(along, LIE); from.copy(TANG).addScaledVector(LIE, -2.32);
   // The ground edge, read from the blade itself: in each step along it, the point nearest the foot.
@@ -42,7 +42,7 @@ const whet: Make = (rig, _arms, hands) => {
     turned(1, [0.45, -0.25, 0.85], [-0.85, 0.06, 0.5], q); d.set(-0.120, 0.012, 0.006).add(grip.at).applyQuaternion(q); a.sub(d); arms.R.to.lerp(a, come); arms.R.turn.slerp(q, come); hands.R.pole = grip; hands.R.wrap = ease((k - 0.4) / 0.4); shown(stone, k);
     act.rig.Head!.rotation.x += 0.10 * k + 0.08 * try_ * k; act.rig.Head!.rotation.y += 0.16 * (s - 0.5) * k;
     if (k > 0.85 && act.dt && n % 6 !== 5 && v > 0.05 && v < 0.58) { world(act, c); spray(c, { hue: "#ffb45a", n: 3, speed: 1.5, wide: 0.55, life: 0.5, size: 0.0050, to: d.set(0.8, 0.55, 0.5).applyQuaternion(act.root.parent!.quaternion) }); glare(c, "#ffa04a", 1.7, 7); }
-    if (k > 0.85 && n % 6 === 5 && passes(v, act.dt, 0.5, 99)) { line.getPoint(0.9, c); send(world(act, c), "#d8e6ff"); }
+    if (k > 0.85 && n % 6 === 5 && passes(v, act.dt, 0.5, 99)) { line.getPoint(0.9, c); send(world(act, c), hue); }
   } };
 };
 
@@ -69,7 +69,7 @@ const program: Make = (_rig, _arms, hands, hue) => {
 
 /* ---------- Claude reads with a magnifying glass ---------- */
 const LENS = new THREE.Vector3(0.02, 1.00, 0.66);
-const lens: Make = (rig) => {
+const lens: Make = (rig, _arms, _hands, hue) => {
   const brass = stuff("#b07a2c", 0.3, 0.9, 1.6), wood = stuff("#5a2c16", 0.5), glass = new THREE.MeshPhysicalMaterial({ color: "#ffe6c4", emissive: "#ffb870", emissiveIntensity: 0.10, roughness: 0.04, transparent: true, opacity: 0.24, side: THREE.DoubleSide, depthWrite: false }), group = new THREE.Group(), tool = new THREE.Group(), arm = rig.ArmR!;
   // Made along +x, its handle at 0; the lens lies flat over the page.
   tool.add(new THREE.Mesh(new THREE.TorusGeometry(0.115, 0.012, 12, 48).rotateX(Math.PI / 2).translate(0.46, 0, 0), brass), new THREE.Mesh(join([new THREE.CylinderGeometry(0.011, 0.014, 0.12, 14).rotateZ(Math.PI / 2).translate(0.30, 0, 0)]), brass), new THREE.Mesh(new THREE.CapsuleGeometry(0.022, 0.25, 6, 16).rotateZ(Math.PI / 2).translate(0.10, 0, 0), wood), new THREE.Mesh(new THREE.SphereGeometry(0.111, 32, 12).scale(1, 0.12, 1).translate(0.46, 0, 0), glass)); quiet(tool); arm.add(tool);
@@ -81,19 +81,19 @@ const lens: Make = (rig) => {
     ArmL!.rotation.x -= 0.5 * k * arc(v, 0, 0.95); ArmL!.rotation.y += k * (0.55 + 0.45 * arc(v, 0.05, 0.95)); tool.visible = k > 0.02; tool.scale.setScalar(Math.max(0.001, ease(k * 1.4)) * tool.userData.k); warm([brass, wood]); glass.emissiveIntensity = 0.10 + 0.25 * w * k;
     if (k < 0.8 || !act.dt) return; a.set(0.02 - 0.05 * x, 0.885, 0.62 + 0.035 * Math.max(0, line));
     if (w > 0.5 && Math.random() < act.dt * 34) spray(world(act, a), { hue: "#ffb070", n: 1, speed: 0.30, wide: 0.35, life: 1.5, size: 0.0085, fall: -0.25 }); // the words come off the page
-    if (passes(v, act.dt, 0.55, 99)) { a.set(0, 0.99, 0.70); world(act, a); spray(a, { hue: "#ff9a62", n: 12, speed: 0.5, wide: 0.9, life: 0.9, fall: -0.3 }); send(a, "#ff9a62"); }
+    if (passes(v, act.dt, 0.55, 99)) { a.set(0, 0.99, 0.70); world(act, a); spray(a, { hue: "#ff9a62", n: 12, speed: 0.5, wide: 0.9, life: 0.9, fall: -0.3 }); send(a, hue); }
   } };
 };
 
 /* ---------- Claude Code forges ---------- */
-const forge: Make = () => ({ eyes: [0.45, 0.95, 0.45], beat: BLOW, pace: 8, group: new THREE.Group(), act(act, k, u, t) {
+const forge: Make = (_rig, _arms, _hands, hue) => ({ eyes: [0.45, 0.95, 0.45], beat: BLOW, pace: 8, group: new THREE.Group(), act(act, k, u, t) {
   const v = t % BLOW, [up, hit] = blows(v, [0.55], 1.15), { Body, ArmL, Eyes } = act.rig; JOBS.hammer(act, k, t); act.rig.ArmR!.rotation.x -= 0.22 * up * k; Body!.position.y += k * (0.035 * up - 0.022 * hit * ease((v - 0.55) / 0.05)); Body!.rotation.y -= 0.12 * k * up; Body!.rotation.z -= k * 0.05 * up; ArmL!.rotation.z -= k * 0.35 * up; ArmL!.rotation.y += 0.4 * k; if (Eyes) Eyes.position.x += 0.025 * k;
-  if (k > 0.7 && act.dt && passes(v, act.dt, 0.55, 99)) { const big = Math.floor(t / BLOW) % 4 === 3; a.set(0.615, 0.915, 0.41); world(act, a); spray(a, { hue: "#ffa040", n: big ? 44 : 24, speed: big ? 2.7 : 2.1, wide: 1.1, life: 0.75, size: 0.0062, fall: 7.5 }); glare(a, "#ff8a30", big ? 7 : 4.5, 6); if (big && u > 1) send(a, "#ffa04a"); }
+  if (k > 0.7 && act.dt && passes(v, act.dt, 0.55, 99)) { const big = Math.floor(t / BLOW) % 4 === 3; a.set(0.615, 0.915, 0.41); world(act, a); spray(a, { hue: "#ffa040", n: big ? 44 : 24, speed: big ? 2.7 : 2.1, wide: 1.1, life: 0.75, size: 0.0062, fall: 7.5 }); glare(a, "#ff8a30", big ? 7 : 4.5, 6); if (big && u > 1) send(a, hue); }
 } });
 
 /* ---------- Gemini draws a constellation ---------- */
 const DRAW = 7, NODES: V3[] = [[-0.09, 1.10, 0.585], [-0.03, 1.27, 0.60], [0.07, 1.17, 0.575], [0.17, 1.30, 0.60], [0.23, 1.14, 0.61], [0.13, 1.04, 0.585]];
-const chart: Make = (_rig, _arms, hands) => {
+const chart: Make = (_rig, _arms, hands, hue) => {
   const group = new THREE.Group(), pts = NODES.map((n) => new THREE.Vector3(...n)), parts: THREE.BufferGeometry[] = [], u_ = { uRun: { value: 0 }, uOut: { value: 0 }, uHue: { value: new THREE.Color("#8fc0ff") } };
   const mark = (g: THREE.BufferGeometry, f: (v: THREE.Vector3) => number) => { const p = g.getAttribute("position"), s = new Float32Array(p.count); for (let i = 0; i < p.count; i++) s[i] = f(a.fromBufferAttribute(p, i)); g.setAttribute("aRun", new THREE.BufferAttribute(s, 1)); return g; };
   pts.forEach((p, i) => { parts.push(mark(new THREE.OctahedronGeometry(0.0125, 1).translate(p.x, p.y, p.z), () => i)); if (!i) return; const from = pts[i - 1], len = from.distanceTo(p), g = new THREE.CylinderGeometry(0.0026, 0.0026, len, 6, 12); g.translate(0, len / 2, 0).applyQuaternion(q.setFromUnitVectors(b.set(0, 1, 0), c.subVectors(p, from).normalize())).translate(from.x, from.y, from.z); parts.push(mark(g, (v) => i - 1 + v.distanceTo(from) / len)); });
@@ -108,7 +108,7 @@ const chart: Make = (_rig, _arms, hands) => {
     act.rig.Head!.rotation.x -= 0.14 * open * k; act.rig.Head!.rotation.y += 0.5 * a.x * draw;
     if (k < 0.8 || !act.dt) return; if (v > 0.5 && x < n) spray(world(act, c.copy(a)), { hue: "#9ec8ff", n: 1, speed: 0.22, wide: 1, life: 0.7, size: 0.0065, fall: 0.5 });
     for (let j = 1; j <= n; j++) if (passes(v, act.dt, 0.5 + 0.72 * j, 99)) spray(world(act, c.copy(pts[j])), { hue: "#cfe0ff", n: 9, speed: 0.6, wide: 1.2, life: 0.5, fall: 0.6 });
-    if (passes(v, act.dt, 5.25, 99)) { world(act, c.set(0.07, 1.20, 0.60)); spray(c, { hue: "#8fb4ff", n: 34, speed: 1.0, wide: 1.6, life: 0.9, size: 0.008, fall: 0.4 }); glare(c, "#7aa7ff", 4, 4); send(c, "#a9c6ff"); }
+    if (passes(v, act.dt, 5.25, 99)) { world(act, c.set(0.07, 1.20, 0.60)); spray(c, { hue: "#8fb4ff", n: 34, speed: 1.0, wide: 1.6, life: 0.9, size: 0.008, fall: 0.4 }); glare(c, "#7aa7ff", 4, 4); send(c, hue); }
   } };
 };
 
@@ -123,7 +123,7 @@ function cells() {
     g.fillStyle = "rgba(214,164,74,.85)"; for (const b of [0.33, 0.67]) g.fillRect(x + s * b - 1.5, y, 3, s); g.fillStyle = "rgba(200,170,110,.35)"; for (let n = 1; n < 9; n++) g.fillRect(x, y + (s * n) / 9, s, 1); }
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t;
 }
-const weld: Make = (rig, _arms, hands, _hue, model) => {
+const weld: Make = (rig, _arms, hands, hue, model) => {
   const group = new THREE.Group(), u_ = { uHot: { value: [0, 1, 2].map((i) => new THREE.Vector2(SPOTS[i], 0)) } }, GLOW = "#include <emissivemap_fragment>\n totalEmissiveRadiance*=vColor.rgb;", own = (m: THREE.MeshStandardMaterial) => { m.vertexColors = true; m.onBeforeCompile = (sh) => { sh.fragmentShader = sh.fragmentShader.replace("#include <emissivemap_fragment>", GLOW); }; m.customProgramCacheKey = () => "own-glow"; return m; }; // firelight on a dark part is dark
   const foil = own(stuff("#e2a63c", 0.27, 1, 2.6)), metal = own(stuff("#ffffff", 0.34, 0.85, 1.9)), paint = own(stuff("#ffffff", 0.5, 0, 0.8)), panel = own(stuff("#ffffff", 0.22, 0.35, 1.7)), bead = own(stuff("#8d8f94", 0.38, 0.9, 1.5)), dark = stuff("#23262b", 0.6), steel = stuff("#b9c2cc", 0.35, 0.8, 1.6), mats = [foil, metal, paint, panel, bead, dark, steel];
   foil.flatShading = true; panel.side = THREE.DoubleSide; panel.map = panel.emissiveMap = cells(); panel.userData.lit.set("#7fa8ff").multiplyScalar(0.55);
@@ -154,7 +154,7 @@ const weld: Make = (rig, _arms, hands, _hue, model) => {
     act.rig.Head!.rotation.x += 0.06 * k - 0.10 * k * hold(spin, 2.4, 2.9, 3.3, 3.7); act.rig.Head!.rotation.z += 0.06 * k * (0.4 + 0.6 * (spin < 0 ? hold(w, 0.25, 0.45, 1.25, JOINT) : 0));
     if (k < 0.85 || !act.dt) return;
     if (on) { a.copy(tip); world(act, a); spray(a, { hue: Math.random() < 0.5 ? "#cfe6ff" : "#ffd9a0", n: Math.random() < 0.6 ? 2 : 1, speed: 1.3, wide: 1.1, life: 0.55, size: 0.0048, fall: 6 }); glare(a, "#a8d0ff", 1.2 + 2.6 * Math.random(), 14); }
-    if (passes(spin, act.dt, 2.85, 99)) { a.copy(sat.position); a.y += 0.47; world(act, a); spray(a, { hue: "#9fffc8", n: 14, speed: 0.6, wide: 1.4, life: 0.6, fall: 0.2 }); send(a, "#a8dcff"); }
+    if (passes(spin, act.dt, 2.85, 99)) { a.copy(sat.position); a.y += 0.47; world(act, a); spray(a, { hue: "#9fffc8", n: 14, speed: 0.6, wide: 1.4, life: 0.6, fall: 0.2 }); send(a, hue); }
   } };
 };
 

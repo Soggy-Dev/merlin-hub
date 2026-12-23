@@ -12,6 +12,7 @@ import { articulate } from "./hands";
 import { fly, flutter, screen } from "./Astronaut";
 import { WING } from "./mail";
 import { dutyOf, LATE, SATELLITE } from "./duty";
+import { atWork } from "./Sparks";
 import { propOf } from "./Props";
 import { awakeOf, fireMean, mirrors, placeTag, SEATS, withDraco } from "./stage";
 import { HALL, ORB } from "./view";
@@ -105,6 +106,7 @@ function Member({ place, places, index, hot, still, live, onHover, onPick }: { p
     if (called) { o.on = true; o.over = 0; } else if (o.on) { o.over += dt; if (!duty || still || o.over > 4 || Math.floor((o.u + dt) / duty.beat) !== Math.floor(o.u / duty.beat)) o.on = false; }
     const away = clicked || now() - o.poked < MOVES[does].seconds || L.wing?.who === who.id, k = still || !duty ? 0 : THREE.MathUtils.clamp(spring(o.duty, o.on && !away ? 1 : 0, dt, away ? 11 : duty.pace), 0, 1);
     if (k < 0.002 && !(o.on && !away)) { o.u = 0; o.duty.x = o.duty.v = 0; } else o.u += Math.min(dt, 0.05);
+    { const e = duty?.eyes ?? AHEAD; atWork(who.id, root.parent!.localToWorld(tmp.set(e[0], e[1], e[2])), who.color, duty ? k : !still && L.busy && now() - o.since > LATE[index % LATE.length] ? 1 : 0); }
     const lightUp = fireMean(), poke = still ? 99 : now() - o.poked;
     for (const { m, glow, power } of mats) {
       m.envMapIntensity = 2.1 * lightUp;
@@ -222,6 +224,7 @@ function Member({ place, places, index, hot, still, live, onHover, onPick }: { p
 }
 /** Everyone's sparks are their own; the numbers are the branches of BURST_VERT. */
 const KINDS: Record<string, number> = { nod: 0, scythe: 1, typing: 2, hops: 3, hammer: 4, staff: 5, float: 6 };
+const AHEAD = [0, 1.05, 0.7]; // where the blank figure's work would be
 const tmp2 = new THREE.Vector2(), tmp3 = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0), seenAt = new THREE.Vector3();
 
 /** What someone at the table is looking at right now. The two who sit together choose at the same moment, so now and then they turn to each other. */

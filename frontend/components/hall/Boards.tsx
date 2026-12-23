@@ -8,7 +8,7 @@ import { useFrame } from "./frame";
 import { BLANK, nameIn, type AgentInfo, type Look } from "../agents";
 import { ago, toneOf, type Entry } from "./entry";
 import { GONE, useFrames } from "./BoardFrame";
-import { BOARDS, facing, onGreat, waits, type BoardId } from "./board";
+import { BOARDS, facing, isBoard, onGreat, waits, type BoardId } from "./board";
 import { chartOf, pretty } from "./figure";
 import { isNew, useOpened } from "./fresh";
 import { now, type Live } from "./live";
@@ -21,7 +21,7 @@ import { articulate, flex, grip } from "./hands";
 import { STAND } from "./mail";
 import { shimmer, whoosh } from "./sound";
 import { HOME, ORB } from "./view";
-import { send, spray } from "./Sparks";
+import { atWork, send, spray } from "./Sparks";
 
 const SIZE = 50, W = 1024, H = 720, INK: Ink = CHALK, DIM = "#cdbfa2";
 
@@ -70,6 +70,11 @@ function stars(p: Pen) {
   }
 }
 
+/** What stands on them while the hub is away: never an empty slate. */
+function noHub(): Record<BoardId, Page[]> {
+  const page = (title: string): Page => ({ key: `away ${title}`, draw: (p) => { const y = heading(p, title); p.text("The hub isn’t answering yet.", 54, y + 70, 44, DIM); p.text("Your entries appear as soon as it does.", 54, y + 126, 44, DIM); } });
+  return { results: [page("Results")], needs: [page("Needs you")], great: [{ key: "stars only", draw: stars }] };
+}
 function pagesOf(all: Entry[], agents: AgentInfo[] | null, seen: ReadonlySet<string>): Record<BoardId, Page[]> {
   const who = (e: Entry) => nameIn(agents, e.source_agent).replace(/^./, (c) => c.toUpperCase()), name = (e: Entry) => e.short_title || e.title;
   const newest = (l: Entry[]) => [...l.filter((e) => isNew(e, seen)), ...l.filter((e) => !isNew(e, seen))]; // new entries first, otherwise in the order they had
@@ -125,9 +130,12 @@ function blank(from: THREE.Object3D) {
   inner.traverse((o) => { const mesh = o as THREE.Mesh; if (!mesh.isMesh) return; const m = (mesh.material as THREE.MeshStandardMaterial).clone(); if (m.name === "tint") m.color.set("#3b3328"); if (m.name === "tinttrim") m.color.set("#d9b06a"); if (m.name === "tintglow") { m.color.set("#ffd894"); m.emissive.set("#ffd894"); } mesh.material = m; });
   inner.scale.setScalar(0.62); root.add(inner); return root;
 }
+const HUE = "#ffd894";
+/** A page put down all at once. */
+function whole(d: Desk, font: string, page = d.pages[0]) { if (!page) return; d.ctx.globalCompositeOperation = "source-over"; d.ctx.clearRect(0, 0, W, H); const pen = new Pen(d.ctx, font); page.draw(pen); pen.draw(d.ctx, 1); d.tex.needsUpdate = true; }
 interface Desk { ctx: CanvasRenderingContext2D; tex: THREE.CanvasTexture; pages: Page[]; at: number; shown: string; pen: Pen | null; t: number; long: number; since: number; clearing: number }
 
-export default function Boards({ look, records, agents, live, still, hot, reading, inside, onHover, onPick }: { look: Look; records: Entry[] | null; agents: AgentInfo[] | null; live: React.RefObject<Live>; still: boolean; hot: string | null; reading: string | null; /** The orb is open, so the boards at the sides are out of the way. */ inside: boolean; onHover: (id: string, over: boolean) => void; onPick: (id: string) => void }) {
+export default function Boards({ look, records, failed, agents, live, still, hot, reading, inside, onHover, onPick }: { look: Look; records: Entry[] | null; failed: boolean; agents: AgentInfo[] | null; live: React.RefObject<Live>; still: boolean; hot: string | null; reading: string | null; /** The orb is open, so the boards at the sides are out of the way. */ inside: boolean; onHover: (id: string, over: boolean) => void; onPick: (id: string) => void }) {
   const gltf = useLoader(GLTFLoader, look.url, withDraco), aniso = useThree((s) => s.gl.capabilities.getMaxAnisotropy());
   const desks = useMemo(() => new Map(BOARDS.map((b): [string, Desk] => {
     const c = document.createElement("canvas"); c.width = W; c.height = H;
@@ -137,16 +145,20 @@ export default function Boards({ look, records, agents, live, still, hot, readin
   const u = useMemo(() => new Map(BOARDS.map((b) => [b.id, { uTex: { value: desks.get(b.id)!.tex }, uShow: { value: 0 }, uTime: { value: 0 }, uHot: { value: 0 }, uAway: { value: 0 }, uGone: { value: 0 } }])), [desks]);
   const frames = useFrames(BOARDS.map((b) => ({ w: b.width, h: b.height, floor: -b.pos[1], great: b.id === "great" })));
   const font = useRef("serif"), panels = useRef(new Map<string, THREE.Mesh>()), sides = useRef(new Map<string, THREE.Group>());
-  useEffect(() => { font.current = getComputedStyle(document.querySelector("main")!).getPropertyValue("--font-hand") || "serif"; }, []);
+  const lettered = useRef(false); // the handwriting has loaded: words drawn before that would be in another letter
+  useEffect(() => {
+    font.current = getComputedStyle(document.querySelector("main")!).getPropertyValue("--font-hand") || "serif";
+    void Promise.all([500, 600].map((w) => document.fonts.load(`${w} 50px ${font.current}`, "Needs you 0123"))).catch(() => {}).then(() => { lettered.current = true; });
+  }, []);
   const seen = useOpened();
   useEffect(() => {
-    if (!records) return;
-    const p = pagesOf(records, agents, seen);
+    if (!records && !failed) return;
+    const p = records ? pagesOf(records, agents, seen) : noHub();
     for (const [id, d] of desks) {
       const had = new Set(d.pages.map((x) => x.key)); d.pages = p[id as BoardId]; if (d.at >= d.pages.length) d.at = 0;
       const come = had.size ? d.pages.findIndex((x) => x.fresh && !had.has(x.key)) : -1; if (come >= 0) { d.at = come; d.since = now(); } // what has just come in is shown next
     }
-  }, [records, agents, desks, seen]);
+  }, [records, failed, agents, desks, seen]);
 
   const { root, part, mats, hands, page, headAt } = useMemo(() => {
     const root = look === BLANK ? blank(gltf.scene) : gltf.scene, part: Record<string, THREE.Object3D> = {}, mats: Record<string, THREE.MeshStandardMaterial> = {};
@@ -165,12 +177,16 @@ export default function Boards({ look, records, agents, live, still, hot, readin
   useFrame((s, dt) => {
     const step = Math.min(dt, 0.05), t = still ? 0 : s.clock.elapsedTime, L = live.current, ease = (k: number) => (still ? 1 : 1 - Math.exp(-step * k));
     GONE.value = still ? +inside : THREE.MathUtils.clamp(GONE.value + (inside ? step : -step) / 0.45, 0, 1); for (const o of sides.current.values()) o.visible = GONE.value < 1;
+    const reads = isBoard(reading), slate = reads ? desks.get(reading)! : null; STAGE.reading = THREE.MathUtils.clamp(STAGE.reading + (still ? (reads ? 1 : -1) : (reads ? step : -step) / 0.35), 0, 1);
+    // Behind the loading page every board gets its first words at once. From then on they are written by hand.
+    if (!STAGE.written && STAGE.boards.value > 0 && lettered.current && [...desks.values()].every((d) => d.pages.length)) { for (const d of desks.values()) { d.shown = d.pages[0].key; d.since = now(); whole(d, font.current); } STAGE.written = true; }
+    if (slate?.pen || (slate?.pages.length && !slate.pages.some((p) => p.key === slate.shown))) { if (!slate.pen) { slate.at = 0; slate.shown = slate.pages[0].key; } slate.pen = null; slate.clearing = 0; slate.since = now(); whole(slate, font.current, slate.pages.find((p) => p.key === slate.shown)); } // what is being read is finished at once, and nobody writes on it
     let busy: string | null = null;
     for (const [id, d] of desks) if (d.pen) busy = id;
     // One board at a time. New entries first; otherwise a page has its time and then makes room for the next one.
     const far = desks.get("great")!; // too far for Gemma to go each time: it is simply there
-    if (STAGE.boards.value > 0 && far.pages.length && far.shown !== far.pages[0].key) { far.shown = far.pages[0].key; far.ctx.clearRect(0, 0, W, H); const pen = new Pen(far.ctx, font.current); far.pages[0].draw(pen); pen.draw(far.ctx, 1); far.tex.needsUpdate = true; }
-    if (!busy && STAGE.boards.value > 0.9 && !L.sorting && v.sort < 0.02 && !L.hands && now() - v.sorted > 1.2) for (const [id, d] of desks) {
+    if (STAGE.written && far.pages.length && far.shown !== far.pages[0].key) { far.shown = far.pages[0].key; whole(far, font.current); }
+    if (!busy && !reads && STAGE.written && !L.sorting && v.sort < 0.02 && !L.hands && now() - v.sorted > 1.2) for (const [id, d] of desks) {
       if (id === "great" || !d.pages.length) continue;
       const held = inside || hot === "results" || hot === "needs", rest = 34 + 9 * [...desks.keys()].indexOf(id); // nothing changes under the pointer
       if (held && d.shown) { d.since = Math.max(d.since, now() - rest + 4); continue; }
@@ -209,15 +225,15 @@ export default function Boards({ look, records, agents, live, still, hot, readin
     v.turn += Math.atan2(Math.sin(want - v.turn), Math.cos(want - v.turn)) * ease(mail ? 8 : 3); v.work += (((L.sorting || L.busy) && !mail ? (L.sorting ? 1 : 0.6) : 0) - v.work) * ease(2.5);
     g.rotation.set(THREE.MathUtils.clamp(speed.z * 0.06, -0.2, 0.2) + (mail ? 0.16 * mail.toss : 0), v.turn + (poke < 1.2 ? (1 - (1 - poke / 1.2) ** 3) * Math.PI * 2 : 0), THREE.MathUtils.clamp(-speed.x * 0.09, -0.32, 0.32));
     part.Body.rotation.z = Math.sin(t * 0.9) * 0.04; part.Head.position.y = headAt + Math.sin(t * 1.3 + 1) * 0.018;
-    const reads = Math.max(v.open, mail?.read ?? 0);
-    part.Head.rotation.set((writing ? -0.05 : 0.04) + 0.30 * reads, (writing ? (at!.pos[0] > 0 ? 0.35 : -0.35) : Math.sin(t * 0.4) * 0.25) * (1 - reads) + 0.14 * Math.sin(t * 2.4) * reads, Math.sin(t * 0.7) * 0.05);
-    g.scale.setScalar(SCALE * THREE.MathUtils.smoothstep(awake.value, 0, 1)); g.updateMatrixWorld();
+    const bent = Math.max(v.open, mail?.read ?? 0);
+    part.Head.rotation.set((writing ? -0.05 : 0.04) + 0.30 * bent, (writing ? (at!.pos[0] > 0 ? 0.35 : -0.35) : Math.sin(t * 0.4) * 0.25) * (1 - bent) + 0.14 * Math.sin(t * 2.4) * bent, Math.sin(t * 0.7) * 0.05);
+    g.scale.setScalar(Math.max(0.001, SCALE * THREE.MathUtils.smoothstep(awake.value * (1 - STAGE.reading), 0, 1))); g.updateMatrixWorld();
 
     /* A scroll drifts by, is taken, unrolled and read, rolled up again, and goes to its place on the shelf. */
     // While Merlin audits she writes a few lines in her book, takes a scroll, reads it through and sends it up to the orb, and begins again.
     const audits = !still && L.busy && !L.sorting && !mail && !writing; v.duty += ((audits ? 1 : 0) - v.duty) * ease(3); v.u = audits || v.sort > 0 ? v.u + step : 0; if (v.u > 9.5 && v.sort <= 0) v.u = 0;
     const scribe = v.duty * (1 - Math.min(1, v.sort * 1.5)) * THREE.MathUtils.smoothstep(v.u, 0.3, 1.1), wanted = !mail && !writing && (L.sorting || (audits && v.u > 5 && v.u < 7.6)); if (wanted && v.sort <= 0) v.up = !L.sorting; if (wanted && v.sort <= 0 && now() - v.sorted > 1.4) v.sort = 0.001;
-    if (v.sort > 0) { v.sort = Math.min(1, v.sort + step / 0.8); const read = wanted && v.sort >= 1; v.held = read ? v.held + step : v.held; v.open += ((v.sort >= 1 && (read || v.held < 1.6) ? 1 : 0) - v.open) * ease(5); if (v.sort >= 1 && !read) v.held += step; if (v.sort >= 1 && !wanted && v.held > 1.6 && v.open < 0.04) { v.sort = v.held = v.open = 0; v.sorted = now(); if (v.up) { g.localToWorld(v.a.set(0, 0.72, 0.42)); spray(v.a, { hue: "#ffd894", n: 14, speed: 0.6, wide: 1, life: 0.6, fall: 0.3 }); send(v.a, "#ffd894"); } else whoosh(0.7); } }
+    if (v.sort > 0) { v.sort = Math.min(1, v.sort + step / 0.8); const read = wanted && v.sort >= 1; v.held = read ? v.held + step : v.held; v.open += ((v.sort >= 1 && (read || v.held < 1.6) ? 1 : 0) - v.open) * ease(5); if (v.sort >= 1 && !read) v.held += step; if (v.sort >= 1 && !wanted && v.held > 1.6 && v.open < 0.04) { v.sort = v.held = v.open = 0; v.sorted = now(); if (v.up) { g.localToWorld(v.a.set(0, 0.72, 0.42)); spray(v.a, { hue: HUE, n: 14, speed: 0.6, wide: 1, life: 0.6, fall: 0.3 }); send(v.a, HUE); } else whoosh(0.7); } }
     const gone = now() - v.sorted, take = v.sort > 0 ? v.sort * v.sort * (3 - 2 * v.sort) : 0, both = Math.max(take, 0);
     page.group.visible = v.open > 0.02; page.set(v.open); page.group.position.set(0, 0.70 + 0.01 * Math.sin(t * 1.6), 0.40);
     for (let i = 0; i < 4; i++) { // the others keep drifting, slowly, each on a ring of its own
@@ -253,7 +269,7 @@ export default function Boards({ look, records, agents, live, still, hot, readin
     mats.gem.emissiveIntensity = mats.gem.userData.glow * awake.value * (1 + 0.15 * Math.sin(t * 1.7) + v.work * (1.6 + 1.1 * Math.sin(t * 6)) + 2.5 * whirl + (hot === "GEMMA" ? 0.9 : 0));
     mats.mark.emissiveIntensity = mats.mark.userData.glow * awake.value * (1 + 0.6 * v.work + whirl);
     if (poke < 0.4 && poke >= 0 && L.poke.GEMMA !== v.look) { v.look = L.poke.GEMMA!; L.spark = { at: now(), pos: g.position.clone().setY(g.position.y + 0.9), hue: "#6aa8ff", wide: 1, kind: 7 }; shimmer(); }
-    g.visible = awake.value > 0.01;
+    g.visible = awake.value * (1 - STAGE.reading) > 0.01; atWork("GEMMA", g.localToWorld(v.a.set(0, 0.72, 0.42)), HUE, writing || mail ? 0 : v.duty);
     for (const m of Object.values(mats)) m.envMapIntensity = m.userData.mirror * Math.max(0.05, awake.value);
     placeTag("card-GEMMA", v.a.copy(g.position).setY(g.position.y + 1.55), s.camera, s.size);
     if (hot === "GEMMA") placeTag("name", v.a, s.camera, s.size);

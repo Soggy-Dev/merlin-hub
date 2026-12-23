@@ -200,21 +200,18 @@
 .plate small { display: block; font-size: 19px; color: #e3bd86; }
 .plate[data-shown="true"] { opacity: 1; }
 
-/* The opening: the hall itself is the loading screen, this is only its lettering. */
-.opening { position: absolute; inset: 0; pointer-events: none; }
-.sign { position: absolute; left: 0; right: 0; bottom: 21%; margin: 0; text-align: center; font-size: clamp(54px, 8.6vw, 168px); line-height: 1; color: #ffdda3; text-shadow: 0 0 44px #ff8a2ea8, 0 0 12px #ff9b46a0, 0 3px 6px #1c0a02; visibility: hidden; }
-.sign i { display: inline-block; font-style: normal; opacity: 0; }
-.opening[data-act="title"] .sign { visibility: visible; animation: leave calc(1.4s / var(--pace)) calc(2.9s / var(--pace)) ease-in both; }
-.opening[data-act="title"] .sign i { animation: letter calc(0.9s / var(--pace)) cubic-bezier(0.2, 0.7, 0.2, 1) both; }
-@keyframes letter { from { opacity: 0; filter: blur(14px); transform: translateY(18px) scale(1.12); } to { opacity: 1; } }
-@keyframes leave { to { opacity: 0; filter: blur(8px); } }
-.step { position: absolute; left: 0; right: 0; bottom: 34px; margin: 0; text-align: center; font-size: 21px; color: #e3bd86; text-shadow: 0 0 10px #000, 0 1px 3px #000; animation: appear 700ms 500ms both; }
-@keyframes appear { from { opacity: 0; } }
+/* While the hall loads: a plain page that hides it until all of it is there, and then fades. */
+.loading { position: absolute; inset: 0; z-index: 9; display: grid; place-content: center; justify-items: center; background: #070504; transition: opacity 1000ms ease-in-out; }
+.loading[data-gone="true"] { opacity: 0; pointer-events: none; }
+.sign { margin: 0 0 26px; font-size: clamp(38px, 4.4vw, 76px); line-height: 1; letter-spacing: 0.04em; color: #ffdda3; }
+.bar { width: min(260px, 60vw); height: 2px; background: #3a2817; }
+.bar i { display: block; height: 100%; background: #e0a75a; transform-origin: left; transition: transform 320ms linear; }
+.step { margin: 16px 0 0; font-size: 20px; color: #c9a06a; }
 .trouble { position: absolute; top: 50%; left: 50%; width: min(460px, 86vw); padding: 30px 36px 32px; background: #e6d3a8 radial-gradient(circle at 50% 40%, #f0e0ba 0%, #dfc797 78%, #c5a670 100%); color: #2c1a0c; box-shadow: 0 18px 60px #000a; pointer-events: auto; transform: translate(-50%, -50%); text-align: center; }
 .trouble h2 { margin: 0 0 8px; font-size: 31px; font-weight: 400; line-height: 1.1; } .trouble p { margin: 0 0 20px; font-family: var(--font-garamond), serif; font-size: 20px; line-height: 1.35; }
 .trouble button { padding: 8px 22px 10px; border: 1px solid #5b1013; background: #7d1216; color: #fbe6cf; font: inherit; font-size: 21px; } .trouble button:hover { background: #96191d; } .trouble button:focus-visible { outline: 3px solid #1d5596; outline-offset: 3px; }
 .hall:not([data-ready="true"]) .sound { opacity: 0; }
-@media (prefers-reduced-motion: reduce) { .card, .step, .sign, .sign i { animation: none !important; } .part, .plate { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .card { animation: none !important; } .part, .plate, .loading, .bar i { transition: none; } }
 
 /* Something is wrong that the owner would not notice otherwise. */
 .cut { position: absolute; top: 22px; left: 24px; z-index: 5; box-sizing: border-box; width: min(350px, 40vw); margin: 0; padding: 12px 18px 15px; border-left: 5px solid #7d1216; background: #e9d7ad radial-gradient(circle at 50% 30%, #f1e2bd 0%, #dfc797 82%, #c9ab74 100%); color: #2c1a0c; box-shadow: 0 12px 34px #000a; font-family: var(--font-garamond), serif; font-size: 18px; line-height: 1.3; }

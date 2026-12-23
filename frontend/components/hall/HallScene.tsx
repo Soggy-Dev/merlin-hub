@@ -33,7 +33,7 @@ import Runes from "./Runes";
 import { useFrame } from "./frame";
 import { aside, flight, fovIn, HOLD, LEAST, SAFE, SECONDS, type Way } from "./vault/safe";
 import Portal, { diveOf, type Gate, type Passage } from "./Portal";
-import { FIRST, FOV, fovFor, HALL, HOME, ORB, ORB_POSE, type Pose } from "./view";
+import { FOV, fovFor, HALL, HOME, ORB, ORB_POSE, type Pose } from "./view";
 
 const Treasury = lazy(() => import("./vault/room/Treasury")); // fetched when the vault's door is opened, not before
 
@@ -66,7 +66,7 @@ function VaultWay({ way, still, onInside, onShut, onFail }: { way: Way; still: b
 /** Moves the viewer: a slow breath and a lean towards the pointer at rest, and a glide in when something is opened. */
 function Viewer({ focus, closeUp, still, passage, eye, labels, onThere }: { onThere: (id: string) => void; focus: boolean; closeUp: string | null; still: boolean; passage: React.RefObject<Passage>; eye: React.RefObject<THREE.Vector3>; labels: React.RefObject<HTMLElement | null> }) {
   const { camera, size } = useThree();
-  const now = useRef({ pos: FIRST.pos.clone(), at: FIRST.at.clone(), lean: new THREE.Vector2(), sway: 1 });
+  const now = useRef({ pos: HOME.pos.clone(), at: HOME.at.clone(), lean: new THREE.Vector2(), sway: 1 });
   const tmp = useMemo(() => new THREE.Vector3(), []), look = useMemo(() => new THREE.Vector3(), []);
   const trip = useRef<{ to: string; t: number; way: THREE.Curve<THREE.Vector3>; look: THREE.Vector3; goal: Pose; long: number; back: boolean } | null>(null);
   useFrame((state, dt) => {
@@ -75,8 +75,7 @@ function Viewer({ focus, closeUp, still, passage, eye, labels, onThere }: { onTh
     let f = trip.current;
     const k = still ? 1 : 1 - Math.exp(-Math.min(dt, 0.05) * 3.6);
     const n = now.current;
-    if (!STAGE.open) { n.pos.lerpVectors(FIRST.pos, HOME.pos, STAGE.cam); n.at.lerpVectors(FIRST.at, HOME.at, STAGE.cam); }
-    else if (board || f) {
+    if (board || f) {
       // Along a way round the orb, and the same way back to where the viewer was.
       const want = board ?? "", shift = (f?.to ?? "") !== want;
       if (shift || (board && f && f.goal.pos.distanceTo(boardPose(board, size.width, size.height)!.pos) > 0.01)) {
@@ -126,8 +125,9 @@ function Dust({ still }: { still: boolean }) {
     }
     return [p, s];
   }, []);
-  const uniforms = useMemo(() => ({ uTime: { value: 0 }, uPx: { value: 1 }, uHall: STAGE.hall }), []);
+  const uniforms = useMemo(() => ({ uTime: { value: 0 }, uPx: { value: 1 }, uHall: { value: 0 } }), []);
   useFrame((state) => {
+    uniforms.uHall.value = STAGE.hall.value * (1 - STAGE.reading); // no dust over words that are being read
     if (!still) uniforms.uTime.value = state.clock.elapsedTime;
     uniforms.uPx.value = size.height * gl.getPixelRatio() * 1.07;
   });
@@ -237,6 +237,8 @@ function HallScene(props: {
   agent: Agent | null;
   live: React.RefObject<Live>;
   records: Entry[] | null;
+  /** The hub has not answered, so there are no entries to show. */
+  failed: boolean;
   drone: DroneInfo | null | undefined;
   /** A board or the drone, looked at from close by. */
   closeUp: string | null;
@@ -287,7 +289,7 @@ function HallScene(props: {
       <Setup />
       <Lights live={live} still={still} />
       <Torches still={still} />
-      <Opening agents={agents} door={props.door} live={live} still={still} onAct={props.onAct} />
+      <Opening door={props.door} onAct={props.onAct} />
       <Pulse asleep={props.gate === "open"} live={live} />
       <Warmer />
       <Pace />
@@ -308,7 +310,7 @@ function HallScene(props: {
           <Stage name="council"><group name={OWN}>
             <HallCharacters agents={agents} hot={props.agent} still={still} live={live} onHover={props.onAgent} onPick={props.onMember} />
             {agents.filter((a) => a.place === "table").map((a) => <Ledger key={a.id} who={a} hot={props.agent === a.id} still={still} live={live} onHover={props.onAgent} onPick={props.onMember} />)}
-            <Boards look={gemma} records={props.records} agents={agents} live={live} still={still} hot={props.agent} reading={props.closeUp} inside={props.focus && !isBoard(props.closeUp)} onHover={props.onAgent} onPick={props.onBoard} />
+            <Boards look={gemma} records={props.records} failed={props.failed} agents={agents} live={live} still={still} hot={props.agent} reading={props.closeUp} inside={props.focus && !isBoard(props.closeUp)} onHover={props.onAgent} onPick={props.onBoard} />
             <Suspense fallback={null}>{props.drone && <Drone key={props.drone.saved} info={props.drone} open={props.closeUp === "DRONE"} hot={props.agent === "DRONE"} still={still} live={live} onHover={props.onAgent} onPick={() => props.onBoard("DRONE")} />}</Suspense>
           </group></Stage>
         </Suspense>
@@ -318,7 +320,7 @@ function HallScene(props: {
           <Stage name="events">
             <Runes agents={agents} live={live} still={still} />
             <Orb hover={props.hover} focus={props.focus} turn={props.turn} still={still} live={live} onHover={props.onHover} onPick={props.onPick} />
-            <Streams agents={agents} live={live} still={still} />
+            <Streams live={live} still={still} />
             <Burst live={live} still={still} />
             <Sparks live={live} still={still} />
             <Portal gate={props.gate} passage={passage} eye={eye} still={still} beyond={props.beyond} onThrough={props.onThrough} onBack={props.onBack} />

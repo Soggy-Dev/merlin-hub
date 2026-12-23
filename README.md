@@ -99,7 +99,7 @@ MIT Licensed. See [CONTRIBUTING.md](CONTRIBUTING.md) to help expand parsers, con
 
 ## The hall
 
-- `/hall?opening` plays the long opening again, `/hall?rehearse` (or `?rehearse=GEMINI`) plays the arrival of a letter; `&letters=3` sends several in a row. `&audit=40` makes the audit last 40 seconds: while Merlin reads, everyone at the table works, each with their own tools. Nothing is saved.
+- `/hall?rehearse` (or `?rehearse=GEMINI`) plays the arrival of a letter; `&letters=3` sends several in a row. `&audit=40` makes the audit last 40 seconds: while Merlin reads, everyone at the table works, each with their own tools. Nothing is saved.
 - Two boards behind the council show the newest results and what needs you. The Great Board on the back wall holds simulations, trends, calculations and whatever you move there. Click a board, or any entry, and the viewer goes to it; Esc goes back. An entry opens with a short summary and what you need to do; the original text is folded away underneath. While nobody reads it, the Great Board shows a chart of the northern sky.
 - Archive and Delete burn the entry's scroll at once and offer Undo for eight seconds (Ctrl+Z works too). Nothing asks for confirmation except deleting for good, on the dashboard.
 - The far end is Merlin's workshop. Its light is worked out in its own paint (`pools.ts`), not by lamps, so it costs little.

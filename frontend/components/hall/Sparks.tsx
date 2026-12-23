@@ -6,6 +6,7 @@ import { useFrame } from "./frame";
 import { LAMP } from "./Lights";
 import { now, type Live } from "./live";
 import Shader from "./Shader";
+import { STAGE } from "./stage";
 import { ORB } from "./view";
 
 /**
@@ -30,6 +31,11 @@ const UP = new THREE.Vector3(0, 1, 0);
 /** A short light where the work is, borrowed from the lamp that clicks use. */
 export function glare(from: THREE.Vector3, h: string, power: number, fade = 9) { if (power < glow.power * 0.7) return; glow.at.copy(from); glow.hue.set(h); glow.power = power; glow.fade = fade; }
 export function send(from: THREE.Vector3, h: string) { const m = motes.reduce((a, b) => (a.t > b.t ? a : b)); m.t = 0; m.from.copy(from); m.hue = h; m.side = Math.random() - 0.5; alive = true; }
+/** Who is at work, where their hands are, and how far into it they are (0 to 1). Written by each of them every frame, read by Streams. */
+export const WORK = new Map<string, { at: THREE.Vector3; hue: string; on: number }>();
+export function atWork(id: string, from: THREE.Vector3, h: string, on: number) { let w = WORK.get(id); if (!w) WORK.set(id, (w = { at: new THREE.Vector3(), hue: h, on: 0 })); w.at.copy(from); w.hue = h; w.on = on; }
+/** The bend in the way from a pair of hands to the orb: inwards first and then up, so it never crosses a board. */
+export const bend = (from: THREE.Vector3, out: THREE.Vector3) => out.set(from.x * 0.42, from.y + 0.55, ORB.z + (from.z - ORB.z) * 0.42 + 0.35);
 /** For the tests: how many are in the air. */
 export const flying = () => age.reduce((n, a, i) => n + +(a < life[i]), 0) + motes.filter((m) => m.t < FLIGHT).length;
 
@@ -46,11 +52,11 @@ export default function Sparks({ live, still }: { live: React.RefObject<Live>; s
     g.instanceCount = MANY; return g;
   }, []);
   useFrame((_, delta) => {
-    const dt = Math.min(delta, 0.05), m = mesh.current!, L = live.current; m.visible = alive && !still;
+    const dt = Math.min(delta, 0.05), m = mesh.current!, L = live.current; m.visible = alive && !still && STAGE.reading < 0.5;
     if (glow.power > 0) { const free = !L.burns.length && !(L.spark && now() - L.spark.at < 1.7); glow.power = glow.power < 0.02 ? 0 : glow.power * Math.exp(-dt * glow.fade); if (free && LAMP.spark) { LAMP.spark.color.copy(glow.hue); LAMP.spark.position.copy(glow.at); LAMP.spark.intensity = still ? 0 : glow.power; } }
     if (!alive) return;
     for (const o of motes) if (o.t < FLIGHT) { // a bow up into the orb, with a tail
-      o.t += dt; const k = Math.min(1, o.t / FLIGHT), e = k * k * (1.6 - 0.6 * k); q.lerpVectors(o.from, ORB, 0.4); q.y += 0.55; q.x += o.side * 1.1; p.copy(o.from).multiplyScalar((1 - e) ** 2).addScaledVector(q, 2 * e * (1 - e)).addScaledVector(ORB, e * e);
+      o.t += dt; const k = Math.min(1, o.t / FLIGHT), e = k * k * (1.6 - 0.6 * k); bend(o.from, q); q.x += o.side * 0.3; p.copy(o.from).multiplyScalar((1 - e) ** 2).addScaledVector(q, 2 * e * (1 - e)).addScaledVector(ORB, e * e);
       spray(p, { hue: o.hue, n: 2, speed: 0.12, wide: 1, life: 0.42, size: 0.016 * (1 - 0.35 * k), fall: 0.3 }); }
     let any = false;
     for (let i = 0; i < MANY; i++) {

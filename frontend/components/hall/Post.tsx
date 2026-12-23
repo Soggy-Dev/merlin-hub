@@ -12,7 +12,7 @@ import { CATCH, DOOR, DOORWAY, FROM, OPEN_AT, ravenAt, READ, RHYTHM, soft, span,
 import Shader from "./Shader";
 import { BLOOM_FRAG, BLOOM_VERT, GLASS_VERT, HAZE_FRAG, HAZE_VERT, SHOCK_FRAG, SPILL_FRAG, TRAIL_FRAG, TRAIL_VERT, WHITE_FRAG } from "./shaders";
 import { chime, shimmer, slap, thump, whoosh } from "./sound";
-import { mirrors, SEATS } from "./stage";
+import { mirrors, SEATS, STAGE } from "./stage";
 import { ORB } from "./view";
 
 /** The doorway, in the middle of the wall's thickness, and the leaf, which hangs on the hall's side of the wall: an arched door cannot turn inside its own arch. */
@@ -72,8 +72,8 @@ export default function Post({ door, live, still }: { door: THREE.Object3D; live
   useFrame((s, dt) => {
     const S = state.current, L = live.current, step = Math.min(dt, 0.05);
     if (still) { while (L.letters.length) L.thanks[L.letters.shift()!.who] = now(); return; } // reduced motion: the written line says it
-    // The next letter leaves the door in rhythm, while the last one is still in the air; the raven carries one at a time.
-    const next = L.letters.findIndex((l) => (l.raven ? !S.runs.some((r) => r.raven) : S.runs.every((r) => r.raven || r.t >= RHYTHM)));
+    // The next letter leaves the door in rhythm, while the last one is still in the air; the raven carries one at a time. While a board is being read the post waits.
+    const next = STAGE.reading > 0 ? -1 : L.letters.findIndex((l) => (l.raven ? !S.runs.some((r) => r.raven) : S.runs.every((r) => r.raven || r.t >= RHYTHM)));
     if (next >= 0 && S.runs.length < pool.length) { const [l] = L.letters.splice(next, 1); S.runs.push({ t: -step, ...l, step: 0, ink: pool.find((p) => S.runs.every((r) => r.ink !== p))!, path: null }); }
     if (!S.runs.length && S.open < 0.001 && S.was <= 0) return;
     let glow = 0, want = 0, lead: Run | null = null, seen: Run | null = null, busy: Run | null = null, heat = 0, fly = 0;

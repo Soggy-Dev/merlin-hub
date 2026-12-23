@@ -24,7 +24,7 @@ import { markOpened } from "@/components/hall/fresh";
 import { ago, verdictOf, type Entry } from "@/components/hall/entry";
 import type { Act, Door } from "@/components/hall/Opening";
 import { useAway, useRecords } from "@/components/hall/records";
-import { allReady, progress, TAGS } from "@/components/hall/stage";
+import { progress, TAGS } from "@/components/hall/stage";
 import { now } from "@/components/hall/live";
 import { useSteady } from "@/components/steady";
 import { useConnectorDown } from "@/components/hall/connector";
@@ -43,7 +43,7 @@ const tag = (id: string) => (el: HTMLElement | null) => { if (el) TAGS.set(id, e
 
 /** Follows the hub and the desktop launcher until the opening is over. */
 function useBoot(act: Act, door: React.RefObject<Door>) {
-  const [boot, setBoot] = useState<{ step: string; error: string; loaded: boolean; alone: boolean }>({ step: "", error: "", loaded: false, alone: false });
+  const [boot, setBoot] = useState<{ step: string; error: string; part: number; alone: boolean }>({ step: "", error: "", part: 0, alone: false });
   useEffect(() => {
     if (act === "open") return;
     let gone = false, timer: ReturnType<typeof setTimeout>, launcher: { step?: string; error?: string | null } = {}, asked = 0;
@@ -54,8 +54,8 @@ function useBoot(act: Act, door: React.RefObject<Door>) {
         if (!door.current.hub) try { launcher = await (await fetch("/hall/boot", { cache: "no-store" })).json(); } catch { /* started another way */ }
       }
       if (gone) return;
-      const { hub } = door.current, part = Math.floor(progress() * 100), loaded = hub && allReady();
-      setBoot((was) => { const next = { step: loaded ? "" : part < 100 ? `Lighting the hall, ${part}%` : launcher.step || "Waiting for the hub", error: hub ? "" : launcher.error ?? "", loaded, alone: !hub && !launcher.step && performance.now() - since > 15_000 }; return JSON.stringify(was) === JSON.stringify(next) ? was : next; });
+      const { hub } = door.current, part = Math.floor(progress() * 100) / 100;
+      setBoot((was) => { const next = { step: part < 1 ? "Preparing the hall" : hub ? "Opening the hall" : launcher.step || "Waiting for the hub", error: hub ? "" : launcher.error ?? "", part, alone: !hub && !launcher.step && performance.now() - since > 15_000 }; return JSON.stringify(was) === JSON.stringify(next) ? was : next; });
       timer = setTimeout(look, 320);
     };
     void look();
@@ -65,7 +65,7 @@ function useBoot(act: Act, door: React.RefObject<Door>) {
 }
 
 export default function HallPage() {
-  const [hover, setHover] = useState(false);
+  const [over, setHover] = useState(false);
   const [layer, setLayer] = useState<Layer>("hall");
   const [gate, setGate] = useState<Gate>("shut");
   const [hotNode, setHotNode] = useState<string | null>(null);
@@ -92,8 +92,8 @@ export default function HallPage() {
     if (gate === "shut") go(layer === "hall" || layer === "topics" ? "hall" : "topics");
   });
   const agents = useAgents();
-  const [agent, setAgent] = useState<Agent | null>(null);
-  const [act, setAct] = useState<Act>("dark"), ready = act === "open", door = useRef<Door>({ hub: false, skip: false, again: false }), beyond = useRef(false);
+  const [under, setAgent] = useState<Agent | null>(null); // whoever the pointer is on
+  const [act, setAct] = useState<Act>("loading"), ready = act === "open", [veil, setVeil] = useState(true), door = useRef<Door>({ hub: false }), beyond = useRef(false);
   const boot = useBoot(act, door), drone = useDrone();
   const [card, setCard] = useState<Agent | null>(null), [closeUp, setCloseUp] = useState<string | null>(null);
   const [still, setStill] = useState(false);
@@ -110,16 +110,16 @@ export default function HallPage() {
     return () => q.removeEventListener("change", sync);
   }, []);
 
+  useEffect(() => { if (!ready) return; const t = setTimeout(() => setVeil(false), 1200); return () => clearTimeout(t); }, [ready]); // the loading page has faded by then
+  // No name appears before the mouse has really moved: a browser reports a pointer that merely lies there too, whenever something under it changes.
+  const [moved, setMoved] = useState(false), lay = useRef<[number, number] | null>(null);
   useEffect(() => {
-    try { door.current.again = localStorage.getItem("merlin-opened") === "1"; } catch { /* storage is blocked: the long one again */ }
-    if (new URLSearchParams(location.search).has("opening")) door.current.again = false; // ?opening shows the long one
-  }, []);
-  useEffect(() => {
-    if (ready) { try { localStorage.setItem("merlin-opened", "1"); } catch { /* fine */ } return; }
-    const skip = (e: Event) => { if (door.current.hub && allReady() && !(e.target as HTMLElement).closest?.("button")) door.current.skip = true; };
-    window.addEventListener("keydown", skip); window.addEventListener("pointerdown", skip);
-    return () => { window.removeEventListener("keydown", skip); window.removeEventListener("pointerdown", skip); };
-  }, [ready]);
+    if (moved) return;
+    const move = (e: PointerEvent) => { const was = lay.current; if (!was || !ready) lay.current = [e.screenX, e.screenY]; else if (Math.hypot(e.screenX - was[0], e.screenY - was[1]) > 3) setMoved(true); }, key = (e: KeyboardEvent) => { if (ready && e.key === "Tab") setMoved(true); };
+    window.addEventListener("pointermove", move, true); window.addEventListener("keydown", key, true);
+    return () => { window.removeEventListener("pointermove", move, true); window.removeEventListener("keydown", key, true); };
+  }, [ready, moved]);
+  const hover = over && moved, agent = moved ? under : null;
 
   useEffect(() => {
     const key = (e: KeyboardEvent) => e.key === "Escape" && !e.defaultPrevented && !beyondDoor && (open ? shut() : ask ? setAsk("") : card || closeUp ? (setCard(null), setCloseUp(null)) : back()); // a board that is open closes first
@@ -218,7 +218,7 @@ export default function HallPage() {
   return (
     <main ref={root} className={styles.hall} data-ready={ready} data-act={act} data-gate={gate} data-reading={!!open} data-burning={burning} data-vault={vault}>
       <GodsEye gate={gate} wanted={hotNode === "eye"} beyond={beyond} onLeave={back} />
-      {prepared && <HallScene hover={hover} focus={focus} turn={turn} still={still} live={live} agents={agents} agent={agent} onAgent={onAgent} onHover={setHover} onPick={onPick} onAway={onAway} nodes={nodes} dots={dots} onDot={setDot} hotNode={hotNode} nodeButton={nodeButton} gate={gate} onThrough={onThrough} onBack={onBack} labels={root} records={records} drone={drone} closeUp={open?.board ?? closeUp} onThere={setThere} door={door} beyond={beyond} onAct={setAct} onMember={onMember} onBoard={onBoard} vault={vault} onInside={onInside} onShut={onShut} onFail={plain} />}
+      {prepared && <HallScene hover={hover} focus={focus} turn={turn} still={still} live={live} agents={agents} agent={agent} onAgent={onAgent} onHover={setHover} onPick={onPick} onAway={onAway} nodes={nodes} dots={dots} onDot={setDot} hotNode={hotNode} nodeButton={nodeButton} gate={gate} onThrough={onThrough} onBack={onBack} labels={root} records={records} failed={failed} drone={drone} closeUp={open?.board ?? closeUp} onThere={setThere} door={door} beyond={beyond} onAct={setAct} onMember={onMember} onBoard={onBoard} vault={vault} onInside={onInside} onShut={onShut} onFail={plain} />}
       <h1 className={styles.title}>Merlin</h1>
       <div ref={tag("name")} className={styles.tag}><span className={styles.agentName} data-shown={!!agent && ready && !card && !closeUp && !open && !focus}>{nameOf(agent)}</span></div>
       {card && !focus && (
@@ -234,7 +234,7 @@ export default function HallPage() {
       )}
       {drone && drone.parts.map((p) => <div key={p.name} ref={tag(`part-${p.name}`)} className={styles.tag}><span className={styles.part} data-shown={closeUp === "DRONE"}>{p.name}</span></div>)}
       {drone && <p className={styles.plate} data-shown={closeUp === "DRONE"}>{drone.file.replace(/\.(step|stp)$/i, "").replace(/_/g, " ")}<small>{drone.size_mm.map((n) => n.toLocaleString("en-US")).join(" × ")} mm, saved {new Date(drone.saved * 1000).toLocaleDateString(undefined, { dateStyle: "long" })}</small></p>}
-      {act !== "open" && act !== "title" && (
+      {!ready && (
         <>
           <div className={styles.nodesRehearsal} aria-hidden inert>
             <span className={styles.node} data-kind="eye" data-hot><span className={styles.nodeName}>Example<small>Example</small></span></span>
@@ -243,16 +243,16 @@ export default function HallPage() {
           </div>
         </>
       )}
-      {!ready && (
-        <div className={styles.opening} data-act={act} style={{ "--pace": door.current.skip ? 7 : door.current.again ? 1.9 : 1 } as React.CSSProperties}>
-          <p className={styles.sign} aria-hidden>{"M.E.R.L.I.N".split("").map((c, i) => <i key={i} style={{ animationDelay: `calc(${(0.25 + i * 0.07).toFixed(2)}s / var(--pace))` }}>{c}</i>)}</p>
+      {veil && (
+        <div className={styles.loading} data-gone={ready}>
+          <p className={styles.sign} aria-hidden>M.E.R.L.I.N.</p>
           {boot.error || boot.alone ? (
             <div className={styles.trouble} role="alert">
               <h2>{boot.error ? "MERLIN couldn’t start" : "The hub isn’t answering"}</h2>
               <p>{boot.error || "The hall can open without it, but there will be no entries until it runs."}</p>
               <button type="button" onClick={() => { door.current.hub = true; }}>Open the hall anyway</button>
             </div>
-          ) : <p className={styles.step} role="status">{boot.loaded ? (act === "waiting" ? "Press any key to go straight in" : "") : boot.step}</p>}
+          ) : <><div className={styles.bar} aria-hidden><i style={{ transform: `scaleX(${boot.part})` }} /></div><p className={styles.step} role="status">{boot.step}</p></>}
         </div>
       )}
       <nav aria-label="In the hall" className={styles.spots} inert={!ready || focus || gate !== "shut" || !!open || beyondDoor}>

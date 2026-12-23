@@ -136,14 +136,14 @@ export const DUST_FRAG = /* glsl */ `varying float vA; varying float vNear;
 
 /** Motes: kind 0 climbs from the table into the orb, kind 1 flows from the author of the entry. */
 export const STREAM_VERT = /* glsl */ `
-  attribute vec4 aSeed; uniform float uTime; uniform float uBusy; uniform float uWork; uniform float uPx; uniform vec3 uFrom; uniform vec3 uOrb; uniform float uTop; uniform float uR; varying float vA;
-  void main(){ vec3 p; float t;
-    if(aSeed.w<0.5){ t=fract(uTime*(0.16+0.14*aSeed.y)+aSeed.x); float a=aSeed.z*6.283+t*5.0+uTime*0.4; float r=mix(0.95,0.18,t*t)*(0.75+0.25*aSeed.y);
-      p=vec3(uOrb.x+cos(a)*r,mix(uTop+0.03,uOrb.y-0.15,t),uOrb.z+sin(a)*r); vA=uBusy*smoothstep(0.0,0.10,t)*smoothstep(1.0,0.75,t); }
-    else { t=fract(uTime*(0.34+0.10*aSeed.y)+aSeed.x); vec3 m=mix(uFrom,uOrb,0.45)+vec3(0.0,0.5,0.9); p=mix(mix(uFrom,m,t),mix(m,uOrb,t),t);
-      float w=0.16*sin(t*3.14159); p+=w*vec3(sin(aSeed.z*40.0+uTime),cos(aSeed.y*50.0+uTime*1.3),sin(aSeed.x*60.0)); vA=uWork*uBusy*smoothstep(0.0,0.08,t)*smoothstep(1.0,0.85,t); }
-    vec4 mv=modelViewMatrix*vec4(p,1.0); gl_Position=projectionMatrix*mv; gl_PointSize=max(uPx*(0.030+0.030*aSeed.y)/-mv.z,2.0)*step(0.001,vA); }`;
-export const STREAM_FRAG = /* glsl */ `varying float vA; void main(){ float r=length(gl_PointCoord-0.5)*2.0; float a=exp(-r*r*5.0)*smoothstep(1.0,0.7,r)+smoothstep(0.35,0.1,r)*0.7; gl_FragColor=vec4(mix(vec3(1.0,0.50,0.14),vec3(1.0,0.86,0.58),smoothstep(0.4,0.0,r))*a*vA,1.0); }`;
+  attribute vec4 aSeed; uniform float uTime; uniform float uBusy; uniform float uPx; uniform vec3 uOrb; uniform float uTop; uniform float uR; uniform vec3 uFrom[10]; uniform vec3 uBend[10]; uniform vec3 uHue[10]; uniform float uOn[10]; varying float vA; varying vec3 vC;
+  void main(){ vec3 p; float t, size;
+    if(aSeed.w<0.0){ t=fract(uTime*(0.16+0.14*aSeed.y)+aSeed.x); float a=aSeed.z*6.283+t*5.0+uTime*0.4; float r=mix(0.95,0.18,t*t)*(0.75+0.25*aSeed.y); vC=vec3(1.0,0.50,0.14); size=0.026+0.022*aSeed.y;
+      p=vec3(uOrb.x+cos(a)*r,mix(uTop+0.03,uOrb.y-0.15,t),uOrb.z+sin(a)*r); vA=0.7*uBusy*smoothstep(0.0,0.10,t)*smoothstep(1.0,0.75,t); }
+    else { int i=int(aSeed.w+0.5); t=fract(uTime*0.21+aSeed.x); vec3 to=uOrb-vec3(0.0,0.55*uR,0.0); p=mix(mix(uFrom[i],uBend[i],t),mix(uBend[i],to,t),t); vC=uHue[i]; size=0.040+0.030*aSeed.y;
+      float w=0.055*sin(t*3.14159); p+=w*vec3(sin(aSeed.z*40.0+uTime),cos(aSeed.y*50.0+uTime*1.3),sin(aSeed.x*60.0)); vA=1.25*uBusy*smoothstep(0.0,0.16,uOn[i]*1.16-t)*smoothstep(0.0,0.06,t)*smoothstep(1.0,0.80,t); }
+    vec4 mv=modelViewMatrix*vec4(p,1.0); gl_Position=projectionMatrix*mv; gl_PointSize=max(uPx*size/-mv.z,2.0)*step(0.001,vA); }`;
+export const STREAM_FRAG = /* glsl */ `varying float vA; varying vec3 vC; void main(){ float r=length(gl_PointCoord-0.5)*2.0; float a=exp(-r*r*5.0)*smoothstep(1.0,0.7,r)+smoothstep(0.35,0.1,r)*0.7; gl_FragColor=vec4(mix(vC,vC*0.45+vec3(0.55),smoothstep(0.4,0.0,r))*a*vA,1.0); }`;
 
 /** Broken rings with tick marks and a bright runner. */
 export const RING_VERT = /* glsl */ `varying vec2 vP; void main(){ vP=position.xy; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }`;
