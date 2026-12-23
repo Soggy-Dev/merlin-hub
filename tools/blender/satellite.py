@@ -115,7 +115,7 @@ for k in range(58):
     x = -.084 + .168 * k / 57; m_ = Matrix.Translation((x, .0475, top + .0008)) @ Matrix.Rotation(.45, 4, "Y") @ Matrix.Diagonal((.0026, .0040, .0017, 1)); bmesh.ops.create_uvsphere(bm, u_segments=10, v_segments=6, radius=1, matrix=m_)
 seam = [solid(bm, "bead", (.6, .61, .63))]
 # ---------- the dish on its mount, with the feed held before it ----------
-look = Vector((.30, -.46, .84)).normalized(); foot = Vector((0, -.026, top + .006)); hub = foot + Vector((0, 0, .030)); R, F = .066, .052
+look = Vector((.30, -.46, .84)).normalized(); foot = Vector((0, -.034, top + .006)); hub = foot + Vector((0, 0, .030)); R, F = .066, .052
 turn += [turned([(0, .012), (.017, .012), (.019, .009), (.019, 0), (0, 0)], SILVER, 32, foot), rod(foot + Vector((-.010, 0, .008)), hub + Vector((-.010, 0, .004)), .0035), rod(foot + Vector((.010, 0, .008)), hub + Vector((.010, 0, .004)), .0035), rod(hub + Vector((-.015, 0, 0)), hub + Vector((.015, 0, 0)), .0048, BRASS)]
 bowl = [(R * k / 14, (R * k / 14) ** 2 / (4 * F)) for k in range(15)]; dish = hub + look * .012
 turn += [turned(bowl + [(R + .0016, bowl[-1][1] + .0006), (R + .0012, bowl[-1][1] - .0012)] + [(r, z - .0022) for r, z in bowl[::-1]], (.80, .80, .78), 56, dish, look, "paint"), turned([(0, -.012), (.011, -.012), (.014, -.002), (.020, .0005)], SILVER, 24, dish, look)]

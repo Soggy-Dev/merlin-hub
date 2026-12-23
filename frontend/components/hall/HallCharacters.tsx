@@ -11,7 +11,7 @@ import { apply, armsOf, chance, hold, JOBS, moveOf, MOVES, PARTS, pastime, pose,
 import { articulate } from "./hands";
 import { fly, flutter, screen } from "./Astronaut";
 import { WING } from "./mail";
-import { dutyOf, LATE } from "./duty";
+import { dutyOf, LATE, SATELLITE } from "./duty";
 import { propOf } from "./Props";
 import { awakeOf, fireMean, mirrors, placeTag, SEATS, withDraco } from "./stage";
 import { HALL, ORB } from "./view";
@@ -35,7 +35,7 @@ export function placesOf(agents: AgentInfo[]): Place[] {
 export const JOINTS = [["Head", "Mark"], ["ArmL", "ForeL"], ["ArmR", "ForeR"], ["ForeL", "HandL"], ["ForeR", "HandR"]] as const;
 function Member({ place, places, index, hot, still, live, onHover, onPick }: { place: Place; places: Place[]; index: number; hot: boolean; still: boolean; live: React.RefObject<Live>; onHover: (a: Agent, over: boolean) => void; onPick: (a: Agent) => void }) {
   const who = place.who;
-  const gltf = useLoader(GLTFLoader, who.look.url, withDraco);
+  const [gltf, satellite] = useLoader(GLTFLoader, [who.look.url, SATELLITE], withDraco);
   const { size, camera } = useThree(), awake = awakeOf(who.id), played = useRef({ at: -99, step: 0 });
   const own = useRef({ missed: -1, poked: -99, asked: -99, left: { x: 1, v: 0 }, yaw: { x: 0, v: 0 }, pitch: { x: 0, v: 0 }, hot: { x: 0, v: 0 }, job: { x: 0, v: 0 }, duty: { x: 0, v: 0 }, on: false, u: 0, since: -1, over: 0, used: true });
   const state = useRef({ hot: 0, work: 0, job: 0, look: new THREE.Vector2(), yaw: 0, pitch: 0 });
@@ -86,9 +86,9 @@ function Member({ place, places, index, hot, still, live, onHover, onPick }: { p
     const rest = new Map(Object.values(rig).filter(Boolean).map((o) => [o!, o!.position.clone()]));
     const does = moveOf(who.look.move, rig), prop = who.chair === undefined ? null : propOf(does);
     const both = armsOf(rig, rest, left, right); if (both) both.seed = place.degrees;
-    const duty = who.chair === undefined ? null : dutyOf(does, rig, both, { L: left, R: right }, who.color);
+    const duty = who.chair === undefined ? null : dutyOf(does, rig, both, { L: left, R: right }, who.color, satellite.scene);
     return { root, rig, mats, rest, arms: both, prop, does, duty };
-  }, [gltf, who, side, awake, place.degrees]);
+  }, [gltf, satellite, who, side, awake, place.degrees]);
 
   useFrame((s, dt) => {
     const st = state.current, o = own.current, t = still ? 0 : s.clock.elapsedTime + index * 1.7;

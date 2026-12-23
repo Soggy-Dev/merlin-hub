@@ -8,11 +8,11 @@ import { glare, send, spray } from "./Sparks";
  * What everyone does while Merlin audits: real work, each with a tool of their own, and what they finish goes up to the orb as a mote of light.
  *   scythe  lays the scythe across the arms of the chair and whets the blade     typing  types, then takes a block out of the screen and throws it
  *   hops    reads with a large magnifying glass; the words come off the page     hammer  forges; every blow throws sparks
- *   staff   draws a constellation, star by star, and lets it go                  float   welds a small satellite and turns it on its stand
+ *   staff   draws a constellation, star by star, and lets it go                  float   welds a satellite, folds its wings and turns it on its stand
  * `u` is how long they have been at it, `t` the clock their things on the table follow, `k` how much of it (0 to 1).
  */
 export interface Duty { /** Where they look, in their own space. */ eyes: V3; /** After so many seconds they can stop without leaving something half done. */ beat: number; pace: number; group: THREE.Group; act: (a: Act, k: number, u: number, t: number) => void }
-type Make = (rig: Rig, arms: Arms | null, hands: { L: Hand | null; R: Hand | null }, hue: string) => Duty;
+type Make = (rig: Rig, arms: Arms | null, hands: { L: Hand | null; R: Hand | null }, hue: string, model: THREE.Object3D) => Duty;
 const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), d = new THREE.Vector3(), q = new THREE.Quaternion(), q2 = new THREE.Quaternion(), HOLD = [0.62, 0.95, 1.05, 1.05, 0.62];
 const world = (act: Act, v: THREE.Vector3) => act.root.parent!.localToWorld(v);
 /** True once, in the frame in which a clock passes a moment. */
@@ -113,30 +113,53 @@ const chart: Make = (_rig, _arms, hands) => {
 };
 
 /* ---------- Grok welds a satellite ---------- */
-const JOINT = 1.5, SPOTS: V3[] = [[0.050, 0.075, 0.000], [0.028, 0.135, -0.040], [0.040, 0.050, -0.045]], ROUND = SPOTS.length * JOINT + 1.9;
-const weld: Make = (rig, _arms, hands) => {
-  const foil = stuff("#c79a3e", 0.34, 0.85, 1.9), steel = stuff("#b9c2cc", 0.35, 0.8, 1.6), cell = stuff("#16305e", 0.25, 0.4, 1.4), dark = stuff("#23262b", 0.6), group = new THREE.Group(), turn = new THREE.Group(), lamp = new THREE.Mesh(new THREE.SphereGeometry(0.0085, 12, 8).translate(0, 0.232, 0), new THREE.MeshBasicMaterial({ color: "#ff5a3c" }));
-  const dish = new THREE.LatheGeometry([[0.002, 0], [0.022, 0.004], [0.040, 0.014], [0.052, 0.028]].map(([x, y]) => new THREE.Vector2(x, y)), 28).translate(0, 0.165, 0), wing = (s: number) => box(0.135, 0.004, 0.075, s * 0.125, 0.10, 0);
-  steel.side = THREE.DoubleSide; turn.add(new THREE.Mesh(join([box(0.085, 0.10, 0.085, 0, 0.105, 0), box(0.062, 0.012, 0.062, 0, 0.160, 0)]), foil), new THREE.Mesh(join([wing(-1), wing(1)]), cell), new THREE.Mesh(join([dish, pole(0.0025, 0.0018, 0.065, 0, 0.198, 0, 8), box(0.29, 0.006, 0.006, 0, 0.100, 0.040), box(0.29, 0.006, 0.006, 0, 0.100, -0.040), pole(0.010, 0.010, 0.04, 0, 0.035, 0, 14)]), steel), new THREE.Mesh(join([pole(0.075, 0.070, 0.016, 0, 0.008, 0, 36)]), dark), lamp);
-  turn.position.set(0.02, 0.80, 0.70); group.add(turn); quiet(group);
-  const torch = new THREE.Group(), g = hands.R ? pinchOf(hands.R, HOLD) : null, AXIS = new THREE.Vector3(0, -0.60, 0.80).normalize(), REACH = 0.075; if (g && rig.HandR) { const flame = new THREE.Mesh(new THREE.ConeGeometry(0.006, 0.03, 10).rotateX(Math.PI).translate(0, -REACH, 0), glowing("#9fd0ff", 2)); torch.add(new THREE.Mesh(join([pole(0.0085, 0.0085, 0.10, 0, 0.045, 0, 14)]), dark), new THREE.Mesh(join([new THREE.CylinderGeometry(0.0085, 0.0035, 0.055, 14).translate(0, -0.032, 0), pole(0.0095, 0.0095, 0.008, 0, 0, 0, 14)]), steel), flame); quiet(torch); torch.userData.flame = flame; torch.position.copy(g.at); torch.quaternion.setFromUnitVectors(new THREE.Vector3(0, -1, 0), AXIS); rig.HandR.add(torch); torch.visible = false; }
-  return { eyes: [0.03, 0.95, 0.68], beat: ROUND, pace: 6.5, group, act(act, k, u) {
-    const v = u % ROUND, n = Math.floor(u / ROUND), i = Math.min(SPOTS.length - 1, Math.floor(v / JOINT)), w = v - i * JOINT, spin = v - SPOTS.length * JOINT, go = spin > 0 ? ease((spin - 0.35) / 0.8) : 0, arms = act.arms; warm([foil, steel, cell, dark]);
-    group.visible = k > 0.02; turn.scale.setScalar(Math.max(0.001, 1.25 * ease(k * 1.3))); turn.rotation.y = (n + go) * ((Math.PI * 2) / 3) + 0.35; (lamp.material as THREE.MeshBasicMaterial).color.set(spin > 0.9 ? "#7dffb0" : "#ff5a3c").multiplyScalar(spin > 0.9 || (u * 1.6) % 1 < 0.5 ? 2.2 : 0.4); if (!arms || !g) return;
-    const spot = (j: number, o: THREE.Vector3) => o.set(...SPOTS[j]).multiplyScalar(1.25).add(turn.position), on = spin < 0 && w > 0.42 && w < 1.28; spot(i, a); if (i) a.lerpVectors(spot(i - 1, b), c.copy(a), ease(w / 0.38)); a.y += 0.05 * Math.sin(Math.PI * ease(w / 0.38)) * (i ? 1 : 0); const sew = spin < 0 ? hold(w, 0.42, 0.55, 1.15, 1.28) : 0; a.x += 0.004 * sew * Math.sin(u * 9); a.y += 0.003 * sew * Math.sin(u * 13);
-    const work = k * hold(v, 0, 0.42, SPOTS.length * JOINT, SPOTS.length * JOINT + 0.45), f: V3 = [-0.42, -0.28, 0.86], th: V3 = [-0.8, 0.35, -0.1]; turned(1, f, th, q); c.copy(a); d.copy(AXIS).multiplyScalar(REACH + 0.018).add(g.at).applyQuaternion(q); b.subVectors(c, d);
-    bring(arms, "R", k, [0.31, 0.99, 0.44], f, th); bring(arms, "R", work, [b.x, b.y, b.z], f, th); lift5(arms, "R", k, (j) => HOLD[j]); shown(torch, k); if (torch.userData.flame) torch.userData.flame.visible = on && Math.random() < 0.85;
-    // The left hand steadies the stand, and turns it a third of the way round when the joints are done.
-    const way = -0.5 + 0.9 * go * (1 - ease((spin - 1.25) / 0.5)); bring(arms, "L", k, [0.145 - 0.03 * Math.sin(way), 0.865, 0.475 + 0.10 * way], [-0.35, -0.25, 0.9], [-0.9, 0.1, 0.1], 0.35); drum(arms, "L", 0.25 * k * (on ? 0 : 1), u);
-    act.rig.Head!.rotation.x += 0.13 * k - 0.22 * k * hold(spin, 0.7, 1.0, 1.5, 1.9); act.rig.Head!.rotation.z += 0.06 * k * (0.4 + 0.6 * (spin < 0 ? hold(w, 0.25, 0.45, 1.25, JOINT) : 0));
+/** Made by tools/blender/satellite.py. The seam runs along x at the top edge on Grok's side; the wings hinge at the body. */
+export const SATELLITE = "/models/satellite.glb";
+const JOINT = 1.5, SEAM = { y: 0.3275, z: -0.0475 }, SPOTS = [0.062, 0.018, -0.026], RUN = 0.030, WELD = SPOTS.length * JOINT, ROUND = WELD + 3.7;
+/** The cells of a wing: deep blue, cut corners, gold lines between them. */
+function cells() {
+  const c = document.createElement("canvas"), W = 384; c.width = c.height = W; const g = c.getContext("2d")!; g.fillStyle = "#c8953a"; g.fillRect(0, 0, W, W);
+  for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) { const x = i * 96 + 3, y = j * 96 + 3, s = 90, k = 12, f = g.createLinearGradient(x, y, x + s, y + s); f.addColorStop(0, "#1d4f9e"); f.addColorStop(0.5 + 0.1 * ((i + j) % 3), "#0f2c68"); f.addColorStop(1, "#1a3f88"); g.fillStyle = f; g.beginPath(); g.moveTo(x + k, y); g.lineTo(x + s - k, y); g.lineTo(x + s, y + k); g.lineTo(x + s, y + s - k); g.lineTo(x + s - k, y + s); g.lineTo(x + k, y + s); g.lineTo(x, y + s - k); g.lineTo(x, y + k); g.fill();
+    g.fillStyle = "rgba(214,164,74,.85)"; for (const b of [0.33, 0.67]) g.fillRect(x + s * b - 1.5, y, 3, s); g.fillStyle = "rgba(200,170,110,.35)"; for (let n = 1; n < 9; n++) g.fillRect(x, y + (s * n) / 9, s, 1); }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t;
+}
+const weld: Make = (rig, _arms, hands, _hue, model) => {
+  const group = new THREE.Group(), u_ = { uHot: { value: [0, 1, 2].map((i) => new THREE.Vector2(SPOTS[i], 0)) } }, GLOW = "#include <emissivemap_fragment>\n totalEmissiveRadiance*=vColor.rgb;", own = (m: THREE.MeshStandardMaterial) => { m.vertexColors = true; m.onBeforeCompile = (sh) => { sh.fragmentShader = sh.fragmentShader.replace("#include <emissivemap_fragment>", GLOW); }; m.customProgramCacheKey = () => "own-glow"; return m; }; // firelight on a dark part is dark
+  const foil = own(stuff("#e2a63c", 0.27, 1, 2.6)), metal = own(stuff("#ffffff", 0.34, 0.85, 1.9)), paint = own(stuff("#ffffff", 0.5, 0, 0.8)), panel = own(stuff("#ffffff", 0.22, 0.35, 1.7)), bead = own(stuff("#8d8f94", 0.38, 0.9, 1.5)), dark = stuff("#23262b", 0.6), steel = stuff("#b9c2cc", 0.35, 0.8, 1.6), mats = [foil, metal, paint, panel, bead, dark, steel];
+  foil.flatShading = true; panel.side = THREE.DoubleSide; panel.map = panel.emissiveMap = cells(); panel.userData.lit.set("#7fa8ff").multiplyScalar(0.55);
+  // What was welded is white, then yellow, orange, a dull red, and steel again.
+  bead.onBeforeCompile = (sh) => { Object.assign(sh.uniforms, u_); sh.vertexShader = "varying float vAlong;\n" + sh.vertexShader.replace("#include <begin_vertex>", "#include <begin_vertex>\n vAlong=position.x;"); sh.fragmentShader = "varying float vAlong; uniform vec2 uHot[3];\n" + sh.fragmentShader.replace("#include <emissivemap_fragment>", GLOW + "\n float hot=0.0; for(int i=0;i<3;i++){ float d=(vAlong-uHot[i].x)/0.017; hot=max(hot,uHot[i].y*exp(-d*d)); } diffuseColor.rgb*=1.0-0.8*smoothstep(0.05,0.4,hot); totalEmissiveRadiance+=vec3(5.0,0.25,0.02)*smoothstep(0.05,0.6,hot)+vec3(1.5,2.6,0.15)*smoothstep(0.3,0.9,hot)+vec3(0.6,1.4,2.6)*smoothstep(0.7,1.2,hot);"); };
+  bead.customProgramCacheKey = () => "bead";
+  const by: Record<string, THREE.Material> = { foil, metal, paint, cells: panel, bead }, sat = model.clone(true), part = (n: string) => sat.getObjectByName(n)!, turn = part("Turn"), wings = [part("WingL"), part("WingR")], seam = part("Seam"), lamp = new THREE.Mesh(new THREE.SphereGeometry(0.0050, 12, 8), new THREE.MeshBasicMaterial({ color: "#ff5a3c" }));
+  sat.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) m.material = by[(m.material as THREE.Material).name] ?? metal; }); lamp.position.set(0.080, 0.4585, 0.070); turn.add(lamp, ...wings, seam); sat.position.set(0.02, 0.80, 0.72); group.add(sat); quiet(group);
+  const torch = new THREE.Group(), g = hands.R ? pinchOf(hands.R, HOLD) : null, AXIS = new THREE.Vector3(0, -0.80, 0.60).normalize(), REACH = 0.082;
+  if (g && rig.HandR) { const flame = new THREE.Mesh(new THREE.ConeGeometry(0.0045, 0.024, 10).rotateX(Math.PI).translate(0, -REACH - 0.006, 0), glowing("#9fd0ff", 2.4)), core = new THREE.Mesh(new THREE.ConeGeometry(0.0018, 0.012, 8).rotateX(Math.PI).translate(0, -REACH, 0), glowing("#ffffff", 3)), hot = new THREE.Group(); hot.add(flame, core);
+    torch.add(new THREE.Mesh(join([pole(0.0090, 0.0090, 0.115, 0, 0.045, 0, 16), pole(0.0060, 0.0085, 0.018, 0, 0.110, 0, 12)]), dark), new THREE.Mesh(join([new THREE.CylinderGeometry(0.0085, 0.0060, 0.030, 16).translate(0, -0.028, 0), new THREE.CylinderGeometry(0.0055, 0.0030, 0.034, 14).translate(0, -REACH + 0.021, 0), pole(0.0102, 0.0102, 0.008, 0, -0.010, 0, 16), pole(0.0102, 0.0102, 0.005, 0, 0.088, 0, 16), pole(0.0040, 0.0040, 0.016, 0.0115, 0.080, 0, 8)]), steel), hot); quiet(torch); torch.userData.flame = hot; torch.position.copy(g.at); torch.quaternion.setFromUnitVectors(new THREE.Vector3(0, -1, 0), AXIS); rig.HandR.add(torch); torch.visible = false; }
+  const heat = [0, 0, 0], tip = new THREE.Vector3(), F: V3 = [-0.34, -0.30, 0.89], TH: V3 = [-0.8, 0.35, -0.1];
+  /** Where the torch burns, `w` seconds into joint `i`: along the seam, with a small weave. */
+  const along = (i: number, w: number, o: THREE.Vector3) => o.set(SPOTS[i] + RUN * (0.5 - THREE.MathUtils.clamp((w - 0.45) / 0.8, 0, 1)), SEAM.y + 0.0025, SEAM.z + 0.0012 * Math.sin(w * 34)).add(sat.position);
+  return { eyes: [0.02, 1.12, 0.67], beat: ROUND, pace: 6.5, group, act(act, k, u) {
+    const v = u % ROUND, i = Math.min(SPOTS.length - 1, Math.floor(v / JOINT)), w = v - i * JOINT, spin = v - WELD, arms = act.arms, on = spin < 0 && w > 0.42 && w < 1.28; warm(mats);
+    group.visible = k > 0.02; sat.scale.setScalar(Math.max(0.001, ease(k * 1.3)));
+    // The joints are done: the hands go back, the wings fold up, it is given a turn on its stand, and the wings open again.
+    const fold = spin > 0 ? hold(spin, 0.35, 0.95, 2.35, 3.0) : 0, round = spin > 0 ? ease((spin - 0.95) / 1.4) : 0; turn.rotation.y = round * Math.PI * 2; wings[0].rotation.z = -(0.10 + 1.40 * fold); wings[1].rotation.z = 0.10 + 1.40 * fold;
+    (lamp.material as THREE.MeshBasicMaterial).color.set(spin > 2.8 ? "#7dffb0" : "#ff5a3c").multiplyScalar(spin > 2.8 || (u * 1.6) % 1 < 0.5 ? 2.2 : 0.4);
+    for (let n = 0; n < 3; n++) { if (on && n === i && k > 0.85) heat[n] = 1.3; else heat[n] *= Math.exp(-act.dt * 0.62); u_.uHot.value[n].set(on && n === i ? along(i, w, a).x - sat.position.x : SPOTS[n] - RUN / 2, heat[n]); }
+    if (!arms || !g) return;
+    along(i, w, tip); if (i && w < 0.38) tip.lerpVectors(along(i - 1, 1.4, b), c.copy(tip), ease(w / 0.38)); const lift = i ? 0.035 * Math.sin(Math.PI * ease(w / 0.40)) : 0; tip.y += lift;
+    const work = k * hold(v, 0, 0.42, WELD, WELD + 0.40); turned(1, F, TH, q); d.copy(AXIS).multiplyScalar(REACH + 0.004).add(g.at).applyQuaternion(q); b.subVectors(tip, d);
+    bring(arms, "R", k, [0.34, 1.19, 0.34], F, TH); bring(arms, "R", work, [b.x, b.y, b.z], F, TH); lift5(arms, "R", k, (j) => HOLD[j]); shown(torch, k); if (torch.userData.flame) torch.userData.flame.visible = on && Math.random() < 0.88;
+    // The left hand rests beside the stand and sets it turning by its knurled rim.
+    const push = spin > 0 ? hold(spin, 0.55, 1.05, 1.2, 1.8) : 0, up = ease(push * 2), near = ease(push * 2 - 1); bring(arms, "L", k, [0.280 - 0.062 * near, 0.862 + 0.082 * up, 0.458 + 0.034 * near], [-0.10, -0.12 + 0.20 * up, 0.98], [-0.9, 0.1, 0.1], 0.22); drum(arms, "L", 0.22 * k * (on || push ? 0 : 1), u);
+    act.rig.Head!.rotation.x += 0.06 * k - 0.10 * k * hold(spin, 2.4, 2.9, 3.3, 3.7); act.rig.Head!.rotation.z += 0.06 * k * (0.4 + 0.6 * (spin < 0 ? hold(w, 0.25, 0.45, 1.25, JOINT) : 0));
     if (k < 0.85 || !act.dt) return;
-    if (on) { world(act, c); spray(c, { hue: Math.random() < 0.5 ? "#cfe6ff" : "#ffd9a0", n: Math.random() < 0.6 ? 2 : 1, speed: 1.3, wide: 1.1, life: 0.5, size: 0.0048, fall: 6 }); glare(c, "#a8d0ff", 1.4 + 3.2 * Math.random(), 14); }
-    if (passes(spin, act.dt, 0.95, 99)) { a.copy(turn.position); a.y += 0.29; world(act, a); spray(a, { hue: "#9fffc8", n: 14, speed: 0.6, wide: 1.4, life: 0.6, fall: 0.2 }); send(a, "#a8dcff"); }
+    if (on) { a.copy(tip); world(act, a); spray(a, { hue: Math.random() < 0.5 ? "#cfe6ff" : "#ffd9a0", n: Math.random() < 0.6 ? 2 : 1, speed: 1.3, wide: 1.1, life: 0.55, size: 0.0048, fall: 6 }); glare(a, "#a8d0ff", 1.2 + 2.6 * Math.random(), 14); }
+    if (passes(spin, act.dt, 2.85, 99)) { a.copy(sat.position); a.y += 0.47; world(act, a); spray(a, { hue: "#9fffc8", n: 14, speed: 0.6, wide: 1.4, life: 0.6, fall: 0.2 }); send(a, "#a8dcff"); }
   } };
 };
 
 const DUTIES: Record<string, Make> = { scythe: whet, typing: program, hops: lens, hammer: forge, staff: chart, float: weld };
 /** The blank figure has no hands to work with; it keeps its nod. */
-export const dutyOf = (move: string, rig: Rig, arms: Arms | null, hands: { L: Hand | null; R: Hand | null }, hue: string): Duty | null => { const d = DUTIES[move]?.(rig, arms, hands, hue) ?? null; if (d) d.group.visible = true; return d; };
+export const dutyOf = (move: string, rig: Rig, arms: Arms | null, hands: { L: Hand | null; R: Hand | null }, hue: string, model: THREE.Object3D): Duty | null => { const d = DUTIES[move]?.(rig, arms, hands, hue, model) ?? null; if (d) d.group.visible = true; return d; };
 /** They begin one after the other: how long after the audit starts each of them does. */
 export const LATE = [0.9, 0.2, 1.6, 0.5, 2.0, 1.25];
