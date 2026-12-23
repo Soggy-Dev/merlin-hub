@@ -165,6 +165,19 @@ class Remembering(Case):
         self.assertIn("rain showers likely tomorrow", self.say("how's the weather tomorrow")["said"])
         self.assertEqual(self.t.meant("friday", {})[0], "weather")
 
+    def test_a_card_only_if_it_is_about_the_question(self):
+        self.t.brain = None
+        for q in ("I would like to hear from you", "How likely is it Umok rebounds?", "what do you make of the second harbor report on turtles"):
+            a = self.whole(q)
+            self.assertEqual(a["sources"], [], q)
+            self.assertIn(a["said"], manner.LINES["unknown"]["merlin"], q)
+        self.assertEqual([c["title"] for c in self.whole("what did the wing report bravo find")["sources"]][:1], ["Demo wing report bravo"])
+
+    def test_no_card_when_the_notes_do_not_say(self):
+        self.model.says = ['{"kind": "question"}', "NOTHING"]
+        a = self.whole("what does the wing report alpha cost")
+        self.assertEqual((a["sources"], a["said"] in manner.LINES["unknown"]["merlin"]), ([], True))
+
     def test_a_ticket_works_once(self):
         a = self.say("explain the story about the drone")
         self.page()
@@ -404,6 +417,47 @@ class Money(test_stocks.Case):
     def test_one_stock_by_its_name(self):
         self.quote("AAA", 97, 100)
         self.assertRegex(self.t.ask({"text": "how's zenith doing today"})["said"], r"^Zenith Works is down 3%")
+
+    def rebound(self):
+        with self.money.open() as db:
+            db.execute("UPDATE held SET cost=13750 WHERE paper='AAA'")  # paid 137.50 for what is worth 110 now
+        self.paper("BBB", shares=10, cost=330_00, value=330_00)
+        self.quote("AAA", 11, 11)
+        days = test_stocks.weekdays(90)
+        self.closes("AAA", [(d, 20 - 0.1 * n) for n, d in enumerate(days)])
+        self.closes("SPY", [(d, 100 + n) for n, d in enumerate(days)])
+        with self.p.shelf.open() as db:
+            db.executemany("INSERT INTO news VALUES ('AAA',?,?,'Demo Wire',?)", [("https://w.example/1", "Zenith wins a demo contract", time.time() - 3600), ("https://w.example/2", "Ten stocks for the new year", time.time() - 60), ("https://w.example/3", "Zenith opens a plant", time.time() - 30 * 86400)])
+
+    def test_nobody_knows_whether_it_rebounds(self):
+        self.rebound()
+        for q in ("How likely is it Zenith rebounds?", "Will Zenith recover?", "what are the odds of zenith going back up", "do you think Zenith will bounce back"):
+            a = self.t.ask({"text": q})
+            said = a["said"]
+            self.assertRegex(said, "Nobody can know|can’t see the future", q)
+            self.assertIn("down 20% since you bought it, so it has to rise 25%", said)
+            self.assertRegex(said, r"it is down \d+(\.\d)?%, and the S&P is up \d+")
+            self.assertIn("25% of your portfolio", said)
+            self.assertIn("Demo Wire reports: Zenith wins a demo contract.", said)
+            self.assertNotRegex(said, "Ten stocks|opens a plant|probab|chance|\\$|dollar")
+            self.assertEqual([c["title"] for c in a["sources"]], ["Zenith wins a demo contract"])
+            self.assertEqual(len(re.findall("Sir", said)), 1)
+
+    def test_it_means_the_share_just_talked_about(self):
+        self.rebound()
+        self.t.ask({"text": "how is zenith doing today"})
+        self.assertIn("rise 25%", self.t.ask({"text": "will it rebound?"})["said"])
+        self.t.forget()
+        self.assertIn("rise 25%", self.t.ask({"text": "Will this stock rebound?", "screen": {"symbol": "AAA"}})["said"])
+        self.assertRegex(self.t.ask({"text": "will the market crash"})["said"], "Nobody can know|can’t see the future")
+
+    def test_no_price_paid_no_break_even(self):
+        self.rebound()
+        with self.money.open() as db:
+            db.execute("UPDATE held SET cost=NULL WHERE paper='AAA'")
+        said = self.t.ask({"text": "will zenith rebound"})["said"]
+        self.assertIn("don’t know what you paid", said)
+        self.assertNotIn("has to rise", said)
 
     def test_no_amount_unless_asked(self):
         with self.money.open() as db:

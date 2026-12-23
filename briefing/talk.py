@@ -28,6 +28,10 @@ FORBIDDEN = (r"(?:delete|remove|erase|trash|clear|wipe|archive|restore|get rid o
              r"change|set|switch|adjust|rename|edit|update|connect|disconnect|unlink|cancel|subscribe|unsubscribe|turn (?:on|off|up|down)|enable|disable|install|uninstall|download|run|execute|start|launch|restart|shut ?down|reboot|kill|approve|accept|decline|sign|submit|book|schedule|create|make (?:a|an|me)|add (?!.*(?:reading )?list)|merge|commit|push|rate|mark)\b")
 
 
+FUTURE = (r"\b(?:will|won't|would|could|might|going to|gonna|'ll|how likely|likely|odds|chances?|probability|predict|expect|do you think|when (?:will|does|is))\b.*\b(?:rebounds?|recovers?|recovery|bounces?|(?:go|goes|going|come|comes|coming|get|gets) (?:back )?(?:up|down|back)|rises?|falls?|drops?|crash(?:es)?|climbs?|doubles?|turns? around|break(?:s)? even)\b"
+          r"|\b(?:rebound|recover|bounce back|break even|come back up|go back up)\b.*\?$")
+
+
 class Refused(Exception):
     pass
 
@@ -173,6 +177,10 @@ class Talk:
                 return last["then"], {"item": last["options"][n], **last.get("extra", {})}
         if has(r"\b(?:should|shall|do) (?:i|we)\b.*\b(?:buy|sell|invest|hold|dump|short|get (?:in|out)|cash out)\b|\b(?:good|right|bad) (?:time|idea|moment) to (?:buy|sell|invest)|\b(?:what|which) (?:stock|stocks|shares?|company|etf)?\b.*\b(?:should|to) (?:i )?(?:buy|sell|invest)|worth buying|is .{2,40} a (?:good )?(?:buy|sell)\b"):
             return "advice", {}
+        if has(FUTURE) and not has(r"\b(?:rain|snow|temperatures?|weather|degrees|storm|wind)\b"):
+            which = self.held(t) or self.lately_held(screen) if not has(r"\b(?:stocks|portfolio|shares|investments|holdings|market|s ?& ?p|s and p)\b") else None
+            if which or has(r"\b(?:stocks?|portfolio|shares?|investments?|holdings|market|s ?& ?p|s and p|etf)\b"):
+                return "future", {"one": which}
         if has(r"\bthink (?:a lot |much |way )?harder\b|\bask gemini\b|\buse gemini\b|\bexpert\b"):
             return "expert", {}
         listed = has(r"\breading list\b|\bsaved (?:for later|articles|stories)\b|\bwhat did i save\b|\bmy saved\b")
@@ -484,6 +492,42 @@ class Talk:
                 return r
         return None
 
+    def lately_held(self, screen: Dict[str, str]) -> Optional[Dict[str, Any]]:
+        """The share that was just talked about, or whose page is open: what "it" and "this stock" mean."""
+        symbol = next((x["symbol"] for x in reversed(self.turns) if x.get("symbol")), "") or screen.get("symbol", "")
+        return next((r for r in stocks.holdings(self.private.bank.shelf, self.private.prices)["rows"] if symbol and r["symbol"] == symbol), None)
+
+    def do_future(self, t, screen, one=None):
+        """"Will it rebound?" has no answer, so none is given: only what is known, all of it worked out here."""
+        shelf, prices, now = self.private.bank.shelf, self.private.prices, time.time()
+        if not one:
+            self.remember("stocks")
+            return {"said": self.say("no_odds") + " " + (self.do_stocks("my stocks over the last three months", screen)["said"] if stocks.holdings(shelf, prices)["rows"] else "")}
+        own = stocks.holdings(shelf, prices)
+        rows, name = [r for r in own["rows"] if r["symbol"] == one["symbol"]], spoken.plain_name(one["name"])
+        value, cost = [r["value"] for r in rows], [r["cost"] for r in rows]
+        said = []
+        if None not in value and None not in cost and sum(cost) > 0 and sum(value) > 0:
+            p = (sum(value) / sum(cost) - 1) * 100
+            said.append(f"{name} is down {manner.percent(p)} since you bought it, so it has to rise {manner.percent((sum(cost) / sum(value) - 1) * 100)} for you to break even." if p <= -0.05 else f"{name} is up {manner.percent(p)} since you bought it, so you are past break-even." if p >= 0.05 else f"{name} is just where it was when you bought it.")
+        else:
+            said.append(f"I don’t know what you paid for {name}, so I can’t work out where you break even.")
+        if not all(r["live"] for r in rows):
+            said.append("That is on the broker’s last price, not today’s.")
+        c = stocks.trend(prices, one["symbol"], "3m")
+        if c.get("change") is not None:
+            begun = date.fromisoformat(c["from"])
+            index = c.get("index_change")
+            when = "Over the last three months" if (date.today() - begun).days >= stocks.RANGES["3m"] - 5 else f"Since {begun:%B} {begun.day}"
+            said.append(f"{when} it is {'up' if c['change'] >= 0 else 'down'} {manner.percent(c['change'])}" + (f", and the S&P is {'up' if index >= 0 else 'down'} {manner.percent(index)}." if index is not None else "."))
+        if own["total"] and None not in value:
+            said.append(f"It makes up {manner.percent(sum(value) / own['total'] * 100)} of your portfolio.")
+        news = spoken.about(prices, one, now)[:2]
+        items = [{"kind": "article", "id": n["url"], "url": n["url"], "title": n["title"], "from": n["source"], "site": "", "at": n["at"], "source": "stocks", "symbol": one["symbol"], "rank": 0} for n in news if link(n["url"])]
+        said += [spoken.quote(n["from"], n["title"], "" if k else "In the news") for k, n in enumerate(items)] or ["I have no news on it from the last week."]
+        self.remember("stocks", items, symbol=one["symbol"])
+        return {"said": self.real(f"{self.say('no_odds')} {' '.join(said)}"), "sources": [self.card(a) for a in items]}
+
     def do_stocks(self, t, screen):
         shelf, prices, now = self.private.bank.shelf, self.private.prices, time.time()
         self.private._soon()
@@ -494,6 +538,7 @@ class Talk:
         id_ = "retirement" if re.search(r"\b(roth|ira|retirement)\b", t) and "retirement" in part else next(iter(part))
         who, span, one = part[id_]["accounts"], span_in(t), self.held(t)
         if one and one["symbol"]:
+            self.turns[-1]["symbol"] = one["symbol"]
             return {"said": self.real(self.one_stock(one, span, now))}
         if re.search(r"\b(movers?|winners?|losers?|moved (?:the )?most|best|worst)\b", t):
             said = spoken.stock(shelf, prices, now, self.who, fresh=True)

@@ -30,6 +30,7 @@ LINES: Dict[str, Dict[str, List[str]]] = {
     "list_empty": {"merlin": ["Your reading list is empty, Sir."], "banker": ["There is nothing on your reading list, Sir."]},
     "refuse": {"merlin": ["That one is beyond me, Sir. I open things, read them out and save them for later.", "I can’t do that, Sir. Opening, reading and saving is all I’m permitted."], "banker": ["I am afraid that is not within my power, Sir. I may open, read and save, nothing more."]},
     "advice": {"merlin": ["That decision is yours, Sir. I only report what the numbers did."], "banker": ["That decision rests with you alone, Sir. I merely keep the figures."]},
+    "no_odds": {"merlin": ["Nobody can know that, Sir, and I won’t invent odds. What I can give you is the facts.", "I can’t see the future, Sir, and anyone who says so is selling something. Here is where it stands."], "banker": ["No one can know that, Sir, and I should not presume to name odds. Permit me to give you the facts."]},
     "unheard": {"merlin": ["I didn’t catch that, Sir. Once more?"], "banker": ["I beg your pardon, Sir?"]},
     "unknown": {"merlin": ["I have nothing on that, Sir."], "banker": ["I regret that I have nothing on the matter, Sir."]},
     "found": {"merlin": ["This is what I have on that, Sir."], "banker": ["This is what I hold on the matter, Sir."]},

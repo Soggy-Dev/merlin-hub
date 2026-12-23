@@ -127,16 +127,18 @@ def mover(shelf, prices, now: float) -> Optional[Dict[str, Any]]:
     return max(rows, key=lambda r: abs(r["today_percent"]), default=None)
 
 
-def why(prices, r: Dict[str, Any], now: float) -> Optional[Dict[str, Any]]:
-    """A headline that is about this company and says the same direction. Without one, no reason is given."""
+def about(prices, r: Dict[str, Any], since: float, days: float = 7) -> List[Dict[str, Any]]:
+    """Recent headlines that name this company, the newest first."""
     first = re.sub(r"[^\w ]", " ", r["name"]).split()
     names = [n for n in (r["symbol"], first[0] if first and len(first[0]) > 3 and first[0].lower() not in GENERAL else " ".join(first[:2])) if n]
+    rows = prices.shelf.all("SELECT * FROM news WHERE symbol=? AND at>? ORDER BY at DESC", r["symbol"], since - days * DAY)
+    return [n for n in rows if any(re.search(rf"\b{re.escape(x)}\b", n["title"], re.I if x != r["symbol"] else 0) for x in names)]
+
+
+def why(prices, r: Dict[str, Any], now: float) -> Optional[Dict[str, Any]]:
+    """A headline that is about this company and says the same direction. Without one, no reason is given."""
     way, other = (UP, DOWN) if r["today_percent"] > 0 else (DOWN, UP)
-    for n in prices.shelf.all("SELECT * FROM news WHERE symbol=? AND at>? ORDER BY at DESC", r["symbol"], (r["price_at"] or now) - 1.5 * DAY):
-        t = n["title"]
-        if any(re.search(rf"\b{re.escape(x)}\b", t, re.I if x != r["symbol"] else 0) for x in names) and re.search(way, t, re.I) and not re.search(other, t, re.I):
-            return n
-    return None
+    return next((n for n in about(prices, r, r["price_at"] or now, 1.5) if re.search(way, n["title"], re.I) and not re.search(other, n["title"], re.I)), None)
 
 
 GENERAL = {"american", "united", "general", "first", "national", "global", "international", "ishares", "vanguard", "spdr", "invesco", "advanced", "applied", "the"}

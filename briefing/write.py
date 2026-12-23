@@ -137,7 +137,7 @@ def morning(cfg: Dict[str, Any], store, brain) -> Dict[str, Any]:
     return body
 
 
-ALWAYS = {"weather": r"\b(weather|rain|temperature|warm|cold|wind|forecast|umbrella|outside|today|tomorrow|weekend)\b", "events": r"\b(events?|happening|going on|tonight|weekend|campus)\b", "airspace": r"\b(airspace|tfr|restrictions?|fly|flying)\b",
+ALWAYS = {"weather": r"\b(weather|rain|temperature|warm|cold|wind|forecast|umbrella|outside)\b", "events": r"\b(events?|happening|going on|tonight|weekend|campus)\b", "airspace": r"\b(airspace|tfr|restrictions?|fly|flying)\b",
           "deadlines": r"\b(deadlines?|due|internships?)\b", "pc": r"\b(computer|pc|memory|disk|backups?|running)\b", "grants": r"\b(grants?|sbir|funding)\b", "rules": r"\b(faa|rules?|regulations?|part 1\d\d)\b", "news": r"\b(news|headlines?)\b"}
 WAITING = r"\b(needs? (me|you|my)|waiting|to do|todo|decide|approve|urgent|should i)\b"
 
@@ -166,18 +166,21 @@ def answer(cfg: Dict[str, Any], store, brain, question: str, style: str = manner
     found = [i for i in pick(store, question) if brain is None or brains.may_see(cfg, brain, BY_NAME[i["source"]].private)]
     card = lambda n, i: {"n": n, "title": i["title"], "source": BY_NAME[i["source"]].title, "url": i["url"], "entry": i["extra"].get("entry", ""), "at": i["at"]}  # noqa: E731
     all_cards = [card(n, i) for n, i in enumerate(found, 1)]
+    nothing = {"answer": "Nothing I have collected mentions that.", "notes": [], "by": "search"}
     if not found:
-        return {"answer": "Nothing I have collected mentions that.", "notes": [], "by": "search"}
+        return nothing
     listed = "\n\n".join(f"[{n}] {BY_NAME[i['source']].title}{', ' + datetime.fromtimestamp(i['at']).strftime('%A %Y-%m-%d') if i['at'] and i['source'] != 'airspace' else ''}: {i['title']}\n{i['text'][:1100]}" for n, i in enumerate(found, 1))
     system = (f"{style} Answer the owner's question from the numbered notes. It is {time.strftime('%A, %Y-%m-%d %H:%M')}.\n"
-              "Answer first, in at most 90 words of plain text without markup. Put the number of each note you used after the fact, like [2]. Copy numbers exactly. If the notes don't answer the question, say so and name what is closest.")
+              "Answer first, in at most 90 words of plain text without markup. Put the number of each note you used after the fact, like [2]. Copy numbers exactly. If the notes don't answer the question, reply with the single word NOTHING.")
     if brain is None:
         return {"answer": "", "why": "No language model is chosen, so here is what fits your words.", "notes": all_cards[:8], "by": "search"}
     try:
         text = clean(brain.ask(system, f"{brains.notes(listed)}\n\nQuestion: {dated(question)}", most=380, stay=stay))
     except brains.Unavailable as e:
         return {"answer": "", "why": f"{e} Here is what fits your words.", "notes": all_cards[:8], "by": "search", "busy": isinstance(e, brains.Busy)}
+    if re.match(r"\W*NOTHING\b", text) or not text:
+        return nothing
     text = re.sub(r"\[([\d,\s]+)\]", lambda m: "".join(f"[{n}]" for n in re.findall(r"\d+", m.group(1)) if 1 <= int(n) <= len(found)), text)
     text = re.sub(r"(?<=[.!?\]])\s*(?:\[\d+\][,;\s]*){2,}$", lambda m: "" if re.search(r"\[\d+\]", text[:m.start()]) else m.group(), text).strip()  # a bare list of numbers at the end repeats what stands above
     used = {int(n) for n in re.findall(r"\[(\d+)\]", text)}
-    return {"answer": text or "No answer came back.", "notes": [c for c in all_cards if c["n"] in used] or all_cards[:3], "cited": bool(used), "by": cfg["brain"]["use"]}
+    return {"answer": text or "No answer came back.", "notes": [c for c in all_cards if c["n"] in used], "cited": bool(used), "by": cfg["brain"]["use"]}

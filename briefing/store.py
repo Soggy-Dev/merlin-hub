@@ -1,5 +1,6 @@
 """The cache: what each source said last, what was already summarized, and the briefs. One SQLite file."""
 import json
+import math
 import re
 import sqlite3
 import time
@@ -80,12 +81,21 @@ class Store:
             db.execute("UPDATE items SET line=?, keep=? WHERE source=? AND id=?", (line, int(keep) if isinstance(keep, bool) else None, source, item))
 
     def find(self, question: str, most: int, sources: Optional[Iterable[str]] = None) -> List[Dict[str, Any]]:
-        """The notes that fit the words of a question best. Rare words count for more than common ones."""
+        """The notes that are really about the words of a question. Rare words count for more than common ones, and one shared word among many is no match."""
         words = [w for w in dict.fromkeys(re.findall(r"[^\W_]{2,}", question.lower())) if w not in STOP][:24]
         if not words:
             return []
         with self.open() as db:
             rows = db.execute("SELECT i.* FROM words w JOIN items i ON i.source=w.source AND i.id=w.id WHERE words MATCH ? ORDER BY bm25(words, 0, 0, 4.0, 1.0) LIMIT ?", (" OR ".join(f'"{w}"' for w in words), most * 3)).fetchall()
+            total = db.execute("SELECT COUNT(*) FROM items").fetchone()[0]
+            weight = {w: math.log(1 + total / (1 + db.execute("SELECT COUNT(*) FROM words WHERE words MATCH ?", (f'"{w}"',)).fetchone()[0])) for w in words}
+        same = lambda w, has: w in has or len(w) > 4 and any(len(x) > 3 and (x.startswith(w[:-1]) or w.startswith(x)) for x in has)  # noqa: E731  (engine, engines)
+        full = sum(weight.values())
+
+        def fits(r) -> bool:
+            has = set(re.findall(r"[^\W_]{2,}", f"{r['title']} {r['text']}".lower()))
+            return sum(x for w, x in weight.items() if same(w, has)) >= FITS * full
+        rows = [r for r in rows if fits(r)]
         allowed = set(sources) if sources is not None else None
         return [self._item(r) for r in rows if allowed is None or r["source"] in allowed][:most]
 
@@ -140,4 +150,5 @@ class Hidden(Store):
         return me
 
 
+FITS = 0.6  # how much of a question, by the weight of its words, a note must hold to count as being about it
 STOP = set("a an the and or of for to in on at by is are was were be been do does did have has had i me my we you your it its this that these those what which who when where why how any some with from about can could should would will there tell show give please merlin".split())
