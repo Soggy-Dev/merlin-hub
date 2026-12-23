@@ -23,13 +23,15 @@ const SETS = { wall: "medieval_blocks_03", floor: "monastery_stone_floor", trim:
 type SetName = keyof typeof SETS;
 
 
-const NAMES = Object.keys(SETS) as SetName[], PICTURES = NAMES.flatMap((n) => ["Diffuse", "nor_gl", "Rough"].map((k) => `${TEX}${SETS[n]}_${k}.ktx2`));
+const NAMES = Object.keys(SETS) as SetName[], KINDS = ["Diffuse", "nor_gl", "Rough"], STONE = NAMES.filter((n) => n !== "oak"), PICTURES = STONE.flatMap((n) => KINDS.map((k) => `${TEX}${SETS[n]}_${k}.ktx2`));
+/** The wood is read once, for the hall and for the frames of the boards. */
+export const OAK = KINDS.map((k) => `${TEX}${SETS.oak}_${k}.ktx2`);
 /** One surface's colour, relief and roughness, repeating every so many metres. */
 export function useStones() {
   withGl(useThree((s) => s.gl));
-  const maps = useLoader(StoneLoader, PICTURES), aniso = useThree((s) => s.gl.capabilities.getMaxAnisotropy());
+  const stone = useLoader(StoneLoader, PICTURES), wood = useLoader(StoneLoader, OAK), aniso = useThree((s) => s.gl.capabilities.getMaxAnisotropy());
   return useMemo(() => (n: SetName, metres: number) => {
-    const i = NAMES.indexOf(n) * 3;
+    const maps = n === "oak" ? wood : stone, i = n === "oak" ? 0 : STONE.indexOf(n) * 3;
     const [map, normalMap, roughnessMap] = [0, 1, 2].map((k) => {
       const t = maps[i + k].clone();
       t.wrapS = t.wrapT = THREE.RepeatWrapping;
@@ -40,7 +42,7 @@ export function useStones() {
       return t;
     });
     return { map, normalMap, roughnessMap };
-  }, [maps, aniso]);
+  }, [stone, wood, aniso]);
 }
 
 /** The same pictures for the vault's room, which are on the graphics chip already. They repeat as they do here. */
@@ -282,8 +284,9 @@ function Windows({ still }: { still: boolean }) {
   );
 }
 
+useLoader.preload(GLTFLoader, "/models/door.glb", withDraco);
 export default function HallModel({ still, live }: { still: boolean; live: React.RefObject<Live> }) {
-  const [gltf, vault] = useLoader(GLTFLoader, ["/models/hall.glb", "/models/door.glb"], withDraco);
+  const gltf = useLoader(GLTFLoader, "/models/hall.glb", withDraco), vault = useLoader(GLTFLoader, "/models/door.glb", withDraco); // the vault's door reads the same one
   const mats = useMaterials();
 
   const { hall, furniture, chandelier, door, surround } = useMemo(() => {

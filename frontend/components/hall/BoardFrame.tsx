@@ -2,12 +2,12 @@
 
 import { useLoader, useThree } from "@react-three/fiber";
 import { useMemo } from "react";
+import { OAK } from "./HallModel";
 import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { mirrors, StoneLoader, withGl } from "./stage";
 
-const OAK = ["Diffuse", "nor_gl", "Rough"].map((k) => `/hall/tex/wood_table_worn_${k}.ktx2`);
 
 /** Wood grain that runs along the timber, in metres, whatever the size of the piece. */
 function grain(g: THREE.BufferGeometry, along: "x" | "y") {
@@ -83,7 +83,7 @@ export function useFrames(sizes: FrameSize[]) {
   withGl(useThree((s) => s.gl));
   const maps = useLoader(StoneLoader, OAK);
   return useMemo(() => {
-    const [map, normalMap, roughnessMap] = maps.map((m, i) => { const t = m.clone(); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4; t.colorSpace = i ? THREE.NoColorSpace : THREE.SRGBColorSpace; t.needsUpdate = true; return t; });
+    const [map, normalMap, roughnessMap] = maps.map((m, i) => { const t = m.clone(); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; t.colorSpace = i ? THREE.NoColorSpace : THREE.SRGBColorSpace; t.needsUpdate = true; return t; });
     const oak = new THREE.MeshStandardMaterial({ map, normalMap, roughnessMap, color: "#b2946c", normalScale: new THREE.Vector2(1.1, 1.1), emissive: "#ff9a55", emissiveMap: map, emissiveIntensity: 0.075 }), iron = new THREE.MeshStandardMaterial({ color: "#3b3633", metalness: 0.88, roughness: 0.48 }), chalk = new THREE.MeshStandardMaterial({ color: "#d8d2c4", roughness: 0.95 });
     const wiped = slateTexture(), slate = new THREE.MeshStandardMaterial({ map: wiped, roughness: 0.86, emissive: "#ffe2c4", emissiveMap: wiped, emissiveIntensity: 0.42 }); // a little light of their own stands for the many fires that are only baked into the walls
     for (const [m, k] of [[oak, 0.55], [iron, 1.5], [chalk, 0.6], [slate, 0.5]] as const) mirrors(m, k);

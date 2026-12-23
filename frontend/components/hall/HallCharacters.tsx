@@ -31,11 +31,12 @@ export function placesOf(agents: AgentInfo[]): Place[] {
   });
 }
 
+useLoader.preload(GLTFLoader, SATELLITE, withDraco);
 /** Children ride on their parent's joint: shoulder > elbow > wrist, and the mark sits in the head. */
 export const JOINTS = [["Head", "Mark"], ["ArmL", "ForeL"], ["ArmR", "ForeR"], ["ForeL", "HandL"], ["ForeR", "HandR"]] as const;
 function Member({ place, places, index, hot, still, live, onHover, onPick }: { place: Place; places: Place[]; index: number; hot: boolean; still: boolean; live: React.RefObject<Live>; onHover: (a: Agent, over: boolean) => void; onPick: (a: Agent) => void }) {
   const who = place.who;
-  const [gltf, satellite] = useLoader(GLTFLoader, [who.look.url, SATELLITE], withDraco);
+  const gltf = useLoader(GLTFLoader, who.look.url, withDraco), satellite = useLoader(GLTFLoader, SATELLITE, withDraco); // each on its own: a list is remembered as a list, and everybody would read a satellite of their own
   const { size, camera } = useThree(), awake = awakeOf(who.id), played = useRef({ at: -99, step: 0 });
   const own = useRef({ missed: -1, poked: -99, asked: -99, left: { x: 1, v: 0 }, yaw: { x: 0, v: 0 }, pitch: { x: 0, v: 0 }, hot: { x: 0, v: 0 }, job: { x: 0, v: 0 }, duty: { x: 0, v: 0 }, on: false, u: 0, since: -1, over: 0, used: true });
   const state = useRef({ hot: 0, work: 0, job: 0, look: new THREE.Vector2(), yaw: 0, pitch: 0 });
