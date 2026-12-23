@@ -24,8 +24,8 @@ export function onPage(p: Piece, x: number, y: number) { if (!EYE.camera) return
 /** The counter, with the ledger on it. */
 const onCounter = (x: number, y: number) => { if (!EYE.camera) return false; spot.set(13.55, 0.80, ROOM.z).project(EYE.camera); const cx = (spot.x * 0.5 + 0.5) * window.innerWidth, cy = (0.5 - spot.y * 0.5) * window.innerHeight, u = window.innerHeight / 900; return Math.abs(x - cx) < 210 * u && y > cy - 40 * u && y < cy + 170 * u; };
 
-/** The banker: from the top of his hood to the counter. */
-const onBanker = (x: number, y: number) => { if (!EYE.camera) return false; const at = (h: number) => { spot.set(14.2, h, ROOM.z).project(EYE.camera!); return { x: (spot.x * 0.5 + 0.5) * window.innerWidth, y: (0.5 - spot.y * 0.5) * window.innerHeight }; }, top = at(1.84), foot = at(0.93), tall = foot.y - top.y, k = (y - top.y) / tall; return k > 0 && k < 1 && Math.abs(x - top.x) < tall * (k < 0.6 ? 0.30 : 0.44); };
+/** The banker: from the top of his hat to the counter. */
+const onBanker = (x: number, y: number) => { if (!EYE.camera) return false; const at = (h: number) => { spot.set(14.2, h, ROOM.z).project(EYE.camera!); return { x: (spot.x * 0.5 + 0.5) * window.innerWidth, y: (0.5 - spot.y * 0.5) * window.innerHeight }; }, top = at(1.94), foot = at(0.93), tall = foot.y - top.y, k = (y - top.y) / tall; return k > 0 && k < 1 && Math.abs(x - top.x) < tall * (k < 0.6 ? 0.30 : 0.44); };
 
 export const MORE: Record<string, string[]> = { portfolio: ["parts", "missing", "tiles", "portfolio"], holdings: ["parts", "missing", "table", "chart", "checks", "watch", "news"], gains: ["parts", "tiles", "history"], alerts: ["alerts"], stock: ["chart", "news"] };
 const READ = { trend: "trend?span=3m" };

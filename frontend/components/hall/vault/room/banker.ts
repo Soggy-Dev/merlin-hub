@@ -25,6 +25,21 @@ export function errands(m: Money | null, odd = 0): { deed: "keys" | "scroll"; sa
 }
 export const greeting = (hour: number) => `Good ${hour < 5 ? "evening" : hour < 12 ? "morning" : hour < 18 ? "afternoon" : "evening"}. The books are open.`;
 
+const SHINE: Record<string, number> = { onyx: 1.5, felt: 1.1, ribbon: 1.1, satin: 0.9 };
+/** What is black and polished on him mirrors the room in its own light, not in the warm light of the hall, and round the mark on his face the black takes on some of its glow. */
+function polish(m: THREE.MeshStandardMaterial) {
+  if (!(m.name in SHINE)) return; m.userData.shine = SHINE[m.name]; const face = m.name === "onyx";
+  m.onBeforeCompile = (sh) => {
+    if (face) sh.vertexShader = "varying vec3 vFace;\n" + sh.vertexShader.replace("#include <begin_vertex>", "#include <begin_vertex>\n vFace = position;");
+    sh.fragmentShader = (face ? "varying vec3 vFace;\n" : "") + sh.fragmentShader.replace("#include <lights_fragment_end>", `#include <lights_fragment_end>
+      { vec3 cool = vec3(0.80, 0.92, 1.12), lum = vec3(0.30, 0.59, 0.11); reflectedLight.indirectSpecular = dot(reflectedLight.indirectSpecular, lum) * cool; reflectedLight.indirectDiffuse = dot(reflectedLight.indirectDiffuse, lum) * cool;
+        #ifdef USE_CLEARCOAT
+          clearcoatSpecularIndirect = dot(clearcoatSpecularIndirect, lum) * cool;
+        #endif
+        ${face ? "float far = length(vFace.xy - vec2(0.0, 0.215)); totalEmissiveRadiance += step(0.0, vFace.z) * vec3(0.72, 0.86, 1.0) * (0.10 * smoothstep(0.060, 0.092, far) * exp(-max(far - 0.092, 0.0) / 0.022) + 0.05 * exp(-max(far - 0.088, 0.0) / 0.020) + 0.05 * exp(-max(far - 0.088, 0.0) / 0.075));" : ""} }`);
+  }; m.customProgramCacheKey = () => `polish-${face}`;
+}
+
 /* ---------- his work ---------- */
 const ROW = 2.15, ROWS = 4, TURN = 1.9, FIRST = 1.35, PAGE = ROWS * ROW + TURN; // seconds a line takes, lines a page, turning it, and taking up the quill
 const COUNT = 1.9, REST = 1.7, BACK = 2.3, ROUND = 3 * COUNT + REST + BACK; // each coin, waiting for the beam, and taking them back
@@ -47,7 +62,7 @@ export class Banker {
     for (const [up, down] of JOINTS) if (rig[up] && rig[down]) rig[up].attach(rig[down]);
     root.traverse((o) => { const mesh = o as THREE.Mesh; if (!mesh.isMesh) return; mesh.frustumCulled = false; const m = mesh.material as THREE.MeshStandardMaterial; if (this.mats.some((x) => x.m === m)) return;
       if (m instanceof THREE.MeshPhysicalMaterial) m.sheen = 0; if (m.name === "tint") m.color.set(color).multiplyScalar(0.34); if (m.name === "tinttrim") m.color.set(color); if (m.name === "tintglow") { m.color.set(color); m.emissive.set(color); }
-      if (rig.Chest) clothe(m, 0.1); this.mats.push({ m, glow: m.emissive.clone(), power: m.emissiveIntensity }); });
+      if (rig.Chest) clothe(m, 0.1); polish(m); this.mats.push({ m, glow: m.emissive.clone(), power: m.emissiveIntensity }); });
     this.rest = new Map([...Object.values(rig), this.keys].filter(Boolean).map((o) => [o!, o!.position.clone()])); this.arms = armsOf(rig, this.rest, this.hands.L, this.hands.R); if (this.arms) this.arms.seed = 5;
     this.group.position.copy(POST); this.group.rotation.y = -Math.PI / 2; this.group.add(root, this.desk.group);
   }
@@ -92,7 +107,7 @@ export class Banker {
     const busy = k * (task ? 1 : 0), eyes = task?.job === "scales" ? 0.42 : -0.06; look += (eyes - look) * busy; up += ((task?.job === "scales" ? 0.24 : 0.40) - up) * busy;
     const yaw = still ? 0 : spring(this.yaw, THREE.MathUtils.clamp(look - body, -1.15, 1.15), dt, 5, 0.92), pitch = still ? 0 : spring(this.pitch, up, dt, 5, 0.92), warm = still ? 0 : spring(this.wide, this.hot ? 1 : 0, dt, 7);
 
-    for (const { m, glow, power } of this.mats) { m.envMapIntensity = m.metalness > 0.5 ? 1.7 : 0.55; m.emissiveIntensity = power > 0 && glow.getHex() ? power : 1; if (!(power > 0 && glow.getHex())) m.emissive.copy(m.color).multiplyScalar(PALE[m.name] ?? 0.12); }
+    for (const { m, glow, power } of this.mats) { m.envMapIntensity = m.metalness > 0.5 ? 1.7 : m.userData.shine ?? 0.55; m.emissiveIntensity = power > 0 && glow.getHex() ? power : 1; if (!(power > 0 && glow.getHex())) m.emissive.copy(m.color).multiplyScalar(PALE[m.name] ?? 0.12); }
     const act: Act = { rig, rest, root, mats: this.mats, arms, t, dt: still ? 0 : dt }, pulse = deed?.name === "coin" ? 2.2 * Math.exp(-Math.max(0, p - 3.42) * 2.6) * (p > 3.42 ? 1 : 0) : 0, look2 = LOOK; desk.write(11, 0);
     if (!arms || !rig.Chest) return this.plain(act, yaw, pitch, p, deed, dt); // the blank figure: it has no fingers to work with
     settle(arms, t); pose(act, { hot: warm * 0.8, work: Math.max(pulse, 0.25 * busy), look: look2, yaw, pitch }, 99, still, 1); rig.Head!.rotation.y = yaw; rig.Head!.rotation.x = pitch + 0.02 * Math.sin(t * 0.9);
@@ -174,4 +189,4 @@ export class Banker {
 }
 const LOOK = new THREE.Vector2();
 /** How much light the parts of him give off by themselves, so that white stays white under cool light. */
-const PALE: Record<string, number> = { shirt: 0.17, glove: 0.20, trim: 0.2, brass: 0.16, robe: 0.5, vest: 0.45, satin: 0.3, seam: 0.1 };
+const PALE: Record<string, number> = { onyx: 0, felt: 0.4, waistcoat: 0.22, silk: 0.16, pearl: 0.2, shirt: 0.17, glove: 0.20, trim: 0.2, brass: 0.16, robe: 0.5, vest: 0.45, satin: 0.3, seam: 0.1 };
