@@ -45,6 +45,7 @@ frontend/public/models/*.glb
 !frontend/public/models/cat.glb
 !frontend/public/models/plaque.glb
 !frontend/public/models/workshop.glb
+!frontend/public/models/vault.glb
 *.blend
 *.blend1
 *.gltf
