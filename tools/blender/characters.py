@@ -456,6 +456,13 @@ for name in WANT or ["guest", "ledger", "raven", *ROOM, *OWN]:
         bpy.context.view_layer.objects.active = parts[0]
     sc.render.bake.target = "VERTEX_COLORS"; bpy.ops.object.bake(type="AO")
     for o in eyes: o.hide_render = False; o.select_set(True)
+    for o in parts:  # one that moves on a skeleton: nowhere darker than this, since what is covered now may not be later
+        if "least" not in o: continue
+        import numpy as np; n = len(o.data.vertices); e = np.empty(len(o.data.edges) * 2, np.int32); o.data.edges.foreach_get("vertices", e); e = e.reshape(-1, 2); a, b = np.r_[e[:, 0], e[:, 1]], np.r_[e[:, 1], e[:, 0]]; many = np.maximum(1, np.bincount(a, minlength=n)); c = np.empty(n * 4, np.float32); o.data.color_attributes.active_color.data.foreach_get("color", c); c = c.reshape(-1, 4); v = c[:, 0].astype(float)
+        for _ in range(6): v = .4 * v + .6 * np.bincount(a, v[b], minlength=n) / many  # evens out the grain
+        c[:, :3] = np.maximum(v, o["least"])[:, None]; o.data.color_attributes.active_color.data.foreach_set("color", c.ravel())
+        del o["least"]
+        for rig in [r for r in bpy.data.objects if r.type == "ARMATURE"]: rig.select_set(True)
     for o in parts:  # a joint that is covered at rest but shows when it bends: never darker than this near that point (x, y, z, how near, how light)
         if "clear" not in o: continue
         *at, near, least = o["clear"]; del o["clear"]
