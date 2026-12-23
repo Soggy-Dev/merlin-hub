@@ -265,7 +265,7 @@ class Talk:
         kinds = {"needs": "what is waiting for them or needs a decision", "calendar": "their appointments", "weather": "the weather", "stocks": "how their stocks or the market did", "spending": "their spending or income", "news": "the news in general", "expand": "wants an article explained", "vault": "wants the vault opened", "question": "any other question, or a request for something else"}
         if self.brain is not None and brains.here(self.brain):
             try:
-                said = self.brain.ask("Sort what the owner said into one kind. Reply with JSON only: {\"kind\": \"...\"}. The kinds: " + "; ".join(f"{k}: {v}" for k, v in kinds.items()) + ".", brains.notes(text), most=20, as_json=True, stay=brains.STAY)
+                said = brains.quick(self.cfg, self.brain).ask("Sort what the owner said into one kind. Reply with JSON only: {\"kind\": \"...\"}. The kinds: " + "; ".join(f"{k}: {v}" for k, v in kinds.items()) + ".", brains.notes(text), most=20, as_json=True, stay=brains.STAY)
                 kind = str(json.loads(re.search(r"\{.*?\}", said, re.S).group()).get("kind"))
                 if kind == "vault":
                     return self.do_open_board(t, screen, board="vault")
@@ -798,7 +798,7 @@ class Talk:
     # ---- anything else: the notes that were collected, with the sources shown
 
     def do_question(self, t, screen, text=""):
-        a = write.answer(self.cfg, self.store, self.brain, text or t, manner.STYLE[self.who], stay=brains.STAY)
+        a = write.answer(self.cfg, self.store, brains.quick(self.cfg, self.brain), text or t, manner.STYLE[self.who], stay=brains.STAY)
         cards = [{"title": n["title"], "url": n["url"], "from": n["source"], "at": n["at"], "entry": n["entry"]} for n in a["notes"][:4]]
         self.remember("question", [{"kind": "entry", "id": n["entry"], "title": n["title"], "at": n["at"], "from": n["source"]} for n in a["notes"][:4] if n["entry"]])
         if not a["notes"]:

@@ -254,6 +254,27 @@ class Explaining(Case):
             with mock.patch("urllib.request.urlopen", ollama(True, asked)):  # already on the graphics card: the little that is left is left by itself
                 self.assertEqual(g.ask("a", "b"), "ok")
 
+    def test_the_bigger_model_explains_and_answers_the_rest_while_it_is_loaded(self):
+        machine.simulation.return_value = ""
+        cfg = {"brain": {"gemma": {"url": "http://127.0.0.1:1", "model": "small", "free_gb": 1, "graphics_gb": 5}, "smart": {"model": "big", "free_gb": 6, "graphics_gb": 6}}}
+        fast = brain.Gemma(cfg)
+        for loaded, free, explains, chats in ((["big"], 1.0, "big", "big"), (["small"], 9.0, "big", "small"), ([], 9.0, "big", "small"), (["small"], 2.0, "small", "small")):
+            reply = lambda *a, **k: io.BytesIO(json.dumps({"models": [{"name": n} for n in loaded]}).encode())  # noqa: E731
+            with mock.patch("urllib.request.urlopen", reply), mock.patch.object(brain, "memory", return_value={"free": free}):
+                self.assertEqual((brain.smart(cfg, fast).cfg["model"], brain.quick(cfg, fast).cfg["model"]), (explains, chats))
+        with mock.patch("urllib.request.urlopen", side_effect=OSError):
+            self.assertIs(brain.smart(cfg, fast), fast)
+        self.assertIs(brain.quick({"brain": {**cfg["brain"], "smart": {"model": ""}}}, fast), fast)
+
+    def test_an_answer_that_only_repeats_the_article_is_not_given(self):
+        class Echo:
+            def ask(self, *a, **k):
+                return self.says
+        got = {"title": "A drone", "site": "Demo Aerial", "day": "2026-12-23", "text": "The drone flew 48 miles."}
+        for says, kept in (("<notes>\nA drone\nDemo Aerial, 2026-12-23\n\nThe drone flew 48 miles.", ""), ("<notes>\nThe drone flew 48 miles.\n</notes>", "The drone flew 48 miles.")):
+            Echo.says = says
+            self.assertEqual(article.ask(Echo(), "merlin", got, "How far?", []), kept)
+
     def test_solvers_are_known_by_name(self):
         for name, title in (("fl_mpi2710.exe", "Fluent"), ("cx2710.exe", "Fluent"), ("solver-pcmpi.exe", "CFX"), ("simplefoam", "OpenFOAM"), ("su2_cfd.exe", "SU2")):
             self.assertEqual(machine.solver_in([name]), title)

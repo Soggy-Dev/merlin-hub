@@ -36,7 +36,7 @@ DEFAULTS: Dict[str, Any] = {
     "brain": {
         "use": "gemma",  # gemma, server, antigravity or none
         "gemma": {"url": "http://127.0.0.1:11434", "model": "gemma4:e2b", "free_gb": 4.0, "graphics_gb": 5.0},  # fast: sorting and quick answers. graphics_gb: what must be free on the graphics card to load it beside a simulation
-        "smart": {"model": "", "free_gb": 7.0, "graphics_gb": 8.0},  # a bigger model in the same Ollama for explaining and follow-ups; empty: the fast one does that too
+        "smart": {"model": "", "free_gb": 6.0, "graphics_gb": 6.0},  # a bigger model in the same Ollama for explaining and follow-ups, for example gemma4:e4b (about 4.6 GB on the graphics card); empty: the fast one does that too
         "expert": True,  # "think harder": one public article and the question go to Gemini through the hub, at most 5 times a day
         "server": {"url": "http://127.0.0.1:8080", "model": ""},  # any server that speaks the OpenAI chat format, for example on another computer
         "antigravity": {"program": "agy"},

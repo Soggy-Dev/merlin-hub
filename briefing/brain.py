@@ -42,13 +42,15 @@ class Gemma:
     def __init__(self, cfg: Dict[str, Any], smart: bool = False):
         self.cfg = {**cfg["brain"]["gemma"], **(cfg["brain"]["smart"] if smart else {})}
 
-    def ask(self, system: str, text: str, most: int = 500, as_json: bool = False, stay: str = "0s") -> str:
-        c = self.cfg
+    def awake(self) -> bool:
         try:
-            with urllib.request.urlopen(f"{c['url']}/api/ps", timeout=4) as r:
-                awake = any(m.get("name") == c["model"] for m in json.loads(r.read())["models"])
+            with urllib.request.urlopen(f"{self.cfg['url']}/api/ps", timeout=4) as r:
+                return any(m.get("name") == self.cfg["model"] for m in json.loads(r.read())["models"])
         except OSError:
             raise Unavailable("Gemma isn’t running on this computer.")
+
+    def ask(self, system: str, text: str, most: int = 500, as_json: bool = False, stay: str = "0s") -> str:
+        c, awake = self.cfg, self.awake()
         if not awake and (sim := machine.simulation()) and (machine.graphics_free() or 0) < c["graphics_gb"]:  # awake, it already has its place; else it would land on the processor, which the simulation needs
             raise Busy(f"A simulation is running ({sim}), so I don’t load a language model beside it.")
         free = memory()["free"]
@@ -128,10 +130,25 @@ def choose(cfg: Dict[str, Any]):
 
 
 def smart(cfg: Dict[str, Any], fast):
-    """The one that explains and follows up. Without one of its own, or while a simulation runs, the fast one does it."""
+    """The one that explains and follows up. Without one of its own, while a simulation runs, or when there is no room for it, the fast one does it."""
     if not cfg["brain"]["smart"].get("model") or not isinstance(fast, Gemma) or machine.simulation():
         return fast
-    return Gemma(cfg, smart=True)
+    big = Gemma(cfg, smart=True)
+    try:
+        return big if big.awake() or memory()["free"] >= big.cfg["free_gb"] else fast
+    except Unavailable:
+        return fast
+
+
+def quick(cfg: Dict[str, Any], fast):
+    """The one for short questions while talking. The bigger one does them too as long as it is loaded: only one fits on the card, and changing over takes ten seconds."""
+    if not cfg["brain"]["smart"].get("model") or not isinstance(fast, Gemma):
+        return fast
+    big = Gemma(cfg, smart=True)
+    try:
+        return big if big.awake() else fast
+    except Unavailable:
+        return fast
 
 
 def here(brain) -> bool:

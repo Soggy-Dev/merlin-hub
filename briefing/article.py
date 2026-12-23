@@ -121,4 +121,6 @@ def ask(brain, who: str, got: Dict[str, Any], question: str, before: List[str]) 
     whole = f"{got['title']} {got['site']} {got['text']}"
     task = f"{MORE}" if question else ON
     told = "" if not before else "\n\nAlready said: " + " ".join(before)[-1200:].replace("<notes>", "").replace("</notes>", "")
-    return checked(brain.ask(f"{manner.STYLE[who]}\n{task}", f"{_notes(got)}{told}" + (f"\n\nQuestion: {question}" if question else ""), most=240, stay=brains.STAY), whole)
+    said = brain.ask(f"{manner.STYLE[who]}\n{task}", f"{_notes(got)}{told}" + (f"\n\nQuestion: {question}" if question else ""), most=240, stay=brains.STAY)
+    said = re.sub(r"</?notes>", " ", said)  # a small model sometimes puts its answer in the same marks, or repeats what it was given: from the headline on, that is no answer
+    return checked(said.split(got["title"])[0], whole)
