@@ -35,7 +35,7 @@ interface Evt { submission_id: string; agent: string; stage: string; payload?: {
 
 const VERDICT: Record<string, string> = { VERIFIED: "verified", DISCREPANCY_FOUND: "discrepancy found", MISMATCH_DETECTED: "mismatch found", UNVERIFIED: "could not be verified" };
 
-/** Follows the backend's event feed. Add ?rehearse to the address to watch the animations without a real entry. */
+/** Follows the backend's event feed. Add ?rehearse to the address to watch the animations without a real entry, and &audit=40 for an audit of 40 seconds. */
 export function useLive(ready: boolean, agents: AgentInfo[] | null) {
   const live = useRef<Live>({ letters: [], busy: false, worker: null, burstAt: -99, gulpAt: -99, gaze: null, thanks: {}, hands: null, wing: null, poke: {}, spark: null, burns: [], fetching: false, sorting: false });
   const [status, setStatus] = useState("");
@@ -108,8 +108,8 @@ export function useLive(ready: boolean, agents: AgentInfo[] | null) {
         const who = seat(only) ?? council[Math.floor(Math.random() * council.length)].id, title = "Rehearsal letter, nothing is saved";
         const step = (s: number, stage: string, payload: Evt["payload"] = { title }, id = "rehearsal") => timers.push(setTimeout(() => on({ submission_id: id, agent: who, stage, payload }), s * 1000));
         for (let i = 1; i < Math.min(6, Number(ask.get("letters")) || 1); i++) step(i * 0.4, "INGESTED", { title }, `rehearsal-${i}`);
-        step(0, "INGESTED"); step(1, "SORTED", { title, topic: "General" }); step(16, "AUDITING"); step(21, "AUDIT_COMPLETE", { title, audit_status: "" });
-        timers.push(setTimeout(act, 28_000));
+        step(0, "INGESTED"); step(1, "SORTED", { title, topic: "General" }); step(16, "AUDITING"); const long = Math.min(600, Number(ask.get("audit")) || 5); step(16 + long, "AUDIT_COMPLETE", { title, audit_status: "" });
+        timers.push(setTimeout(act, (23 + long) * 1000));
       };
       timers.push(setTimeout(act, 1500));
       return () => { timers.forEach(clearTimeout); clearTimeout(clear); filing.forEach(clearTimeout); running.forEach(clearTimeout); };

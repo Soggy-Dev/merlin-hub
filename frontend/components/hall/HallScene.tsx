@@ -9,6 +9,7 @@ import HallCharacters, { type Agent } from "./HallCharacters";
 import { boardPose, isBoard, wayTo } from "./board";
 import Boards from "./Boards";
 import Burst from "./Burst";
+import Sparks from "./Sparks";
 import Drone, { DRONE_POSE, type DroneInfo } from "./Drone";
 import type { Entry } from "./entry";
 import HallModel, { Torches } from "./HallModel";
@@ -315,6 +316,7 @@ function HallScene(props: {
             <Orb hover={props.hover} focus={props.focus} turn={props.turn} still={still} live={live} onHover={props.onHover} onPick={props.onPick} />
             <Streams agents={agents} live={live} still={still} />
             <Burst live={live} still={still} />
+            <Sparks live={live} still={still} />
             <Portal gate={props.gate} passage={passage} eye={eye} still={still} beyond={props.beyond} onThrough={props.onThrough} onBack={props.onBack} />
             <Nodes nodes={REHEARSAL} hot={null} still={still} turn={props.turn} button={nobody} eye={unseen} />
           </Stage>

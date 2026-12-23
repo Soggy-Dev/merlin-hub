@@ -20,7 +20,8 @@ import { awakeOf, mirrors, placeTag, STAGE, withDraco } from "./stage";
 import { articulate, flex, grip } from "./hands";
 import { STAND } from "./mail";
 import { shimmer, whoosh } from "./sound";
-import { HOME } from "./view";
+import { HOME, ORB } from "./view";
+import { send, spray } from "./Sparks";
 
 const SIZE = 50, W = 1024, H = 720, INK: Ink = CHALK, DIM = "#cdbfa2";
 
@@ -158,7 +159,7 @@ export default function Boards({ look, records, agents, live, still, hot, readin
     return { root, part, mats, hands, page, headAt: part.Head.position.y };
     /* eslint-disable-next-line react-hooks/exhaustive-deps */
   }, [gltf]);
-  const body = useRef<THREE.Group>(null), v = useMemo(() => ({ tip: new THREE.Vector3(), goal: new THREE.Vector3(), hand: new THREE.Vector3(), pos: REST.clone(), a: new THREE.Vector3(), b: new THREE.Vector3(), q: new THREE.Quaternion(), work: 0, turn: 0, look: 0, door: 0, rush: 0, mail: 0, open: 0, sort: 0, sorted: -99, held: 0 }), []);
+  const body = useRef<THREE.Group>(null), v = useMemo(() => ({ tip: new THREE.Vector3(), goal: new THREE.Vector3(), hand: new THREE.Vector3(), pos: REST.clone(), a: new THREE.Vector3(), b: new THREE.Vector3(), q: new THREE.Quaternion(), work: 0, turn: 0, look: 0, door: 0, rush: 0, mail: 0, open: 0, sort: 0, sorted: -99, held: 0, duty: 0, u: 0, up: false }), []);
   const awake = awakeOf("GEMMA");
 
   useFrame((s, dt) => {
@@ -205,7 +206,7 @@ export default function Boards({ look, records, agents, live, still, hot, readin
     const speed = v.a.copy(v.goal).sub(v.pos); if (way > 0) speed.set(-v.rush * 2.4, 0, v.rush * 0.8);
     let want = Math.atan2(HOME.pos.x - g.position.x, HOME.pos.z - g.position.z) * 0.9 + (writing ? (at!.pos[0] > 0 ? 0.55 : -0.55) : 0);
     if (mail) want = mail.toss > 0.3 ? 1.15 : mail.read > 0.3 ? 0.45 : Math.atan2(mail.at.x - g.position.x, mail.at.z - g.position.z); // to the door, to the letter, to the orb
-    v.turn += Math.atan2(Math.sin(want - v.turn), Math.cos(want - v.turn)) * ease(mail ? 8 : 3); v.work += ((L.sorting && !mail ? 1 : 0) - v.work) * ease(2.5);
+    v.turn += Math.atan2(Math.sin(want - v.turn), Math.cos(want - v.turn)) * ease(mail ? 8 : 3); v.work += (((L.sorting || L.busy) && !mail ? (L.sorting ? 1 : 0.6) : 0) - v.work) * ease(2.5);
     g.rotation.set(THREE.MathUtils.clamp(speed.z * 0.06, -0.2, 0.2) + (mail ? 0.16 * mail.toss : 0), v.turn + (poke < 1.2 ? (1 - (1 - poke / 1.2) ** 3) * Math.PI * 2 : 0), THREE.MathUtils.clamp(-speed.x * 0.09, -0.32, 0.32));
     part.Body.rotation.z = Math.sin(t * 0.9) * 0.04; part.Head.position.y = headAt + Math.sin(t * 1.3 + 1) * 0.018;
     const reads = Math.max(v.open, mail?.read ?? 0);
@@ -213,16 +214,18 @@ export default function Boards({ look, records, agents, live, still, hot, readin
     g.scale.setScalar(SCALE * THREE.MathUtils.smoothstep(awake.value, 0, 1)); g.updateMatrixWorld();
 
     /* A scroll drifts by, is taken, unrolled and read, rolled up again, and goes to its place on the shelf. */
-    const wanted = L.sorting && !mail && !writing; if (wanted && v.sort <= 0 && now() - v.sorted > 1.4) v.sort = 0.001;
-    if (v.sort > 0) { v.sort = Math.min(1, v.sort + step / 0.8); const read = wanted && v.sort >= 1; v.held = read ? v.held + step : v.held; v.open += ((v.sort >= 1 && (read || v.held < 1.6) ? 1 : 0) - v.open) * ease(5); if (v.sort >= 1 && !read) v.held += step; if (v.sort >= 1 && !wanted && v.held > 1.6 && v.open < 0.04) { v.sort = v.held = v.open = 0; v.sorted = now(); whoosh(0.7); } }
+    // While Merlin audits she writes a few lines in her book, takes a scroll, reads it through and sends it up to the orb, and begins again.
+    const audits = !still && L.busy && !L.sorting && !mail && !writing; v.duty += ((audits ? 1 : 0) - v.duty) * ease(3); v.u = audits || v.sort > 0 ? v.u + step : 0; if (v.u > 9.5 && v.sort <= 0) v.u = 0;
+    const scribe = v.duty * (1 - Math.min(1, v.sort * 1.5)) * THREE.MathUtils.smoothstep(v.u, 0.3, 1.1), wanted = !mail && !writing && (L.sorting || (audits && v.u > 5 && v.u < 7.6)); if (wanted && v.sort <= 0) v.up = !L.sorting; if (wanted && v.sort <= 0 && now() - v.sorted > 1.4) v.sort = 0.001;
+    if (v.sort > 0) { v.sort = Math.min(1, v.sort + step / 0.8); const read = wanted && v.sort >= 1; v.held = read ? v.held + step : v.held; v.open += ((v.sort >= 1 && (read || v.held < 1.6) ? 1 : 0) - v.open) * ease(5); if (v.sort >= 1 && !read) v.held += step; if (v.sort >= 1 && !wanted && v.held > 1.6 && v.open < 0.04) { v.sort = v.held = v.open = 0; v.sorted = now(); if (v.up) { g.localToWorld(v.a.set(0, 0.72, 0.42)); spray(v.a, { hue: "#ffd894", n: 14, speed: 0.6, wide: 1, life: 0.6, fall: 0.3 }); send(v.a, "#ffd894"); } else whoosh(0.7); } }
     const gone = now() - v.sorted, take = v.sort > 0 ? v.sort * v.sort * (3 - 2 * v.sort) : 0, both = Math.max(take, 0);
     page.group.visible = v.open > 0.02; page.set(v.open); page.group.position.set(0, 0.70 + 0.01 * Math.sin(t * 1.6), 0.40);
     for (let i = 0; i < 4; i++) { // the others keep drifting, slowly, each on a ring of its own
-      const o = part[`Scroll${i}`], a = t * (0.13 + 0.025 * i) + 5 * whirl + (i * Math.PI) / 2, r = 0.52 + 0.05 * Math.sin(t * 0.31 + i * 2) + 0.25 * whirl;
+      const o = part[`Scroll${i}`], a = t * (0.13 + 0.025 * i) + 0.5 * Math.sin(t * 0.9 + i) * v.duty + 5 * whirl + (i * Math.PI) / 2, r = 0.52 + 0.05 * Math.sin(t * 0.31 + i * 2) + 0.25 * whirl;
       o.position.set(Math.cos(a) * r, 0.38 + 0.17 * (i % 2) + Math.sin(t * 0.55 + i * 1.7) * 0.07, Math.sin(a) * r); o.rotation.set(0.18 * Math.sin(t * 0.4 + i), -a + 0.3 * Math.sin(t * 0.23 + i * 3), 0.2 + 0.15 * Math.sin(t * 0.5 + i)); o.scale.setScalar(1); o.visible = true;
       if (i) continue;
       if (take > 0) { o.position.lerp(v.b.set(0, 0.70, 0.40), take); o.rotation.set(o.rotation.x * (1 - take), o.rotation.y * (1 - take) + Math.round(o.rotation.y / Math.PI) * Math.PI * take, o.rotation.z * (1 - take) + (Math.PI / 2) * 0 * take); o.visible = v.open < 0.06; }
-      else if (gone < 1.5) { const k = Math.min(1, gone / 1.1), e = k * k * (3 - 2 * k); g.worldToLocal(v.a.copy(PLACE)); o.position.set(0, 0.70, 0.40).lerp(v.a, e); o.position.y += 0.9 * Math.sin(e * Math.PI); o.rotation.set(e * 6.28, 0, e * 1.2); o.visible = k < 1; }
+      else if (gone < 1.5) { const k = Math.min(1, gone / 1.1), e = k * k * (3 - 2 * k); g.worldToLocal(v.a.copy(v.up ? ORB : PLACE)); o.position.set(0, 0.70, 0.40).lerp(v.a, e); o.position.y += 0.9 * Math.sin(e * Math.PI); o.rotation.set(e * 6.28, 0, e * 1.2); if (v.up) o.scale.setScalar(Math.max(0.001, 1 - e * e)); o.visible = k < 1; }
       else o.scale.setScalar(THREE.MathUtils.smoothstep(gone, 1.5, 2.3)); // a new one comes into the ring
     }
     for (let i = 0; i < 4; i++) { const o = part[`Scroll${i}`], k = o.scale.x * (1 - v.mail); o.scale.setScalar(Math.max(0.001, k)); o.visible &&= k > 0.02; } // out of the way of a letter
@@ -231,6 +234,11 @@ export default function Boards({ look, records, agents, live, still, hot, readin
     if (writing && desks.get(busy!)!.clearing <= 0 && !mail && way < 0.05 && v.pos.distanceTo(v.goal) < 0.9) { panels.current.get(busy!)!.localToWorld(v.hand.copy(v.tip).multiply(v.a.set(at!.width, at!.height, 1)).setZ(0.03)); g.worldToLocal(v.hand).sub(HAND); hand.lerp(v.hand, ease(22)); }
     else hand.lerp(v.hand.set(0.33, 0.505 + Math.sin(t * 1.3) * 0.03, 0.1), ease(4));
     part.HandL.position.lerp(v.hand.set(-0.33, 0.505 + Math.sin(t * 1.1 + 2) * 0.03, 0.1), ease(4));
+    if (scribe > 0.001) { // the book is held before her, and the quill runs along its lines
+      const x = (t * 0.62) % 1, line = Math.floor(t * 0.62) % 5, run = x < 0.84 ? x / 0.84 : 1 - (x - 0.84) / 0.16, lift = x > 0.84 ? 0.02 * Math.sin(((x - 0.84) / 0.16) * Math.PI) : 0.004 * Math.max(0, Math.sin(t * 24));
+      part.HandL.position.lerp(v.hand.set(-0.05, 0.50, 0.30), scribe); v.b.set(-0.12 + 0.14 * run, 0.585 + lift, 0.335 + 0.018 * line + 0.004 * Math.sin(t * 27)).sub(HAND); hand.lerp(v.b, scribe); part.Head.rotation.x += 0.30 * scribe; part.Head.rotation.y = part.Head.rotation.y * (1 - scribe) + (0.10 * run - 0.12) * scribe;
+      if (x < 0.84 && Math.random() < step * 16) spray(g.localToWorld(v.a.copy(v.b).add(HAND)), { hue: "#8fc4ff", n: 1, speed: 0.22, wide: 0.8, life: 0.7, size: 0.006, fall: 0.2 });
+    }
     for (const [h, side] of [[part.HandL, -1], [part.HandR, 1]] as const) {
       h.rotation.set(0, 0, 0);
       if (both > 0) { h.position.lerp(v.hand.set(side * 0.165, 0.70 + (side * 0.005), 0.33), both); h.rotation.set(-0.5 * both, -side * 0.5 * both, side * 0.9 * both); }

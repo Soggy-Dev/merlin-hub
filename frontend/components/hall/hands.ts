@@ -93,6 +93,13 @@ export function gripOf(h: Hand, radius: number): Grip {
 }
 /** Where the end of a finger is now, in the world. 0 is the index finger, the last one the thumb. The bones have to be up to date. */
 export function tipOf(h: Hand, finger: number, out: THREE.Vector3) { const c = h.chains[finger], n = c.length; return h.bones.find((b) => b.finger === finger && b.joint === n - 2)!.bone.localToWorld(out.subVectors(c[n - 1], c[n - 2])); }
+const pinches = new WeakMap<Hand, Map<string, Grip>>();
+/** Where thumb and first finger meet when the fingers are bent like this, in the hand's own space. Worked out once. */
+export function pinchOf(h: Hand, bends: number[]): Grip {
+  let mine = pinches.get(h); if (!mine) pinches.set(h, (mine = new Map())); const key = bends.join(), known = mine.get(key); if (known) return known;
+  const had = h.bend.slice(), wrap = h.wrap, a = new THREE.Vector3(), b = new THREE.Vector3(); h.wrap = 0; h.bend.set(bends.slice(0, h.bend.length)); flex(h); h.root.updateWorldMatrix(true, true); tipOf(h, 0, a); tipOf(h, h.chains.length - 1, b);
+  const at = h.root.worldToLocal(a.lerp(b, 0.5)).clone(); h.bend.set(had); h.wrap = wrap; flex(h); const made = { bend: bends, at }; mine.set(key, made); return made;
+}
 export const grip = (h: Hand | null | undefined, k: number, soft = 1) => { if (h) for (let i = 0; i < h.bend.length; i++) h.bend[i] += (k - h.bend[i]) * soft; };
 
 /* ---------- arms that reach ---------- */

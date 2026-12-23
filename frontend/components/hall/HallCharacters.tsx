@@ -11,6 +11,7 @@ import { apply, armsOf, chance, hold, JOBS, moveOf, MOVES, PARTS, pastime, pose,
 import { articulate } from "./hands";
 import { fly, flutter, screen } from "./Astronaut";
 import { WING } from "./mail";
+import { dutyOf, LATE } from "./duty";
 import { propOf } from "./Props";
 import { awakeOf, fireMean, mirrors, placeTag, SEATS, withDraco } from "./stage";
 import { HALL, ORB } from "./view";
@@ -36,12 +37,12 @@ function Member({ place, places, index, hot, still, live, onHover, onPick }: { p
   const who = place.who;
   const gltf = useLoader(GLTFLoader, who.look.url, withDraco);
   const { size, camera } = useThree(), awake = awakeOf(who.id), played = useRef({ at: -99, step: 0 });
-  const own = useRef({ missed: -1, poked: -99, left: { x: 1, v: 0 }, yaw: { x: 0, v: 0 }, pitch: { x: 0, v: 0 }, hot: { x: 0, v: 0 }, job: { x: 0, v: 0 } });
+  const own = useRef({ missed: -1, poked: -99, asked: -99, left: { x: 1, v: 0 }, yaw: { x: 0, v: 0 }, pitch: { x: 0, v: 0 }, hot: { x: 0, v: 0 }, job: { x: 0, v: 0 }, duty: { x: 0, v: 0 }, on: false, u: 0, since: -1, over: 0, used: true });
   const state = useRef({ hot: 0, work: 0, job: 0, look: new THREE.Vector2(), yaw: 0, pitch: 0 });
   const tmp = useMemo(() => new THREE.Vector3(), []);
   const angle = THREE.MathUtils.degToRad(place.degrees), side = angle > 0 ? -1 : 1; // the hand on the far side from the viewer is the one raised, so it never crosses the face
 
-  const { root, rig, mats, rest, arms, prop, does } = useMemo(() => {
+  const { root, rig, mats, rest, arms, prop, does, duty } = useMemo(() => {
     const root = gltf.scene.clone(true); // several agents may share a model
     const own = new Map<THREE.Material, THREE.Material>();
     root.traverse((o) => {
@@ -85,7 +86,8 @@ function Member({ place, places, index, hot, still, live, onHover, onPick }: { p
     const rest = new Map(Object.values(rig).filter(Boolean).map((o) => [o!, o!.position.clone()]));
     const does = moveOf(who.look.move, rig), prop = who.chair === undefined ? null : propOf(does);
     const both = armsOf(rig, rest, left, right); if (both) both.seed = place.degrees;
-    return { root, rig, mats, rest, arms: both, prop, does };
+    const duty = who.chair === undefined ? null : dutyOf(does, rig, both, { L: left, R: right }, who.color);
+    return { root, rig, mats, rest, arms: both, prop, does, duty };
   }, [gltf, who, side, awake, place.degrees]);
 
   useFrame((s, dt) => {
@@ -94,7 +96,14 @@ function Member({ place, places, index, hot, still, live, onHover, onPick }: { p
     st.work += ((working ? 1 : 0) - st.work) * (still ? 1 : 1 - Math.exp(-dt * 4));
     st.hot = still ? (hot ? 1 : 0) : THREE.MathUtils.clamp(spring(o.hot, hot ? 1 : 0, dt, 9), 0, 1);
     const asked = live.current.poke[who.id] ?? -99;
-    if (asked !== o.poked && now() - o.poked > MOVES[does].seconds) o.poked = asked; // clicked again while still at it: they finish first
+    const L = live.current, clicked = asked !== o.asked && now() - o.poked > MOVES[does].seconds; // clicked again while still at it: they finish first
+    if (clicked && o.duty.x < 0.03) { o.asked = asked; o.poked = o.duty.v ? now() : asked; } // busy with an audit: the tools are put down first
+    // While Merlin audits, everyone works. They begin one after the other, and when it is over they finish what is in their hands.
+    if (!L.busy) o.since = -1; else if (o.since < 0) o.since = now();
+    const called = !still && !!duty && L.busy && now() - o.since > LATE[index % LATE.length];
+    if (called) { o.on = true; o.over = 0; } else if (o.on) { o.over += dt; if (!duty || still || o.over > 4 || Math.floor((o.u + dt) / duty.beat) !== Math.floor(o.u / duty.beat)) o.on = false; }
+    const away = clicked || now() - o.poked < MOVES[does].seconds || L.wing?.who === who.id, k = still || !duty ? 0 : THREE.MathUtils.clamp(spring(o.duty, o.on && !away ? 1 : 0, dt, away ? 11 : duty.pace), 0, 1);
+    if (k < 0.002 && !(o.on && !away)) { o.u = 0; o.duty.x = o.duty.v = 0; } else o.u += Math.min(dt, 0.05);
     const lightUp = fireMean(), poke = still ? 99 : now() - o.poked;
     for (const { m, glow, power } of mats) {
       m.envMapIntensity = 2.1 * lightUp;
@@ -112,8 +121,9 @@ function Member({ place, places, index, hot, still, live, onHover, onPick }: { p
       tmp.set(place.radius * Math.sin(angle), 1.5, -HALL.tableDistance - place.radius * Math.cos(angle));
       tmp.subVectors(to, tmp).applyAxisAngle(UP, angle);
       const pace = seen ? 9 : 4.6; // a head sets off gently, turns, and settles
+      if (duty && o.on && !away && !seen && chance(Math.floor(t / 3.1) * 5.3 + index) > 0.22) tmp.set(duty.eyes[0], duty.eyes[1] - 1.5, duty.eyes[2]); // at the work, with a look up now and then
       let goal = Math.atan2(tmp.x, tmp.z);
-      if (!seen) { // at rest nobody turns their face away from the viewer altogether
+      if (!seen && !(o.on && !away)) { // at rest nobody turns their face away from the viewer altogether
         tmp3.set(place.radius * Math.sin(angle), 1.5, -HALL.tableDistance - place.radius * Math.cos(angle));
         tmp3.subVectors(s.camera.position, tmp3).applyAxisAngle(UP, angle);
         const you = Math.atan2(tmp3.x, tmp3.z);
@@ -125,18 +135,19 @@ function Member({ place, places, index, hot, still, live, onHover, onPick }: { p
     // Their job while an entry of theirs is on the table, and now and then without one; in between, a small thing or nothing.
     const wing = still ? null : live.current.wing?.who === who.id ? live.current.wing : null, idle = still ? null : pastime(does, index, s.clock.elapsedTime);
     // The mouse disturbs nobody. A click, a letter or something to look at does: what they were doing dies away, and they take up something new later instead of jumping back into the middle of it.
-    if (idle && (wing || poke < Math.max(5, MOVES[does].seconds + 0.6) || live.current.gaze)) o.missed = idle.n;
+    if (idle && (wing || poke < Math.max(5, MOVES[does].seconds + 0.6) || live.current.gaze || o.on || k > 0)) o.missed = idle.n;
     const free = idle && idle.n !== o.missed ? 1 : 0, g = still ? 0 : THREE.MathUtils.clamp(spring(o.left, free, dt, free ? 12 : 8), 0, 1);
-    const job = still ? st.work : wing ? 0 : Math.max(st.work, (idle?.job ?? 0) * g); st.job = still ? job : THREE.MathUtils.clamp(spring(o.job, job, dt, 11), 0, 1);
+    const job = still ? st.work : wing || o.on || k > 0 ? 0 : Math.max(st.work, (idle?.job ?? 0) * g); st.job = still ? job : THREE.MathUtils.clamp(spring(o.job, job, dt, 11), 0, 1);
     const act: Act = { rig, rest, root, mats, arms, t, dt: still ? 0 : dt, g };
     if (rig.Flag) flutter.value = t;
-    if (prop) { prop.group.visible = true; prop.tick(st.job, poke, s.clock.elapsedTime); prop.group.visible &&= awake.value > 0.6; }
+    if (prop) { prop.group.visible = true; prop.tick(Math.max(st.job, k), poke, s.clock.elapsedTime); prop.group.visible &&= awake.value > 0.6; }
     if (arms) settle(arms, t);
     for (const o of [rig.Scythe, rig.Staff, rig.Flag]) if (o) { o.position.copy(rest.get(o)!); o.quaternion.identity(); }
     if (rig.Chest) {
-      pose(act, st, now() - (live.current.thanks[who.id] ?? -99), still, side);
+      pose(act, k > 0 ? { ...st, work: Math.max(st.work, 0.3 * k) } : st, now() - (live.current.thanks[who.id] ?? -99), still, side);
       if (st.job > 0.002) JOBS[does](act, st.job, s.clock.elapsedTime);
       if (idle?.idle && g > 0.001) idle.idle(act, idle.u, t);
+      if (duty) { duty.group.visible = k > 0; if (k > 0) duty.act(act, k, o.u, s.clock.elapsedTime); else if (o.used) duty.act({ ...act, dt: 0 }, 0, 0, 0); o.used = k > 0; }
       if (wing && wing.t < WING.end) receive(act, wing.t);
       perform(act, poke); if (arms) apply(arms, act); placeLabel(); return;
     }
@@ -167,6 +178,7 @@ function Member({ place, places, index, hot, still, live, onHover, onPick }: { p
     }
     if (st.job > 0.002) JOBS[does](act, st.job, s.clock.elapsedTime);
     if (idle?.idle && g > 0.001) idle.idle(act, idle.u, t);
+    if (duty) { if (k > 0) duty.act(act, k, o.u, s.clock.elapsedTime); else if (o.used !== false) duty.act({ ...act, dt: 0 }, 0, 0, 0); o.used = k > 0; }
     perform(act, poke);
     placeLabel();
   });
@@ -203,6 +215,7 @@ function Member({ place, places, index, hot, still, live, onHover, onPick }: { p
     >
       <primitive object={root} />
       {prop && <primitive object={prop.group} />}
+      {duty && <primitive object={duty.group} />}
     </group>
   );
 }

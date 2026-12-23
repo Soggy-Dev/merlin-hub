@@ -109,7 +109,7 @@ const book: Make = () => {
 const anvil: Make = () => {
   const iron = stuff("#2b2d31", 0.42, 0.85, 1.7), oak = stuff("#4a2e18", 0.75), hot = new THREE.MeshStandardMaterial({ color: "#3a1408", emissive: "#ff5a14", roughness: 0.6 }); mirrors(hot, 0.2);
   const horn = new THREE.ConeGeometry(0.043, 0.15, 24).rotateX(Math.PI / 2).scale(1, 0.8, 1).translate(0, 0.856, 0.235 + 0.30);
-  const o = group(new THREE.Mesh(join([box(0.095, 0.055, 0.21, 0, 0.862, 0.36), box(0.055, 0.075, 0.12, 0, 0.80, 0.36), box(0.13, 0.03, 0.19, 0, 0.752, 0.36), horn]), iron), new THREE.Mesh(join([pole(0.125, 0.115, 0.735, 0, 0.3675, 0.36, 28)]), oak), new THREE.Mesh(join([pole(0.129, 0.122, 0.03, 0, 0.62, 0.36, 28), pole(0.132, 0.128, 0.03, 0, 0.14, 0.36, 28)]), iron), new THREE.Mesh(box(0.028, 0.018, 0.17, 0, 0.898, 0.35), hot));
+  const o = group(new THREE.Mesh(join([box(0.095, 0.055, 0.21, 0, 0.862, 0.36), box(0.055, 0.075, 0.12, 0, 0.80, 0.36), box(0.13, 0.03, 0.19, 0, 0.752, 0.36), horn]), iron), new THREE.Mesh(join([pole(0.125, 0.115, 0.735, 0, 0.3675, 0.36, 28)]), oak), new THREE.Mesh(join([pole(0.129, 0.122, 0.03, 0, 0.62, 0.36, 28), pole(0.132, 0.128, 0.03, 0, 0.14, 0.36, 28)]), iron), new THREE.Mesh(box(0.028, 0.018, 0.17, 0, 0.898, 0.385), hot));
   o.position.set(0.615, 0, 0);
   return { group: o, tick(job, poke, t) { const hit = Math.max(job * blows(t % BLOW, [0.55], 1)[1], poke < 2.4 ? blows(poke, [0.5, 1, 1.6], 1)[1] : 0); hot.emissiveIntensity = (0.35 + 1.1 * job + (poke < 2.4 ? 1 : 0) + 3.2 * hit) * fireMean(); warm([iron, oak]); } };
 };

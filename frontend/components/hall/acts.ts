@@ -90,9 +90,9 @@ const GIRTH = { Scythe: 0.0262, Staff: 0.0200, Flag: 0.0160 }, HELD: V3 = [0.6, 
 function wield(a: Act, name: keyof typeof GIRTH, k: number, up = 0, spin = 0) {
   const o = a.rig[name]; if (!o || !a.arms || k <= 0) return;
   let ends = poles.get(o); if (!ends) { const e = o.userData.pole ? (JSON.parse(o.userData.pole) as V3[]).map((v) => new THREE.Vector3(...v)) : [new THREE.Vector3(), new THREE.Vector3(0, 1, 0)]; poles.set(o, (ends = [e[0], e[1]])); }
-  const at = a.rest.get(o)!, right = at.x > 0, m = right ? 1 : -1, s = a.arms[right ? "R" : "L"], go = ease(k / 0.62);
+  const at = o.position.clone(), was = o.quaternion.clone(), right = a.rest.get(o)!.x > 0, m = right ? 1 : -1, s = a.arms[right ? "R" : "L"], go = ease(k / 0.62);
   q.setFromUnitVectors(d.subVectors(ends[1], ends[0]).normalize(), UP); q2.setFromAxisAngle(UP, spin).multiply(q);
-  o.position.lerpVectors(at, p.set(m * HELD[0], up, HELD[2]), go); o.position.x += m * 0.16 * Math.sin(Math.PI * go); o.quaternion.slerpQuaternions(FLAT, q2, go);
+  o.position.lerpVectors(at, p.set(m * HELD[0], up, HELD[2]), go); o.position.x += m * 0.16 * Math.sin(Math.PI * go); o.quaternion.slerpQuaternions(was, q2, go);
   if (!s.hand) return;
   // The wrist goes wherever it must for the pole to run through the closed fingers.
   const grip = gripOf(s.hand, GIRTH[name]), on = ease((k - 0.5) / 0.28), come = ease(k / 0.5);
@@ -131,7 +131,7 @@ export const JOBS: Record<string, (a: Act, k: number, t: number) => void> = {
     toEar(a.arms, k, 0.006); drum(a.arms, "L", k * 0.8, t);
   },
   hops: (a, k, t) => { const u = t % PAGE; a.rig.Body!.rotation.x += 0.13 * k; if (a.rig.Eyes) a.rig.Eyes.position.x += 0.03 * k * Math.sin(((t % 2.6) / 2.6) * Math.PI * 2); a.rig.ArmR!.rotation.x -= 0.5 * k * arc(u, 0, 0.9); a.rig.ArmR!.rotation.y += 0.5 * k * arc(u, 0.1, 0.9); },
-  hammer: (a, k, t) => { const [up, hit] = blows(t % BLOW, [0.55], 1.0); a.rig.ArmR!.rotation.x += k * (1.62 - 1.25 * up); a.rig.Body!.rotation.x += k * (0.10 - 0.08 * up + 0.05 * hit); if (a.rig.Eyes) a.rig.Eyes.position.y -= 0.02 * k; },
+  hammer: (a, k, t) => { const [up, hit] = blows(t % BLOW, [0.55], 1.0); a.rig.ArmR!.rotation.x += k * (1.2 - 1.25 * up); a.rig.Body!.rotation.y *= 1 - k; a.rig.Body!.rotation.x += k * (0.10 - 0.08 * up + 0.05 * hit); if (a.rig.Eyes) a.rig.Eyes.position.y -= 0.02 * k; },
   nod: (a, k, t) => { if (a.rig.Head) { a.rig.Head.rotation.x += 0.10 * k + 0.07 * k * Math.max(0, Math.sin(t * 2.3)); a.rig.Head.rotation.z += 0.05 * k * Math.sin(t * 0.9); } },
 };
 export const GLASS = 7.5, PAGE = 3.4, BLOW = 1.25;
@@ -193,7 +193,7 @@ export const MOVES: Record<string, Mover> = {
     for (const [o, k] of [[rig.ArmL!, -1], [rig.ArmR!, 1]] as const) o.rotation.z += k * (1.0 * arc(t, 0.05, 1.3) + 0.25 * arc(t, 0, 1.9) * Math.sin(t * 22)); } },
   // Three blows on the anvil, the last the hardest.
   hammer: { needs: ["Body", "ArmL", "ArmR"], seconds: 2.4, wide: 0.7, cues: [[0.5, clink, SPARKS()], [1.0, clink, SPARKS()], [1.6, () => { clink(); thump(); }, SPARKS()]], move: ({ rig, rest }, t) => {
-    const [up, hit] = blows(t, [0.5, 1.0, 1.6], 1.15), k = hold(t, 0, 0.22, 1.9, 2.4); rig.ArmR!.rotation.x += k * (1.62 - 1.35 * up); rig.Body!.rotation.x += k * (0.10 - 0.12 * up + 0.08 * hit); rig.Body!.position.y = rest.get(rig.Body!)!.y - 0.02 * hit; rig.ArmL!.rotation.z -= 0.25 * up; } },
+    const [up, hit] = blows(t, [0.5, 1.0, 1.6], 1.15), k = hold(t, 0, 0.22, 1.9, 2.4); rig.ArmR!.rotation.x += k * (1.17 - 1.35 * up); rig.Body!.rotation.y *= 1 - k; rig.Body!.rotation.x += k * (0.10 - 0.12 * up + 0.08 * hit); rig.Body!.position.y = rest.get(rig.Body!)!.y - 0.02 * hit; rig.ArmL!.rotation.z -= 0.25 * up; } },
   // The staff comes to hand, is raised, and its star flares.
   staff: { needs: ["Staff", "ArmR", "ForeR", "HandR", "Head"], seconds: 3.5, wide: 1.1, cues: [[0.5, shimmer], [1.5, chime, [0.6, 2.42, 0.36]]], move: (a, t) => {
     const up = ease((t - 0.8) / 0.6) * (1 - ease((t - 2.15) / 0.45)); wield(a, "Staff", hold(t, 0, 0.8, 2.7, 3.5), 0.24 * up, ease((t - 0.85) / 1.4) * Math.PI * 2);
