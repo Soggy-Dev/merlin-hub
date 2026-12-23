@@ -195,7 +195,8 @@ def amounts(private, now: Optional[float] = None) -> str:
     out = ["These are the practice accounts." if private.bank.env == "sandbox" else "", f"Your net worth is {usd(m['worth']['net'])}.", f"Yesterday {usd(y['money_in'])} came in and you spent {usd(y['net_spent'])}."]
     due = [b for b in m["bills"] if b["day"] and date.fromisoformat(b["day"]) <= today + timedelta(days=7) and b["amount"]]
     out += [f"{b['name']} is due {named(date.fromisoformat(b['day']), today)}: {usd(b['amount'])}." for b in due[:3]]
-    h = stocks.holdings(shelf, private.prices)
-    if h["rows"]:
-        out.append("The value of your holdings is not available." if h["total"] is None else f"Your holdings are worth {usd(h['total'])}" + (f", {'up' if h['today'] >= 0 else 'down'} {usd(abs(h['today']))} on the last trading day." if h["today"] is not None else "."))
+    for id_, part in stocks.parts(shelf).items():
+        h, what = stocks.holdings(shelf, private.prices, part["accounts"]), "holdings" if id_ == "regular" else f"{part['name']} holdings"
+        if h["rows"]:
+            out.append(f"The value of your {what} is not available." if h["total"] is None else f"Your {what} are worth {usd(h['total'])}" + (f", {'up' if h['today'] >= 0 else 'down'} {usd(abs(h['today']))} on the last trading day." if h["today"] is not None else "."))
     return " ".join(x for x in out if x)

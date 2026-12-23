@@ -52,6 +52,14 @@ def text(amount: Any) -> Optional[str]:
     return None if amount is None else format(Decimal(str(amount)), "f")
 
 
+RETIREMENT = {"roth", "ira", "roth 401k", "401k", "401a", "403b", "457b", "sep ira", "simple ira", "sarsep", "keogh", "pension", "profit sharing plan", "thrift savings plan", "retirement"}
+
+
+def retired(account: Dict[str, Any]) -> bool:
+    """Money for later. It counts in net worth, but is kept apart from regular investing."""
+    return (account.get("subtype") or "").lower() in RETIREMENT
+
+
 def merchant_key(name: str) -> str:
     """The same shop under the same name: without shop numbers, cities' digits and payment prefixes."""
     s = re.sub(r"^(sq|tst|py|pp|sp|paypal)\s*\*\s*", "", (name or "").lower())

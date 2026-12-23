@@ -22,7 +22,7 @@ export function Overview({ data }: { data: Money }) {
       <Missing lines={data.missing} />
       <dl className={css.tiles}>
         <Tile name="Net worth" note={data.worth.left_out.length ? `Without ${data.worth.left_out.join(", ")}` : "Everything that is connected"}>{say(data.worth.net)}</Tile>
-        <Tile name="You have">{say(data.worth.have)}</Tile><Tile name="You owe">{say(owe.length && owe.every((a) => a.current == null) ? null : data.worth.owe)}</Tile>
+        <Tile name="You have">{say(data.worth.have)}</Tile>{data.worth.retirement && <Tile name={data.worth.retirement.name} note="part of your net worth, apart from regular investing">{say(data.worth.retirement.amount)}</Tile>}<Tile name="You owe">{say(owe.length && owe.every((a) => a.current == null) ? null : data.worth.owe)}</Tile>
         <Tile name="Subscriptions" note="a month, from what repeats">{say(data.subscriptions_monthly)}</Tile>
       </dl>
       <div className={css.two}>

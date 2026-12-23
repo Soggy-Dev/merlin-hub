@@ -182,6 +182,35 @@ class Past(Case):
         r = stocks.realized(self.money, self.p)
         self.assertEqual((r["sold"][0]["cost"], r["gain"], r["unknown"]), (20000, 25000, 0))
 
+    def test_what_was_bought_in_the_morning_can_be_sold_that_day(self):
+        d = weekdays(3)
+        self.paper("AAA")
+        self.trade(1, d[0], "AAA", "sell", -5, -6000)  # the broker lists the sale first
+        self.trade(2, d[0], "AAA", "buy", 5, 5000)
+        r = stocks.realized(self.money, self.p)
+        self.assertEqual((r["gain"], r["unknown"]), (1000, 0))
+
+    def test_the_roth_is_kept_apart(self):
+        d = weekdays(4)
+        with self.money.open() as db:
+            db.execute("INSERT INTO accounts (id,item,name,type,subtype,current,available,currency,at,live) VALUES ('r','i','Roth','investment','roth',4000,0,'USD',0,1)")
+            db.execute("INSERT INTO papers VALUES ('BBB','BBB','Demo BBB','equity','20','','USD',0,'')")
+            db.execute("INSERT INTO held VALUES ('r','BBB','2',3000,'20','2026-01-02',4000)")
+            db.execute("INSERT INTO trades VALUES ('b1','r','BBB',?,'','2',3000,NULL,0,'buy','buy','USD')", (d[0],))
+            db.execute("INSERT INTO trades VALUES ('b2','r',NULL,?,'','0',-55,NULL,0,'cash','dividend','USD')", (d[1],))
+        self.paper("AAA", shares="10", cost=8000, value=10000, price="10")
+        self.trade(1, d[0], "AAA", "buy", 10, 8000)
+        self.closes("AAA", [(x, 10.0) for x in d])
+        self.closes("BBB", [(d[0], 10.0), (d[1], 10.0), (d[2], 10.0), (d[3], 20.0)])
+        a, b = (stocks.overview(self.money, self.p, stocks.ALERTS, k) for k in ("regular", "retirement"))
+        self.assertEqual([x["name"] for x in a["parts"]], ["Regular investing", "Roth IRA"])
+        self.assertEqual(((a["total"], a["gain"], len(a["trades"]), a["dividends"]["total"]), (b["total"], b["gain"], len(b["trades"]), b["dividends"]["total"])), ((10000, 2000, 1, 0), (4000, 1000, 2, 55)))
+        self.assertEqual(([c["holdings"] for c in b["checks"]], [r["share"] for r in b["rows"]]), ([4000], [100]))
+        change = {k: stocks.performance(self.money, self.p, "all", v["accounts"])["change"] for k, v in stocks.parts(self.money).items()}
+        self.assertAlmostEqual(change["regular"], 0)
+        self.assertAlmostEqual(change["retirement"], 100)
+        self.assertEqual({x["text"] for x in a["alerts"] if x["kind"].startswith("weight")}, {"AAA is 100% of your regular investing.", "BBB is 100% of your Roth IRA."})
+
     def test_unknown_cost_is_said_not_guessed(self):
         d = weekdays(5)
         self.paper("AAA", shares="4", value=100)

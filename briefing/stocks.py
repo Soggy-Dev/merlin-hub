@@ -14,6 +14,7 @@ from decimal import Decimal
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo
 
+from .bank import retired
 from .net import Reader
 from .vault import Shelf
 
@@ -273,11 +274,27 @@ def trend(p: Prices, symbol: str, span: str) -> Dict[str, Any]:
 KINDS = {"cryptocurrency": "crypto", "derivative": "options", "cash": "cash", "equity": "stock", "etf": "fund", "mutual fund": "fund", "fixed income": "bond"}
 
 
-def holdings(money: Shelf, p: Prices) -> Dict[str, Any]:
+def parts(money: Shelf) -> Dict[str, Dict[str, Any]]:
+    """Regular investing, and retirement accounts apart from it: other rules and another time."""
+    out: Dict[str, Dict[str, Any]] = {"regular": {"name": "Regular investing", "accounts": set()}, "retirement": {"name": "Retirement", "accounts": set()}}
+    kinds = set()
+    for a in money.all("SELECT id, type, subtype FROM accounts"):
+        if a["type"] in ("investment", "brokerage"):
+            out["retirement" if retired(a) else "regular"]["accounts"].add(a["id"])
+            kinds |= {a["subtype"]} if retired(a) else set()
+    out["retirement"]["name"] = "Roth IRA" if kinds == {"roth"} else "Retirement"
+    return {k: v for k, v in out.items() if v["accounts"]}
+
+
+def _of(rows: List[Dict[str, Any]], who: Optional[set]) -> List[Dict[str, Any]]:
+    return rows if who is None else [r for r in rows if r["account"] in who]
+
+
+def holdings(money: Shelf, p: Prices, who: Optional[set] = None) -> Dict[str, Any]:
     """Every line the broker shares. A live price is used where there is one; otherwise the broker's own, with its day."""
     mine = {a["id"]: a for a in money.all("SELECT a.*, i.bank FROM accounts a JOIN items i ON i.id=a.item")}
     rows, notes, by, unvalued = [], [], defaultdict(int), set()
-    for h in money.all("SELECT h.*, q.symbol, q.name, q.type, q.currency, q.cash, q.contract FROM held h JOIN papers q ON q.id=h.paper"):
+    for h in _of(money.all("SELECT h.*, q.symbol, q.name, q.type, q.currency, q.cash, q.contract FROM held h JOIN papers q ON q.id=h.paper"), who):
         kind, symbol, shares = KINDS.get(h["type"], h["type"]), h["symbol"], Decimal(h["shares"]) if h["shares"] else None
         if h["value"] is not None and h["currency"] in ("USD", ""):
             by[h["account"]] += h["value"]
@@ -307,7 +324,7 @@ def holdings(money: Shelf, p: Prices) -> Dict[str, Any]:
         r["share"] = r["value"] / total * 100 if total and r["value"] is not None and r["currency"] in ("USD", "") else None
     checks = []
     for i, a in mine.items():
-        if a["type"] not in ("investment", "brokerage") or a["gone"]:
+        if a["type"] not in ("investment", "brokerage") or a["gone"] or who is not None and i not in who:
             continue
         said, sum_ = a["current"], by.get(i, None if i in unvalued else 0)
         name, gap = f"{a['bank']} {a['name']}", None if None in (said, sum_) else said - sum_
@@ -320,7 +337,7 @@ def holdings(money: Shelf, p: Prices) -> Dict[str, Any]:
             notes.append(f"{name}: the holdings I was given don’t add up to the broker’s total. " + ("The difference matches the cash in the account." if cash else "Crypto, options or cash may not be shared."))
         kinds = {r["kind"] for r in rows if r["account"] == name}
         absent = [n for n in ("crypto", "options") if n not in kinds]
-        if absent:
+        if absent and (a["current"] != 0 or kinds) and not (a["subtype"] == "crypto exchange" and "crypto" in kinds):
             notes.append(f"{name}: no {' or '.join(absent)} came through. If you have any, look in the broker’s own app.")
     known = [r for r in rows if r["gain"] is not None]
     today = [r for r in rows if r["today"] is not None]
@@ -329,8 +346,8 @@ def holdings(money: Shelf, p: Prices) -> Dict[str, Any]:
             "today_known": len(today), "checks": checks, "notes": list(dict.fromkeys(notes))}
 
 
-def trades(money: Shelf, p: Prices) -> List[Dict[str, Any]]:
-    return money.all("SELECT t.*, q.symbol, q.type AS paper_type, q.name AS paper_name FROM trades t LEFT JOIN papers q ON q.id=t.paper ORDER BY t.day, t.id")
+def trades(money: Shelf, p: Prices, who: Optional[set] = None) -> List[Dict[str, Any]]:
+    return _of(money.all("SELECT t.*, q.symbol, q.type AS paper_type, q.name AS paper_name FROM trades t LEFT JOIN papers q ON q.id=t.paper ORDER BY t.day, t.id"), who)
 
 
 SHIFTS = ("buy", "sell", "transfer", "cancel")
@@ -345,18 +362,19 @@ def _moves(t: Dict[str, Any], splits) -> Decimal:
     return n * grown(splits, t["day"])
 
 
-def realized(money: Shelf, p: Prices) -> Dict[str, Any]:
+def realized(money: Shelf, p: Prices, who: Optional[set] = None) -> Dict[str, Any]:
     """Gains on what was sold, oldest shares first. Shares bought before the history starts have no known cost, and that is said instead of guessed."""
     now: Dict[str, Decimal] = defaultdict(Decimal)
     for h in money.all("SELECT account, paper, shares FROM held"):
         now[(h["account"], h["paper"])] += Decimal(h["shares"] or "0")
     by: Dict[Any, List[Dict[str, Any]]] = defaultdict(list)
-    for t in trades(money, p):
+    for t in trades(money, p, who):
         if t["paper"]:
             by[(t["account"], t["paper"])].append(t)
     sold = []
     for key, ts in by.items():
         splits = p.splits(ts[0]["symbol"] or "")
+        ts.sort(key=lambda t: (t["day"], _moves(t, splits) < 0))  # the broker gives no time: what was bought that day can be sold that day
         moves = [_moves(t, splits) for t in ts]
         before = now.get(key, Decimal(0)) - sum(moves)
         lots: List[List[Any]] = [[before, None]] if before > Decimal("0.0001") else []
@@ -382,23 +400,23 @@ def realized(money: Shelf, p: Prices) -> Dict[str, Any]:
     return {"sold": sorted(sold, key=lambda s: s["day"], reverse=True), "gain": sum(s["gain"] for s in known) if known or not sold else None, "unknown": len(sold) - len(known)}
 
 
-def dividends(money: Shelf) -> Dict[str, Any]:
-    rows = money.all("SELECT t.day, t.amount, t.name, t.currency, q.symbol FROM trades t LEFT JOIN papers q ON q.id=t.paper WHERE t.subtype IN ('dividend','qualified dividend','non-qualified dividend') ORDER BY t.day DESC")
+def dividends(money: Shelf, who: Optional[set] = None) -> Dict[str, Any]:
+    rows = _of(money.all("SELECT t.account, t.day, t.amount, t.name, t.currency, q.symbol FROM trades t LEFT JOIN papers q ON q.id=t.paper WHERE t.subtype IN ('dividend','qualified dividend','non-qualified dividend') ORDER BY t.day DESC"), who)
     rows = [{**r, "amount": -r["amount"]} for r in rows if r["currency"] in ("USD", "", None)]
     year = (date.today() - timedelta(days=365)).isoformat()
     return {"rows": rows, "total": sum(r["amount"] for r in rows), "year": sum(r["amount"] for r in rows if r["day"] > year)}
 
 
-def performance(money: Shelf, p: Prices, span: str) -> Dict[str, Any]:
+def performance(money: Shelf, p: Prices, span: str, who: Optional[set] = None) -> Dict[str, Any]:
     """How the shares themselves did. Each day compares yesterday's shares at yesterday's and today's price, so money put in or taken out is never a gain."""
     now: Dict[str, Decimal] = defaultdict(Decimal)
     left_out, changes = set(), defaultdict(list)
-    for h in money.all("SELECT h.shares, h.value, q.symbol, q.type, q.name FROM held h JOIN papers q ON q.id=h.paper"):
+    for h in _of(money.all("SELECT h.account, h.shares, h.value, q.symbol, q.type, q.name FROM held h JOIN papers q ON q.id=h.paper"), who):
         if KINDS.get(h["type"]) in ("stock", "fund") and SYMBOL.fullmatch(h["symbol"] or ""):
             now[h["symbol"]] += Decimal(h["shares"] or "0")
         elif KINDS.get(h["type"]) != "cash":
             left_out.add(h["name"])
-    all_, splits = trades(money, p), {}
+    all_, splits = trades(money, p, who), {}
     for t in all_:
         s = t["symbol"] or ""
         if KINDS.get(t["paper_type"]) in ("stock", "fund") and SYMBOL.fullmatch(s):
@@ -462,9 +480,9 @@ def symbols(money: Shelf, p: Prices) -> List[str]:
     return [s for s in dict.fromkeys([*held, *watch, *old]) if SYMBOL.fullmatch(s or "")][:150]
 
 
-def alerts(money: Shelf, p: Prices, rules: Dict[str, Any], own: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
+def alerts(money: Shelf, p: Prices, rules: Dict[str, Any]) -> List[Dict[str, Any]]:
     """Facts that crossed a line the owner drew. Each is told once a day."""
-    own = own or holdings(money, p)
+    own = holdings(money, p)
     today, out = ny().date().isoformat(), []
     watch = [r["symbol"] for r in p.shelf.all("SELECT symbol FROM watch")]
     for s in dict.fromkeys([*(r["symbol"] for r in own["rows"] if r["live"]), *watch]):
@@ -484,13 +502,15 @@ def alerts(money: Shelf, p: Prices, rules: Dict[str, Any], own: Optional[Dict[st
         e = p.shelf.one("SELECT * FROM earnings WHERE symbol=?", s)
         if e and rules["earnings"] and today <= e["day"] <= (date.fromisoformat(today) + timedelta(days=rules["earnings"])).isoformat():
             out.append((s, "earnings", f"{s} reports earnings on {date.fromisoformat(e['day']):%A, %B} {date.fromisoformat(e['day']).day}{ {'bmo': ', before the market opens', 'amc': ', after it closes'}.get(e['hour'], '')}."))
-    weigh: Dict[str, float] = defaultdict(float)
-    for r in own["rows"]:
-        if r["kind"] != "cash" and r["share"]:
-            weigh[r["symbol"] or r["name"]] += r["share"]
-    for s, w in weigh.items():
-        if rules["weight"] and w > rules["weight"]:
-            out.append((s, "weight", f"{s} is {w:.0f}% of your portfolio."))
+    split = parts(money)
+    for id_, part in split.items():  # each is weighed on its own
+        weigh: Dict[str, float] = defaultdict(float)
+        for r in holdings(money, p, part["accounts"])["rows"]:
+            if r["kind"] != "cash" and r["share"]:
+                weigh[r["symbol"] or r["name"]] += r["share"]
+        for s, w in weigh.items():
+            if rules["weight"] and w > rules["weight"]:
+                out.append((s, "weight" if id_ == "regular" else "weight later", f"{s} is {w:.0f}% of your {'portfolio' if len(split) == 1 else part['name'] if id_ == 'retirement' else 'regular investing'}."))
     with p.shelf.open() as db:
         db.execute("DELETE FROM alerts WHERE day<?", ((date.fromisoformat(today) - timedelta(days=30)).isoformat(),))
         for s, kind, text in out:
@@ -521,8 +541,11 @@ def missing(p: Prices, names: List[str]) -> List[str]:
     return out
 
 
-def overview(money: Shelf, p: Prices, rules: Dict[str, Any]) -> Dict[str, Any]:
-    own = holdings(money, p)
+def overview(money: Shelf, p: Prices, rules: Dict[str, Any], part: str = "regular") -> Dict[str, Any]:
+    split = parts(money)
+    part = part if part in split else next(iter(split), "")
+    who = split[part]["accounts"] if part else None
+    own = holdings(money, p, who)
     held = [r["symbol"] for r in own["rows"] if r["kind"] in ("stock", "fund") and SYMBOL.fullmatch(r["symbol"] or "")]
     watch = []
     for w in p.shelf.all("SELECT symbol FROM watch ORDER BY added"):
@@ -531,7 +554,7 @@ def overview(money: Shelf, p: Prices, rules: Dict[str, Any]) -> Dict[str, Any]:
     names = list(dict.fromkeys([*held, *(w["symbol"] for w in watch)]))
     marks = ",".join("?" * len(names))
     news = p.shelf.all(f"SELECT url, MIN(title) title, MIN(source) source, MAX(at) at, GROUP_CONCAT(DISTINCT symbol) symbols FROM news WHERE symbol IN ({marks}) GROUP BY url ORDER BY at DESC LIMIT 40", *names) if names else []
-    past = trades(money, p)
-    return {**own, "watch": watch, "alerts": alerts(money, p, rules, own), "rules": rules, "news": news, "earnings": p.shelf.all(f"SELECT * FROM earnings WHERE symbol IN ({marks}) ORDER BY day", *names) if names else [], "open": trading(),
-            "realized": realized(money, p), "dividends": dividends(money), "trades": [{"id": t["id"], "day": t["day"], "symbol": t["symbol"] or "", "name": t["name"], "type": t["type"], "subtype": t["subtype"], "shares": t["shares"], "price": t["price"], "amount": -t["amount"], "fees": t["fees"]} for t in reversed(past)][:1500],
+    past = trades(money, p, who)
+    return {**own, "part": part, "parts": [{"id": k, "name": v["name"]} for k, v in split.items()], "watch": watch, "alerts": alerts(money, p, rules), "rules": rules, "news": news, "earnings": p.shelf.all(f"SELECT * FROM earnings WHERE symbol IN ({marks}) ORDER BY day", *names) if names else [], "open": trading(),
+            "realized": realized(money, p, who), "dividends": dividends(money, who), "trades": [{"id": t["id"], "day": t["day"], "symbol": t["symbol"] or "", "name": t["name"], "type": t["type"], "subtype": t["subtype"], "shares": t["shares"], "price": t["price"], "amount": -t["amount"], "fees": t["fees"]} for t in reversed(past)][:1500],
             "trades_from": min((t["day"] for t in past), default=""), "missing": missing(p, names)}

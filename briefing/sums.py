@@ -8,7 +8,7 @@ from collections import defaultdict
 from datetime import date, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
-from .bank import merchant_key
+from .bank import merchant_key, retired
 
 NAMES = {"FOOD_AND_DRINK": "Food and drink", "GENERAL_MERCHANDISE": "Shopping", "RENT_AND_UTILITIES": "Rent and utilities", "TRANSPORTATION": "Transport", "TRAVEL": "Travel", "ENTERTAINMENT": "Entertainment", "MEDICAL": "Health",
          "PERSONAL_CARE": "Personal care", "GENERAL_SERVICES": "Services", "HOME_IMPROVEMENT": "Home", "GOVERNMENT_AND_NON_PROFIT": "Taxes and giving", "LOAN_PAYMENTS": "Loan payments", "BANK_FEES": "Fees and interest", "OTHER": "Not sorted"}
@@ -32,6 +32,7 @@ def sorted_moves(shelf) -> List[Dict[str, Any]]:
         t["where"], t["place"] = a.get("name", "Account"), a.get("type", "")
         t["fixed"] = fixes.get(f"move:{t['id']}") or fixes.get(f"merchant:{t['key']}") or ""
     _pair(out)
+    _meet(out, shelf)
     for t in out:
         t["kind"], t["category"] = _kind(t)
     return out
@@ -50,6 +51,24 @@ def _pair(moves: List[Dict[str, Any]]) -> None:
             o = min(near, key=lambda o: abs((D(o["day"]) - D(t["day"])).days))
             t["twin"], o["twin"] = o["id"], t["id"]
             t["other"], o["other"] = o["place"], t["place"]
+
+
+def _meet(moves: List[Dict[str, Any]], shelf) -> None:
+    """The same between a bank and a broker. The broker lists what came in and went out apart from trades; whatever the bank calls its end, it is neither spending nor income."""
+    flows = shelf.all("SELECT t.id, t.day, t.amount, t.account, i.bank FROM trades t JOIN accounts a ON a.id=t.account JOIN items i ON i.id=a.item LEFT JOIN papers q ON q.id=t.paper"
+                      " WHERE (t.type='transfer' OR t.subtype IN ('deposit','withdrawal','contribution','transfer')) AND t.amount<>0 AND (q.id IS NULL OR q.type='cash')")
+    words = {w for f in flows for w in re.findall(r"[a-z]{5,}", f["bank"].lower())} - {"investments", "investment", "financial", "brokerage", "securities"}
+    by = defaultdict(list)
+    for f in flows:
+        by[-f["amount"]].append(f)
+    for t in sorted(moves, key=lambda t: t["day"]):
+        said = f"{t['name']} {t['merchant']}".lower()
+        if "twin" in t or t["fixed"] or t["place"] != "depository" or not (t["main"].startswith("TRANSFER") or any(w in said for w in words)):
+            continue
+        near = [f for f in by[t["amount"]] if "met" not in f and abs((D(f["day"]) - D(t["day"])).days) <= 7]
+        if near:
+            f = min(near, key=lambda f: abs((D(f["day"]) - D(t["day"])).days))
+            f["met"], t["twin"], t["other"] = True, f["id"], "investment"
 
 
 def _kind(t: Dict[str, Any]) -> Tuple[str, str]:
@@ -252,16 +271,20 @@ def signed(a: Dict[str, Any]) -> int:
 
 
 def worth(shelf) -> Dict[str, Any]:
-    have = owe = 0
-    left = []
+    have = owe = later_ = 0
+    left, apart = [], []
     for a in accounts(shelf).values():
+        if retired(a):
+            apart.append(a)
         if a["current"] is None or a["currency"] not in ("USD", ""):
             left.append(f"{a['bank']} {a['name']}")
         elif signed(a) > 0:
             have += a["current"]
+            later_ += a["current"] if retired(a) else 0
         else:
             owe += a["current"]
-    return {"have": have, "owe": owe, "net": have - owe, "left_out": left}
+    known = [a for a in apart if a["current"] is not None]
+    return {"have": have, "owe": owe, "net": have - owe, "left_out": left, "retirement": {"name": "Roth IRA" if all(a["subtype"] == "roth" for a in apart) else "Retirement", "amount": later_ if known else None} if apart else None}
 
 
 def worth_by_day(shelf) -> List[Dict[str, Any]]:
@@ -288,6 +311,17 @@ def worth_change(shelf, start: date, end: date) -> Optional[Dict[str, Any]]:
         if x and y:
             old, new, both = old + x["current"] * signed(a), new + y["current"] * signed(a), both + 1
     return {"from": old, "to": new, "change": new - old, "accounts": both, "of": len(mine)} if both else None
+
+
+def reach(shelf) -> List[Dict[str, Any]]:
+    """How far back each account goes, as far as the bank or broker sent it."""
+    out = []
+    for a in accounts(shelf).values():
+        invests = a["type"] in ("investment", "brokerage")
+        r = shelf.one(f"SELECT COUNT(*) n, MIN(day) first, MAX(day) last FROM {'trades' if invests else 'moves'} WHERE account=?", a["id"])
+        out.append({"id": a["id"], "name": f"{a['bank']} {a['name']}", "subtype": a["subtype"] or a["type"], "what": "trades and transfers" if invests else "transactions", "count": r["n"], "first": r["first"], "last": r["last"], "empty": a["current"] == 0,
+                    "balances": (shelf.one("SELECT MIN(day) d FROM days WHERE account=?", a["id"]) or {}).get("d")})
+    return out
 
 
 def missing(shelf, env: str, now: Optional[float] = None) -> List[str]:
@@ -340,7 +374,7 @@ def overview(shelf, env: str, today: Optional[date] = None) -> Dict[str, Any]:
     held = accounts(shelf)
     return {"env": env, "today": today.isoformat(), "first": min((t["day"] for t in moves), default=""), "worth": worth(shelf), "by_day": worth_by_day(shelf), "months": months(moves, today),
             "accounts": [{k: a[k] for k in ("id", "name", "bank", "mask", "type", "subtype", "current", "available", "most", "currency", "at", "live", "gone")} | {"debt": debts.get(i)} for i, a in held.items()],
-            "bills": bills(shelf, again, today), "subscriptions": subs, "subscriptions_monthly": sum(r["monthly"] for r in subs), "missing": missing(shelf, env), "choices": [{"id": k, "name": v} for k, v in CHOICES.items()]}
+            "bills": bills(shelf, again, today), "subscriptions": subs, "subscriptions_monthly": sum(r["monthly"] for r in subs), "missing": missing(shelf, env), "reach": reach(shelf), "choices": [{"id": k, "name": v} for k, v in CHOICES.items()]}
 
 
 def fix(shelf, move: str, category: str, always: bool) -> bool:

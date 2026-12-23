@@ -8,7 +8,8 @@ export interface Connection { id: string; bank: string; made: number; repair: bo
 export interface Move { id: string; day: string; name: string; said: string; amount: number; currency: string; pending: boolean; kind: string; category: string; where: string; fixed: boolean; why?: string }
 export interface Money {
   env: "sandbox" | "production"; today: string; first: string | null; ready: boolean; reading: boolean;
-  worth: { have: number; owe: number; net: number; left_out: string[] }; by_day: { day: string; net: number; known: number; read: number }[];
+  worth: { have: number; owe: number; net: number; left_out: string[]; retirement?: { name: string; amount: number | null } | null };
+  reach?: { id: string; name: string; subtype: string; what: string; count: number; first: string | null; last: string | null; empty: boolean; balances: string | null }[]; by_day: { day: string; net: number; known: number; read: number }[];
   months: { month: string; money_in: number; net_spent: number; kept: number; partial: boolean }[]; accounts: Account[]; connections: Connection[];
   bills: { name: string; day: string; amount: number | null; statement?: number; overdue: boolean; sure: boolean }[];
   subscriptions: { name: string; every: string; amount: number; last: string; next: string; bill: boolean; monthly: number; rose: number; category: string }[];
@@ -61,6 +62,7 @@ export const step = (kind: Report["kind"], day: string, by: number) => { const d
 export interface Holding { symbol: string; name: string; kind: string; account: string; shares: string | null; cost: number | null; average: number | null; price: number | null; price_at: number | null; price_day: string | null; live: boolean; value: number | null; today: number | null; today_percent: number | null; gain: number | null; gain_percent: number | null; currency: string; share: number | null }
 export interface Rules { move: number; highs: boolean; earnings: number; weight: number }
 export interface Stocks {
+  part?: string; parts?: { id: string; name: string }[];
   env: Money["env"]; reading: boolean; open: boolean; rows: Holding[]; total: number | null; cost: number | null; gain: number | null; gain_unknown: number; today: number | null; today_percent: number | null; today_known: number; notes: string[]; missing: string[]; rules: Rules;
   checks: { account: string; broker: number | null; holdings: number | null; gap: number | null; fits: boolean; at: number }[]; watch: { symbol: string; price: number | null; at: number | null; today_percent: number | null }[];
   alerts: { symbol: string; kind: string; text: string }[]; news: { url: string; title: string; source: string; at: number; symbols: string }[]; earnings: { symbol: string; day: string; hour: string }[];

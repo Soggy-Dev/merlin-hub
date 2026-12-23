@@ -18,7 +18,7 @@ try:
 except ImportError:
     raise unittest.SkipTest("cryptography is not installed")
 
-from briefing import bank, brain, caller, config, net, proof, server, sums, wording
+from briefing import bank, brain, caller, config, keep, net, proof, server, sums, wording
 from briefing.net import BankError
 from briefing.private import Private, Refusal
 from briefing.store import Store
@@ -161,6 +161,26 @@ class Locks(Case):
         with self.assertRaises(Locked):
             Vault.recover(self.dir / "copy", password)
         v._hold.close()
+
+    def test_a_backup_is_proven_by_restoring_it(self):
+        self.join()
+        self.plaid.add(move("a", 5))
+        self.read()
+        word = self.dir / "word.txt"
+        word.write_text("a long backup password")
+        with self.assertRaises(Locked):
+            keep.backup(self.private.vault, self.dir / "out")  # without a password the copy would be worthless elsewhere
+        v = Vault(self.dir / "vault", word)
+        said = keep.backup(v, self.dir / "out")
+        made = Path(said["at"])
+        name = self.bank.shelf.name
+        self.assertGreater(said[name], 3)
+        self.assertFalse((made / "key").exists())
+        self.assertNotIn(b"SHOP", b"".join(f.read_bytes() for f in made.iterdir()))
+        bad = made / f"{name}.locked"
+        bad.write_bytes(bad.read_bytes()[:-1] + b"x")
+        with self.assertRaises(Locked):
+            Vault.recover(made, word)
 
     def test_only_one_program_writes(self):
         code = "import sys; from pathlib import Path; from briefing.vault import Vault; print(Vault(Path(sys.argv[1])).hold())"
@@ -341,6 +361,39 @@ class Sums(Case):
     def test_a_payment_the_bank_names_badly_is_still_paired(self):
         t = self.month(move("b", 80.12, name="ONLINE PAYMENT 991", main="GENERAL_SERVICES"), move("c", -80.12, name="Payment received", main="OTHER", account="card"))
         self.assertEqual((t["net_spent"], t["money_in"], t["card"]), (0, 0, 8012))
+
+    def broker(self, *flows):
+        """A broker beside the bank, with money that came in (+) or went out (-)."""
+        with self.bank.shelf.open() as db:
+            db.execute("INSERT INTO items (id, bank, made) VALUES ('br','Demobroker',0)")
+            for i, sub, has in (("inv", "brokerage", 7000), ("roth", "roth", 3000)):
+                db.execute("INSERT INTO accounts (id,item,name,type,subtype,current,available,currency,at,live) VALUES (?,'br',?,'investment',?,?,0,'USD',0,1)", (i, sub.title(), sub, has))
+            for n, (account, kind, sub, cents, day) in enumerate(flows):
+                db.execute("INSERT INTO trades VALUES (?,?,NULL,?,'','0',?,NULL,0,?,?,'USD')", (f"f{n}", account, ago(day), -cents, kind, sub))
+
+    def test_money_to_and_from_the_broker_is_neither_spending_nor_income(self):
+        self.broker(("inv", "transfer", "transfer", 50000, 2), ("roth", "cash", "contribution", 10000, 1), ("inv", "cash", "withdrawal", -20000, 1), ("inv", "cash", "dividend", 700, 1))
+        t = self.month(move("a", 500, day=5, name="DEMOBROKER DEBITS", main="GENERAL_SERVICES"), move("b", 100, day=3, name="ONLINE 22", main="TRANSFER_OUT"), move("c", -200, name="DEMOBROKER CREDIT", main="INCOME", detail="INCOME_OTHER_INCOME"), move("d", 7, name="LUNCH", main="FOOD_AND_DRINK"))
+        self.assertEqual((t["net_spent"], t["money_in"], t["moved"], t["moved_in"]), (700, 0, 60000, 0))
+
+    def test_an_equal_amount_alone_is_no_transfer(self):
+        self.broker(("inv", "transfer", "transfer", 50000, 2), ("inv", "transfer", "transfer", 60000, 30))
+        t = self.month(move("a", 500, day=2, name="TV SHOP"), move("p", -500, day=2, name="PAYROLL", main="INCOME", detail="INCOME_WAGES"), move("b", 600, name="DEMOBROKER GOLD", main="GENERAL_SERVICES"))
+        self.assertEqual((t["net_spent"], t["money_in"], t["moved"]), (110000, 50000, 0))
+
+    def test_the_roth_is_named_apart_and_counted_in_net_worth(self):
+        self.read()
+        self.assertIsNone(sums.worth(self.bank.shelf)["retirement"])
+        before = sums.worth(self.bank.shelf)["net"]
+        self.broker()
+        w = sums.worth(self.bank.shelf)
+        self.assertEqual((w["net"] - before, w["retirement"]), (10000, {"name": "Roth IRA", "amount": 3000}))
+
+    def test_how_far_back_each_account_goes(self):
+        self.broker(("inv", "transfer", "transfer", 50000, 40))
+        self.month(move("a", 5, day=90), move("b", 5, day=2))
+        r = {x["id"]: (x["count"], x["first"], x["last"]) for x in sums.reach(self.bank.shelf)}
+        self.assertEqual(r, {"chk": (2, ago(90), ago(2)), "card": (0, None, None), "inv": (1, ago(40), ago(40)), "roth": (0, None, None)})
 
     def test_a_purchase_and_an_equal_refund_elsewhere_are_not_a_transfer(self):
         t = self.month(move("b", 50, name="SHOES", account="card"), move("c", -50, name="HATS", main="GENERAL_MERCHANDISE"))

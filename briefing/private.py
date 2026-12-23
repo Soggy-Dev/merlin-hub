@@ -292,13 +292,14 @@ class Private:
 
     def stocks(self, q: Dict[str, str]) -> Dict[str, Any]:
         self._soon()
-        return {**stocks.overview(self.bank.shelf, self.prices, self.rules()), "env": self.bank.env, "reading": self.pricing.locked()}
+        return {**stocks.overview(self.bank.shelf, self.prices, self.rules(), q.get("part", "regular")), "env": self.bank.env, "reading": self.pricing.locked()}
 
     def trend(self, q: Dict[str, str]) -> Dict[str, Any]:
         span, symbol = q.get("span", "3m"), q.get("symbol", "").upper()
         if span not in stocks.RANGES or symbol and symbol not in stocks.symbols(self.bank.shelf, self.prices):
             raise Refusal("There is no such chart.")
-        return stocks.trend(self.prices, symbol, span) if symbol else stocks.performance(self.bank.shelf, self.prices, span)
+        part = stocks.parts(self.bank.shelf).get(q.get("part", "regular"))
+        return stocks.trend(self.prices, symbol, span) if symbol else stocks.performance(self.bank.shelf, self.prices, span, part and part["accounts"])
 
     def watch(self, b: Dict[str, Any]) -> Dict[str, Any]:
         symbol = str(b.get("symbol") or "").strip().upper().lstrip("$")
