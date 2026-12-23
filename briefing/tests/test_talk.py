@@ -158,6 +158,11 @@ class Remembering(Case):
         self.assertIn("drops to 33 at night", a)
         self.assertTrue(any(w in a for w in manner.LINES["umbrella"]["merlin"]["unfiltered"]))
 
+    def test_a_new_subject_after_the_calendar(self):
+        self.say("what's next on my calendar")
+        self.assertIn("rain showers likely tomorrow", self.say("how's the weather tomorrow")["said"])
+        self.assertEqual(self.t.meant("friday", {})[0], "weather")
+
     def test_a_ticket_works_once(self):
         a = self.say("explain the story about the drone")
         self.page()

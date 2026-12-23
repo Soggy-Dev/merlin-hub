@@ -6,7 +6,7 @@ import css from "./board.module.css";
 
 const URL_ = process.env.NEXT_PUBLIC_BRIEFING_URL || "http://127.0.0.1:8787"; // on this computer only
 interface Line { text: string; url?: string; tone?: "red" | "amber"; entry?: string; note?: string }
-interface Brief { made: number; early?: boolean; sections: { title: string; lines: Line[] }[]; silent: string[]; without_model?: string; hears?: boolean }
+interface Brief { made: number; early?: boolean; sections: { title: string; lines: Line[] }[]; silent: string[]; without_model?: string }
 interface Note { n: number; title: string; source: string; url: string; entry: string }
 interface Answer { question: string; answer: string; why?: string; notes: Note[]; by: string; busy?: boolean }
 const web = (u?: string) => (u && /^https?:\/\//i.test(u) ? u : undefined);
@@ -53,42 +53,12 @@ export function BriefPage({ brief, down, said, onEntry }: { brief: Brief | null;
   );
 }
 
-/** Held down, it records; let go, the words appear. The microphone is off at all other times, and the sound goes to this computer's own speech model. */
-function Talk({ onText, onSay, busy }: { onText: (t: string) => void; onSay: (s: string) => void; busy: boolean }) {
-  const [state, setState] = useState<"idle" | "listening" | "reading">("idle"), rec = useRef<MediaRecorder | null>(null), held = useRef(false), limit = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const stop = useCallback(() => { held.current = false; clearTimeout(limit.current); if (rec.current?.state === "recording") rec.current.stop(); }, []);
-  useEffect(() => { window.addEventListener("blur", stop); return () => { window.removeEventListener("blur", stop); stop(); }; }, [stop]);
-  const start = async () => {
-    if (held.current || state !== "idle" || busy) return;
-    held.current = true; onSay("");
-    let mic: MediaStream;
-    try { mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); } catch { held.current = false; onSay("The microphone isn’t allowed or not connected."); return; }
-    const off = () => mic.getTracks().forEach((t) => t.stop());
-    if (!held.current) { off(); onSay("Hold the button while you speak."); return; } // let go while the browser was still asking
-    const parts: Blob[] = [], r = new MediaRecorder(mic); rec.current = r;
-    r.ondataavailable = (e) => { parts.push(e.data); };
-    r.onstop = async () => {
-      off(); setState("reading");
-      try {
-        const ctx = new OfflineAudioContext(1, 1, 16000), sound = await ctx.decodeAudioData(await new Blob(parts, { type: r.mimeType }).arrayBuffer()), from = sound.getChannelData(0), pcm = new Int16Array(from.length);
-        for (let i = 0; i < from.length; i++) pcm[i] = Math.max(-1, Math.min(1, from[i])) * 32767;
-        if (pcm.length < 8000) onSay("Hold the button while you speak.");
-        else { const a = await (await fetch(`${URL_}/hear`, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: pcm })).json(); if (a.text) onText(a.text); else onSay(a.error ?? "I heard no words."); }
-      } catch { onSay("I couldn’t make that out. Type the question instead."); }
-      setState("idle");
-    };
-    r.start(); setState("listening"); limit.current = setTimeout(stop, 55_000);
-  };
-  return <button type="button" className={css.talk} data-on={state === "listening"} disabled={busy || state === "reading"} onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); void start(); }} onPointerUp={stop} onPointerCancel={stop} onKeyDown={(e) => { if ((e.key === " " || e.key === "Enter") && !e.repeat) { e.preventDefault(); void start(); } }} onKeyUp={(e) => { if (e.key === " " || e.key === "Enter") stop(); }}>{state === "listening" ? "Listening…" : state === "reading" ? "Writing…" : "Hold to talk"}</button>;
-}
-
-export function AskLine({ onAsk, busy, hears }: { onAsk: (q: string) => void; busy: boolean; hears: boolean }) {
-  const [text, setText] = useState(""), [hint, setHint] = useState("");
+/** The same question in writing. */
+export function AskLine({ onAsk, busy }: { onAsk: (q: string) => void; busy: boolean }) {
+  const [text, setText] = useState("");
   return (
     <form className={css.ask} onSubmit={(e) => { e.preventDefault(); if (busy || text.trim().length < 2) return; onAsk(text.trim()); setText(""); }}>
-      <label><span>Ask Merlin</span><input value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => /^(Arrow|Page|Home|End)/.test(e.key) && e.stopPropagation()} maxLength={600} placeholder={hint || "What needs me today?"} autoComplete="off" /></label>
-      {hears && <Talk busy={busy} onSay={setHint} onText={(t) => { setHint(""); onAsk(t); }} />}
-      <span role="status" className={css.unseen}>{hint}</span>
+      <label><span>Ask Merlin</span><input value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => /^(Arrow|Page|Home|End)/.test(e.key) && e.stopPropagation()} maxLength={600} placeholder="What needs me today?" autoComplete="off" /></label>
       <button type="submit" disabled={busy}>{busy ? "Reading…" : "Ask"}</button>
     </form>
   );

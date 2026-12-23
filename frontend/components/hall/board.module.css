@@ -49,7 +49,7 @@
 .does { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; } .does button { min-height: 40px; padding: 0 14px 2px; border: 1px solid #cfc3a877; border-radius: 3px; } .does button:hover { background: #ffffff14; } .does [role="group"] { display: flex; margin-right: 10px; } .does [role="group"] button { border-radius: 0; margin-left: -1px; } .does button[aria-pressed="true"] { background: #e9d7ad; color: #241509; }
 .foot nav { display: flex; align-items: center; gap: 8px; margin-left: auto; white-space: nowrap; } .foot nav button { width: 44px; height: 44px; padding: 9px; border: 1px solid #cfc3a877; border-radius: 50%; } .foot nav button:hover:enabled { background: #ffffff14; } .foot nav button:disabled { opacity: 0.35; }
 @media (prefers-reduced-motion: reduce) { .slate { animation: none; } .flow { transition: none; } }
-.ask .talk { min-width: 7.6em; touch-action: none; } .talk[data-on="true"] { background: #7a2418 !important; border-color: #ff9d86; } .unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
 /* What it is and what to do about it, large; everything else folds away beneath. */
 .flow .short { font-size: 1.24em; line-height: 1.26; text-wrap: pretty; } .flow .todo { padding: 0.5em 0.8em 0.6em; border-left: 3px solid #cfc3a866; break-inside: avoid; } .todo[data-waits="true"] { border-left-color: #ffab4d; background: #ffab4d1c; } .flow .todo p:last-child { margin-bottom: 0; }

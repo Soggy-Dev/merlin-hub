@@ -7,7 +7,9 @@ import { useAgents } from "@/components/agents";
 import { useTopics } from "@/components/topics";
 import type { Agent } from "@/components/hall/HallCharacters";
 import GodsEye from "@/components/hall/GodsEye";
-import BoardView, { type Open } from "@/components/hall/BoardView";
+import BoardView, { aloud, type Open } from "@/components/hall/BoardView";
+import Mic, { type Deed } from "@/components/hall/Mic";
+import { SCREEN } from "@/components/hall/screen";
 import Undo, { type Note } from "@/components/Undo";
 import OrbView from "@/components/hall/OrbView";
 import { mapOf, NO_DOTS, NO_NODES, type Layer } from "@/components/hall/useNodes";
@@ -15,7 +17,7 @@ import type { Gate } from "@/components/hall/Portal";
 import { useLive } from "@/components/hall/live";
 import { useMusic } from "@/components/hall/music";
 import { useSound } from "@/components/hall/sound";
-import { stop, useDaily, useHush, useVoice } from "@/components/hall/voice";
+import { speak, stop, useDaily, useHush, useVoice } from "@/components/hall/voice";
 import { BOARDS, boardFor, isBoard } from "@/components/hall/board";
 import { useDrone } from "@/components/hall/Drone";
 import { markOpened } from "@/components/hall/fresh";
@@ -34,7 +36,7 @@ import styles from "./hall.module.css";
 const HallScene = dynamic(() => import("@/components/hall/HallScene"), { ssr: false });
 const Vault = dynamic(() => import("@/components/hall/vault/Vault"), { ssr: false }); // fetched when its door is opened, not before
 const Room = dynamic(() => import("@/components/hall/vault/room/Room"), { ssr: false });
-const Butler = dynamic(() => import("@/components/hall/Butler"), { ssr: false });
+const Bell = dynamic(() => import("@/components/hall/Bell"), { ssr: false });
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 const NONE: Entry[] = [];
 const tag = (id: string) => (el: HTMLElement | null) => { if (el) TAGS.set(id, el); else TAGS.delete(id); };
@@ -178,6 +180,21 @@ export default function HallPage() {
     if (id === "VAULT") { setCloseUp(null); setAgent(null); unlock(); return; }
     if (isBoard(id)) { setCloseUp(null); show({ board: id, entry: null }); } else setCloseUp((c) => (c === id ? null : id));
   });
+  // What Merlin was told to do: open, read or close, and nothing else. What lies behind the vault's door has to wait until it is shut.
+  const [next, setNext] = useState<Deed | null>(null), inVault = beyondDoor || flat;
+  useEffect(() => { Object.assign(SCREEN, { entry: open?.entry ?? "", board: open?.board ?? "", vault: inVault, list: bell || !!open?.brief }); }, [open, inVault, bell]);
+  const onDo = useSteady((d: Deed) => {
+    if (d.close) return open ? shut() : bell ? unbell() : inVault ? lock() : back();
+    if (d.read) { const e = all?.find((x) => x.id === d.read); if (!e) return; if (!inVault && !bell) onEntry(e.id); setTimeout(() => void speak(e.id, aloud(e)), inVault || bell ? 0 : 350); return; } // the board that opens silences whatever was being read before
+    if (d.open === "vault") { if (inVault) return; shut(); unbell(); setCard(null); setCloseUp(null); if (layer !== "hall") go("hall"); return unlock(); }
+    if (inVault && d.open !== "bell") { setNext(d); return lock(); }
+    if (d.entry) { unbell(); return onEntry(d.entry); }
+    if (d.open === "bell") return setBell(true);
+    unbell(); if (d.open === "topics") { shut(); return go("topics"); }
+    if (d.open === "brief") { go("hall"); return show({ board: "needs", entry: null, brief: true }); }
+    if (d.open && isBoard(d.open)) { go("hall"); show({ board: d.open, entry: null }); }
+  });
+  useEffect(() => { if (next && !inVault) { setNext(null); onDo(next); } }, [next, inVault, onDo]);
   const onThrough = useCallback(() => setGate("open"), []), onBack = useCallback(() => setGate("shut"), []);
   const came = useRef(false);
   useEffect(() => { // back on the node we left through
@@ -282,7 +299,7 @@ export default function HallPage() {
       <button type="button" className={`${styles.sound} ${styles.sun}`} aria-label="Morning brief, and questions for Merlin" data-tip="Morning brief, and questions for Merlin" data-away={gate !== "shut" || !!open || !ready} onClick={() => { if (focus) go("hall"); show({ board: "needs", entry: null, brief: true }); }}>
         <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M3 18h18M7 18a5 5 0 0 1 10 0M12 6.5v3M4.8 10.8l2 1.6M19.2 10.8l-2 1.6" /></svg>
       </button>
-      <button type="button" className={`${styles.sound} ${styles.bell}`} aria-pressed={!!speaking} aria-label={speaking ? "Stop the butler" : "Ring for the butler"} data-tip={speaking ? "Stop the butler" : "Ring for the butler"} data-away={gate !== "shut" || !!open || !ready} onClick={() => (speaking ? stop() : setBell(true))}>
+      <button type="button" className={`${styles.sound} ${styles.bell}`} aria-pressed={!!speaking} aria-label={speaking ? "Stop Merlin" : "Merlin: your day, saved articles and voices"} data-tip={speaking ? "Stop Merlin" : "Merlin: your day, saved articles and voices"} data-away={gate !== "shut" || !!open || !ready} onClick={() => (speaking ? stop() : setBell(true))}>
         <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M4 17.5h16M5.5 17.5a6.5 6.5 0 0 1 13 0M12 11V8M10 8h4" /></svg>
       </button>
       {music !== null && <button type="button" className={`${styles.sound} ${styles.note}`} aria-pressed={music} aria-label="The orb moves to the music on this computer" data-tip={music ? "The orb is moving to your music. Click to stop." : "Let the orb move to the music on this computer"} data-off={!music} data-away={gate !== "shut" || !!open} onClick={toggleMusic}>
@@ -291,7 +308,8 @@ export default function HallPage() {
       {open && <BoardView open={open} there={there === open.board} records={records ?? NONE} all={all} agents={agents} topics={topics} still={still} onOpen={show} onClose={shut} onRate={rate} onChanged={changed} onAway={away} />}
       {beyondDoor && !flat && <Board name="The vault" onLeave={lock}><Room way={vault} onLeave={lock} onFlat={plain} /></Board>}
       {flat && <Board name="The vault" onLeave={lock}><Vault onLeave={lock} /></Board>}
-      {bell && <Board name="The butler" onLeave={unbell}><Butler onLeave={unbell} /></Board>}
+      {bell && <Board name="Merlin" onLeave={unbell}><Bell onLeave={unbell} /></Board>}
+      {ready && <Mic away={gate !== "shut" || burning || vault === "opening" || vault === "leaving"} onDo={onDo} onEntry={(id) => onDo({ entry: id })} />}
       {!open && <Undo small note={note} onGone={() => setNote(null)} />}
     </main>
   );

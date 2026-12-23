@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { speak, stop, tune, useVoice } from "./voice";
+import { readManner, speak, stop, tune, useVoice, type Level, type Who } from "./voice";
 import { get, post, when } from "./vault/api";
 import css from "./vault/vault.module.css";
 
@@ -13,20 +13,41 @@ interface Around {
 }
 export interface Spoken { day: string; text: string; lines: { part: string; text: string }[]; said: boolean; waiting: boolean }
 
-function Manner() {
-  const { manner: m, speaking } = useVoice();
+const LEVEL: Record<Level, string> = { plain: "Plain", casual: "Casual", unfiltered: "Unfiltered" };
+/** How Merlin and the banker speak, and whether Merlin listens for his name. The same page is in the vault's ledger. */
+export function Manner() {
+  const { manner: m, speaking, trouble } = useVoice();
+  useEffect(() => { void readManner(); }, []);
   if (!m) return <p className={css.missing}>The briefing program isn’t answering. Start M.E.R.L.I.N from its desktop icon.</p>;
   if (!m.here) return <p className={css.missing}>The voice isn’t installed on this computer, so everything stays in writing.</p>;
+  const one = (who: Who, name: string, note: string, voice: string, level: Level, choices: { id: string; name: string }[], put: (b: { voice?: string; level?: Level }) => void) => (
+    <fieldset className={css.voices}><legend>{name}<small>{note}</small></legend>
+      <div role="group" aria-label={`How ${name} talks`}>{m.levels.map((l) => <button key={l} type="button" aria-pressed={level === l} onClick={() => put({ level: l })}>{LEVEL[l]}</button>)}</div>
+      {choices.map((c) => <div key={c.id}><label><input type="radio" name={`voice-${who}`} checked={voice === c.id} onChange={() => put({ voice: c.id })} />{c.name}</label><button type="button" onClick={() => (speaking === `sample-${c.id}` ? stop() : void speak(`sample-${c.id}`, "", { who, voice: c.id, sample: true }))}>{speaking === `sample-${c.id}` ? "Stop" : "Listen"}</button></div>)}</fieldset>);
   return (
     <div className={css.rules}>
-      <fieldset className={css.voices}><legend>Who speaks</legend>{m.choices.map((c) => <div key={c.id}><label><input type="radio" name="voice" checked={m.voice === c.id} onChange={() => void tune({ voice: c.id })} />{c.name}</label><button type="button" onClick={() => (speaking === `sample-${c.id}` ? stop() : void speak(`sample-${c.id}`, "", { voice: c.id, sample: true }))}>{speaking === `sample-${c.id}` ? "Stop" : "Listen"}</button></div>)}</fieldset>
-      <label><input type="checkbox" role="switch" checked={m.muted} onChange={(e) => void tune({ muted: e.target.checked })} />Mute the voice</label>
+      {one("merlin", "Merlin", "a close friend, in the hall", m.voice, m.level, m.choices, (b) => void tune({ ...(b.voice && { voice: b.voice }), ...(b.level && { level: b.level }) }))}
+      {one("banker", "The banker", "in the vault, or when you ask for him", m.banker, m.banker_level, m.banker_choices, (b) => void tune({ ...(b.voice && { banker: b.voice }), ...(b.level && { banker_level: b.level }) }))}
+      {m.hears ? <><label><input type="checkbox" role="switch" checked={m.wake} onChange={(e) => void tune({ wake: e.target.checked })} />Listen for “Merlin”</label>
+        <small>{m.wake ? "The microphone is on while the hall is open, and the red light shows it. Only what begins with his name is used; the rest is dropped at once. It stops in quiet hours, when the voice is muted, when the computer is locked and when the hall is hidden." : "Off: the microphone is only on while you hold the button at the bottom left, or the space bar. Sound is never saved."}</small></> : <small>Speech recognition isn’t installed on this computer, so you can only ask in writing.</small>}
+      <label><input type="checkbox" role="switch" checked={m.muted} onChange={(e) => void tune({ muted: e.target.checked })} />Mute both voices</label>
       <label>Volume <input type="range" min={0} max={100} step={5} value={m.volume} onChange={(e) => void tune({ volume: Number(e.target.value) })} /> {m.volume}%</label>
       <label><input type="checkbox" checked={m.quiet} onChange={(e) => void tune({ quiet: e.target.checked })} />Quiet hours</label>
       {m.quiet && <label>from <input type="time" value={m.from} onChange={(e) => e.target.value && void tune({ from: e.target.value })} /> to <input type="time" value={m.to} onChange={(e) => e.target.value && void tune({ to: e.target.value })} /></label>}
       <small>In quiet hours nothing is said unless you ask. Escape stops the voice.</small>
+      {trouble && <p role="alert" className={css.missing}>{trouble}</p>}
     </div>
   );
+}
+
+/** What was kept with "save that for later". Only a hand takes something off it. */
+function Later({ onDone }: { onDone: (s: string) => void }) {
+  const [rows, setRows] = useState<News[] | null>(null);
+  const read = useCallback(async () => { try { setRows((await get<{ rows: News[] }>("later")).rows ?? []); } catch { setRows([]); } }, []);
+  useEffect(() => { void read(); const t = setInterval(read, 5000); return () => clearInterval(t); }, [read]);
+  const off = async (url: string) => { try { onDone((await post("later", { url })).said ?? ""); } catch (e) { onDone((e as Error).message); } void read(); };
+  if (!rows?.length) return <p className={css.quiet}>Empty. Say “Save that for later” about an article.</p>;
+  return <ul className={css.list}>{rows.map((n) => <li key={n.url} className={css.saved}><span><a href={n.url} target="_blank" rel="noopener noreferrer">{n.title}</a><small>{n.from}, saved {when(n.at)}</small></span><button type="button" aria-label={`Take “${n.title}” off the list`} onClick={() => off(n.url)}>Remove</button></li>)}</ul>;
 }
 
 function Where({ a, onDone }: { a: Around; onDone: (s: string) => void }) {
@@ -46,23 +67,24 @@ function Where({ a, onDone }: { a: Around; onDone: (s: string) => void }) {
 const Stories = ({ rows, down, none }: { rows: News[]; down: boolean; none: string }) => <>{down && <p className={css.quiet}>The news didn’t answer just now; I’ll try again.</p>}{rows.length ? <ul className={css.list}>{rows.slice(0, 8).map((n) => <li key={n.url}><a href={n.url} target="_blank" rel="noopener noreferrer">{n.title}</a><small>{n.from}, {when(n.at)}</small></li>)}</ul> : !down && <p className={css.quiet}>{none}</p>}</>;
 
 /** What the bell brings: today's briefing, what it rests on, and how it is given. All of it is read from this computer when the page is opened. */
-export default function Butler({ onLeave }: { onLeave: () => void }) {
+export default function Bell({ onLeave }: { onLeave: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null), { trouble, speaking } = useVoice(), [a, setA] = useState<Around | null>(null), [day, setDay] = useState<Spoken | null>(null), [why, setWhy] = useState(""), [said, setSaid] = useState("");
   const read = useCallback(async () => { try { const [x, d] = await Promise.all([get<Around>("place"), get<Spoken>("spoken")]); setA(x); setDay(d); setWhy(""); } catch (e) { setWhy((e as Error).message); } }, []);
   const waiting = !!day?.waiting || !!a?.looking;
   useEffect(() => { const d = dialog.current!; if (!d.open) d.showModal(); document.body.dataset.reading = "1"; void read(); return () => { delete document.body.dataset.reading; }; }, [read]);
   useEffect(() => { const t = setInterval(read, waiting ? 2500 : 60_000); return () => clearInterval(t); }, [read, waiting]);
   useEffect(() => { if (!said) return; const t = setTimeout(() => setSaid(""), 8000); return () => clearTimeout(t); }, [said]);
+  const brief = () => { void speak("daily", day!.text); void post("spoken", { day: day!.day }).catch(() => {}); }; // told, so that "that article" can mean one of its headlines
   const amounts = async () => { if (speaking === "amounts") return stop(); try { void speak("amounts", (await post<{ text: string }>("amounts", {})).text); } catch (e) { setSaid((e as Error).message); } };
   const time = (at: number) => new Date(at * 1000).toLocaleString("en-US", { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: a?.place?.zone || undefined }), only = (at: number) => new Date(at * 1000).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: a?.place?.zone || undefined });
   return (
-    <dialog ref={dialog} className={css.view} aria-labelledby="butler-title" onCancel={(e) => { e.preventDefault(); onLeave(); }} onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); onLeave(); } }}>
+    <dialog ref={dialog} className={css.view} aria-labelledby="bell-title" onCancel={(e) => { e.preventDefault(); onLeave(); }} onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); onLeave(); } }}>
       <article className={css.slate}>
-        <header className={css.head}><h2 id="butler-title">The butler</h2><nav />{speaking && <button type="button" onClick={stop}>Stop speaking</button>}<button type="button" onClick={onLeave}>Close</button></header>
+        <header className={css.head}><h2 id="bell-title">Merlin</h2><nav />{speaking && <button type="button" onClick={stop}>Stop speaking</button>}<button type="button" onClick={onLeave}>Close</button></header>
         <div className={css.body} tabIndex={-1}>
           {(why || trouble) && <p role="alert" className={css.missing}>{why || trouble}</p>}
           <section className={css.wide}><h3>Today</h3>{day ? day.lines.map((l, i) => <p key={i} className={css.words}>{l.text}</p>) : !why && <p className={css.quiet}>One moment…</p>}{waiting && <p className={css.busy}>I’m still reading the weather and the news…</p>}
-            <div className={css.does}><button type="button" className={css.main} disabled={!day} onClick={() => (speaking === "daily" ? stop() : void speak("daily", day!.text))}>{speaking === "daily" ? "Stop" : "Brief me"}</button><button type="button" onClick={amounts}>{speaking === "amounts" ? "Stop" : "Read the amounts aloud"}</button></div></section>
+            <div className={css.does}><button type="button" className={css.main} disabled={!day} onClick={() => (speaking === "daily" ? stop() : brief())}>{speaking === "daily" ? "Stop" : "Brief me"}</button><button type="button" onClick={amounts}>{speaking === "amounts" ? "Stop" : "Read the amounts aloud"}</button></div></section>
           {a && <div className={css.two}>
             <section><h3>Weather</h3>{a.warnings.map((w) => <details key={w.title} className={css.missing}><summary>{w.title}</summary><p>{w.text}</p></details>)}{a.read.weather.down && <p className={css.quiet}>The weather service didn’t answer just now; I’ll try again.</p>}
               {a.weather.length > 0 ? <><table><tbody>{a.weather.map((w) => <tr key={w.name}><th scope="row">{w.name}<small>{w.short}, wind {w.wind}{w.rain ? `, ${w.rain}% chance of rain` : ""}</small></th><td>{w.low != null && `${w.low} to `}{w.degrees}°{w.unit}</td></tr>)}</tbody></table><p className={css.quiet}>{a.weather[0].by}, read {when(a.read.weather.ok)}.{a.place && a.place.country !== "US" && " Weather warnings are only known in the United States."}</p></> : !a.read.weather.down && <p className={css.quiet}>None yet.</p>}</section>
@@ -70,9 +92,10 @@ export default function Butler({ onLeave }: { onLeave: () => void }) {
             <section><h3>News near you</h3><Stories rows={a.near} down={a.read.near_news.down} none={a.place?.area ? "Nothing in the last 24 hours." : "I need to know where you are first."} /></section>
             <section><h3>Your topics</h3><Stories rows={a.mine} down={a.read.topics.down} none="Nothing in the last 24 hours." /></section>
             <section><h3>Where you are, and your topics</h3><Where key={a.topics.join()} a={a} onDone={(s) => { setSaid(s); void read(); }} /></section>
-            <section><h3>The voice</h3><Manner /></section>
+            <section><h3>Saved for later</h3><Later onDone={setSaid} /></section>
+            <section><h3>How they talk</h3><Manner /></section>
           </div>}
-          {!a && <section><h3>The voice</h3><Manner /></section>}
+          {!a && <section><h3>How they talk</h3><Manner /></section>}
         </div>
         <p role="status" className={css.said} data-shown={!!said}>{said}</p>
       </article>

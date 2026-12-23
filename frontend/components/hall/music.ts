@@ -5,7 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 const URL_ = process.env.NEXT_PUBLIC_BRIEFING_URL || "http://127.0.0.1:8787", KEY = "merlin-music"; // on this computer only
 /** How loud the music is right now, 0 to 1: bass, middle, treble. All 0 while the switch is off, and then the orb is as it always was. */
 const heard = { low: 0, mid: 0, high: 0 };
-/** How loud the butler is right now; the orb pulses with the words too. */
+/** How loud Merlin is right now; the orb pulses with the words too. */
 export const loud = { voice: 0 };
 export const shown = { low: 0, mid: 0, high: 0, beat: 0, mean: 0 };
 

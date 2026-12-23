@@ -10,6 +10,7 @@ import { ROOM, type Way } from "../safe";
 import { Holdings } from "../Stocks";
 import slate from "../vault.module.css";
 import { layout, probe, type Piece, type Tip } from "./pieces";
+import { SCREEN } from "../../screen";
 import css from "./room.module.css";
 import { ASKED, clear, EYE, look, tell, useKnown } from "./store";
 
@@ -63,6 +64,7 @@ export default function Room({ way, onLeave, onFlat }: { way: Way; onLeave: () =
   const press = (e: React.MouseEvent) => { if (!inside) return; if (!d.open && onBanker(e.clientX, e.clientY)) { ASKED.push({ deed: "coin" }); return; } const u = under(e.clientX, e.clientY, pieces); if (u) open(u.p.id); else if (onCounter(e.clientX, e.clientY)) open("ledger"); else if (d.open) back(); };
   const keys = (p: Piece) => (e: React.KeyboardEvent) => { const by = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0; if (!by) return; e.preventDefault(); point(p, 0, 0, tip?.p.id === p.id ? Math.max(0, tip.i + by) : by > 0 ? 0 : 1e6); };
   const place = tip && onPage(tip.p, tip.x, tip.y), piece = pieces.find((p) => p.id === d.open), title = d.open === "ledger" ? "The ledger" : piece?.name ?? "";
+  const symbol = piece?.symbol ?? ""; useEffect(() => { SCREEN.piece = d.open ?? ""; SCREEN.symbol = symbol; return () => { SCREEN.piece = SCREEN.symbol = ""; }; }, [d.open, symbol]);
   if (way === "shut") return null;
   return (
     <Covered.Provider value={d.covered}>

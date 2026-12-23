@@ -110,7 +110,7 @@ export default function Orb({
     e.pitch += (turn.current.pitch - e.pitch) * k;
     const b = uniforms.uBusy;
     think.current += ((live.current.busy ? 1 : 0) - think.current) * (still ? 1 : 1 - Math.exp(-dt * 2.4));
-    const m = dance(Math.min(dt, 0.05)), beat = still ? 0 : m.beat; // all 0 unless the music switch is on or the butler speaks
+    const m = dance(Math.min(dt, 0.05)), beat = still ? 0 : m.beat; // all 0 unless the music switch is on or Merlin speaks
     b.value = Math.min(1.2, think.current + 0.55 * beat + (still ? 0 : 0.12 * m.mid));
     uniforms.uBurst.value = still ? 99 : now() - live.current.burstAt;
     if (!still) uniforms.uTime.value += Math.min(dt, 0.05) * (1 + 2.4 * think.current + (still ? 0 : 0.9 * m.mid + 1.1 * beat)); // thinking runs the network faster

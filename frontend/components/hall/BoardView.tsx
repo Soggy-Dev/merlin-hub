@@ -187,8 +187,8 @@ function ListPage({ board, records, agents, onOpen }: { board: BoardId; records:
   return some.map(([name, list]) => <section key={name} data-list>{name && <h3>{name}</h3>}<ul className={css.list}>{list.map((e) => { const v = toneOf(e); return <li key={e.id}><button type="button" onClick={() => onOpen(e.id)}><Badge tone={v.tone} /><span><b>{e.short_title || e.title}</b><small>{nameIn(agents, e.source_agent)}, {ago(e.created_at)}, {v.say.toLowerCase()}</small>{board === "needs" && e.asks && <small className={css.asks}>{sentence(e.asks)}</small>}</span></button></li>; })}</ul></section>);
 }
 
-/** An entry as the butler reads it: what matters first, then the words it came with. */
-const aloud = (e: Entry) => [e.short_title || e.title, e.preview, waits(e) ? `What you need to do: ${e.asks ? sentence(e.asks) : "look at what the audit found."}` : "You need to do nothing.", `${toneOf(e).say}.`, ...e.discrepancies, e.executive_summary && `The auditor writes: ${e.executive_summary}`, e.summary && `The original reads: ${e.summary}`].filter(Boolean).join("\n");
+/** An entry as Merlin reads it: what matters first, then the words it came with. */
+export const aloud = (e: Entry) => [e.short_title || e.title, e.preview, waits(e) ? `What you need to do: ${e.asks ? sentence(e.asks) : "look at what the audit found."}` : "You need to do nothing.", `${toneOf(e).say}.`, ...e.discrepancies, e.executive_summary && `The auditor writes: ${e.executive_summary}`, e.summary && `The original reads: ${e.summary}`].filter(Boolean).join("\n");
 
 /** The things one seldom does with an entry, out of the way until they are asked for. */
 function More({ children }: { children: React.ReactNode }) {
@@ -269,7 +269,7 @@ export default function BoardView({ open, there, records, all, agents, topics, s
             <button type="button" onClick={() => mark({ is_baseline: !entry.is_baseline }, entry.is_baseline ? "Baseline cleared." : "This is now the baseline.")}>{entry.is_baseline ? "Clear baseline" : "Set as baseline"}</button>
               <button type="button" onClick={() => onAway(entry, "archive")}>Archive</button></More>
             <button type="button" className={css.burn} onClick={() => onAway(entry, "trash")}>Delete</button><span role="status">{said || trouble}</span>
-          </div>) : brief ? <><AskLine onAsk={news.ask} busy={!!news.said?.busy} hears={!!news.brief?.hears} /><div className={css.does}><button type="button" onClick={() => onOpen({ board: "needs", entry: null })}>What needs you</button></div></>
+          </div>) : brief ? <><AskLine onAsk={news.ask} busy={!!news.said?.busy} /><div className={css.does}><button type="button" onClick={() => onOpen({ board: "needs", entry: null })}>What needs you</button></div></>
           : open.board !== "great" ? <div className={css.does}>{open.board === "needs" && <button type="button" onClick={() => onOpen({ board: "needs", entry: null, brief: true })}>Morning brief</button>}<button type="button" onClick={() => onOpen({ board: "great", entry: null })}>Go to the Great Board</button></div> : null}>
           {entry ? <EntryPage entry={entry} who={who} still={still} onAudit={!v!.audited || entry.audit_status === "UNVERIFIED" ? audit : null} auditing={running} trouble={run?.id === id ? run?.why ?? "" : ""} reply={app ? <ReplyPart entry={entry} who={who} app={app} mail={mail} /> : null} />
             : id ? <p className={css.none}>{all ? "This entry is no longer here." : "Can’t reach the hub, so this entry can’t be shown."}</p>

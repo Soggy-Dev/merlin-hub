@@ -55,7 +55,7 @@ def day_in(t: str, today: date) -> Tuple[Optional[date], str]:
     if re.search(r"\b(today|tonight|this (morning|afternoon|evening))\b", t):
         return today, "tonight" if "tonight" in t else "today"
     if "weekend" in t:
-        return today + timedelta(days=(5 - today.weekday()) % 7 if today.weekday() < 5 else 0), "the weekend"
+        return today + timedelta(days=(5 - today.weekday()) % 7 if today.weekday() < 5 else 0), "this weekend"
     for n, name in enumerate(WEEKDAYS):
         if re.search(rf"\b{name}\b", t):
             return today + timedelta(days=(n - today.weekday()) % 7 or 7), name.capitalize()
@@ -144,8 +144,8 @@ class Talk:
     def level(self) -> str:
         return self.private.manner()[self.who]
 
-    def soon(self, line: str, job: Callable[[], Dict[str, Any]]) -> Dict[str, Any]:
-        """Something to say now, and a ticket for the rest: silence longer than three seconds feels like nothing happened."""
+    def soon(self, line: str, job: Callable[[], Dict[str, Any]], first: bool = False) -> Dict[str, Any]:
+        """Something to say now, and a ticket for the rest: silence longer than three seconds feels like nothing happened. `first`: the line is said to the end before the rest is asked for."""
         token, who = chance.token_urlsafe(9), self.who
 
         def run():
@@ -153,7 +153,7 @@ class Talk:
             return {"who": who, **job()}
         with self.lock:
             self.later[token] = (time.time(), run)
-        return {"said": line, "later": token}
+        return {"said": line, "later": token, "first": first}
 
     # ---------------------------------------------------------------- what was meant
 
@@ -195,7 +195,7 @@ class Talk:
                 return "open_board", {"board": board}
         if has(r"^(?:close|leave|exit|go back|get out)\b"):
             return "close", {}
-        if has(r"\bread\b.*\b(?:entry|submission|result|note)\b|^read (?:me )?(?:it|that|this|(?:the )?(?:first|second|third|fourth|fifth|last)(?: one)?)(?: (?:to me|out(?: loud)?|aloud|out loud))?$"):
+        if has(r"\bread\b.*\b(?:entry|submission|result|note)\b|\bread (?:me )?(?:it|that|this|(?:the )?(?:first|second|third|fourth|fifth|last)(?: one)?)(?: (?:to me|out(?: loud)?|aloud|out loud))?\??$"):
             return ("expand" if last.get("about") and last["about"][0]["kind"] == "article" and not has("entry|submission|result|note") and not screen.get("entry") else "read_entry"), {}
         if has(r"^(?:say (?:that|it) again|repeat(?: that| it)?|what did you (?:just )?say|come again|pardon|what\??)$"):
             return "again", {}
@@ -209,9 +209,6 @@ class Talk:
             return "more", {}
         if has(r"^(?:the )?(?:first|second|third|fourth|fifth|last)(?: one)?$") and last.get("about"):
             return ("expand" if last["about"][0]["kind"] == "article" else "read_entry"), {}
-        if m := re.match(r"^(?:what about |how about |for |on )?((?:\S+ ?){1,5}?)\??$", t):
-            if last.get("act") in ("weather", "calendar", "stocks", "spending") and (day_in(m[1], date.today())[0] or re.search(r"\b(?:week|month|year|quarter|started|overall)", m[1])):
-                return last["act"], {}
         if has(r"^(?:hello|hi|hey|yo|sup|good (?:morning|afternoon|evening|day))(?: (?:there|merlin|bro|man|sir))?\??$|^what's up\??$"):
             return "hi", {}
         if has(r"\bhow (?:are|r) (?:you|u)\b|\bhow's it going\b|\bhow you doing\b|\byou (?:ok|good|alright)\b"):
@@ -238,6 +235,9 @@ class Talk:
             return "stocks", {}
         if has(r"\b(?:news|headlines?|going on|happening|stories|articles?)\b"):
             return "news", {}
+        if m := re.match(r"^(?:what about |how about |for |on )?((?:\S+ ?){1,5}?)\??$", t):
+            if last.get("act") in ("weather", "calendar", "stocks", "spending") and (day_in(m[1], date.today())[0] or re.search(r"\b(?:week|month|year|quarter|started|overall)", m[1])):
+                return last["act"], {}
         if last.get("read") and (has(r"\b(?:it|that|this|they|them|he|she|those|there)\b") or has(r"^(?:why|how|who|when|where|what|so|and|does|did|is|are|was|will)\b")):
             return "more", {"question": t}
         return "", {}
@@ -435,8 +435,8 @@ class Talk:
         if day is None or day == today:
             said = spoken.weather(self.store, now)
             return {"said": self.wet(said or self.say("no_weather", day="today"), said)}
-        days = [day] + ([day + timedelta(days=1)] if name == "the weekend" and day.weekday() == 5 else [])
-        said = " ".join(x for d in days if (x := spoken.weather_on(self.store, d, zone, now, f"on {d:%A}" if name == "the weekend" else name if name.startswith(("t", "T")) and name != "Thursday" and name != "Tuesday" else f"on {name}")))
+        days = [day] + ([day + timedelta(days=1)] if name == "this weekend" and day.weekday() == 5 else [])
+        said = " ".join(x for d in days if (x := spoken.weather_on(self.store, d, zone, now, f"on {d:%A}" if name == "this weekend" else name if name.startswith(("t", "T")) and name != "Thursday" and name != "Tuesday" else f"on {name}")))
         return {"said": self.wet(said, said) if said else self.say("no_weather", day=name)}
 
     def wet(self, said: str, words: str) -> str:
@@ -458,7 +458,7 @@ class Talk:
             whole = next((e for e in rows if e["extra"]["whole"]), None)
             e = min((x for x in (nxt, whole) if x), key=lambda x: x["at"], default=None)
             return {"said": self.say("next", title=e["title"].rstrip("."), when=when(e)) if e else self.say("calendar_clear", span="the next two weeks")}
-        days = {day, day + timedelta(days=1)} if name == "the weekend" and day.weekday() == 5 else {day}
+        days = {day, day + timedelta(days=1)} if name == "this weekend" and day.weekday() == 5 else {day}
         on = [e for e in rows if any(datetime.fromtimestamp(e["at"], zone).date() <= d <= datetime.fromtimestamp(max(e["at"], e["extra"]["until"] - 1), zone).date() for d in days)]
         if not on:
             return {"said": self.say("calendar_clear", span=name)}
@@ -709,7 +709,7 @@ class Talk:
         if a["source"] not in PUBLIC or self.private.secret_in(question):
             return {"said": self.say("gemini_private")}
         url = (last or {}).get("read", {}).get("url", "") if last and last["about"][0]["id"] == a["id"] else ""
-        return self.soon(self.say("gemini"), lambda: self.sent(a, url, question or "Explain this article: what happened, why it matters and what is unclear."))
+        return self.soon(self.say("gemini"), lambda: self.sent(a, url, question or "Explain this article: what happened, why it matters and what is unclear."), first=True)
 
     def sent(self, a: Dict[str, Any], url: str, question: str) -> Dict[str, Any]:
         try:

@@ -1,0 +1,16 @@
+/* The button to talk, at the bottom left: also over a board and inside the vault. */
+.mic { position: fixed; z-index: 70; left: clamp(2px, calc((100vw - 1320px) / 2 - 50px), 18px); bottom: 18px; display: flex; align-items: center; gap: 10px; color: #ffe0ad; font-family: var(--font-garamond), Georgia, serif; font-size: 18px; line-height: 1.3; }
+dialog > .mic { bottom: 1px; } dialog > .words { bottom: 50px; } /* below a board's own frame */
+.mic button.hold { position: relative; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; background: rgb(20 9 4 / 0.6); color: inherit; opacity: 0.8; touch-action: none; transition: opacity 180ms ease-out, background-color 180ms ease-out; cursor: inherit; }
+.mic button.hold:is(:hover, :focus-visible), .mic[data-state="listening"] button.hold { opacity: 1; background: rgb(48 22 9 / 0.85); } .mic :is(button, a):focus-visible { outline: 2px solid #ffc873; outline-offset: 2px; }
+.mic button.hold:disabled { opacity: 0.4; }
+.state { margin: 0; padding: 2px 11px 4px; border-radius: 3px; background: rgb(20 9 4 / 0.82); white-space: nowrap; } .state:empty { display: none; }
+/* The light: on only while the microphone is. */
+.light { position: absolute; top: 1px; right: 1px; width: 12px; height: 12px; border: 2px solid #1b0c05; border-radius: 50%; background: #ff5a3c; box-shadow: 0 0 12px 3px #ff6a3c99; opacity: 0; } .mic[data-on="true"] .light { opacity: 1; }
+.mic[data-state="listening"] .state { background: #7a2418; color: #fff2d6; } .mic[data-state="listening"] button.hold { box-shadow: 0 0 0 3px #ff6a3ccc, 0 0 26px 6px #ff6a3c66; }
+.words { position: fixed; z-index: 70; left: 18px; bottom: 74px; box-sizing: border-box; width: min(430px, calc(100vw - 36px)); max-height: min(56vh, 520px); overflow-y: auto; padding: 14px 18px 16px; border: 1px solid #cfa65a88; border-radius: 4px; background: #17100bf5; box-shadow: 0 14px 40px #000b; color: #fff2d6; font-family: var(--font-garamond), Georgia, serif; font-size: 19px; line-height: 1.36; scrollbar-color: #cfa65a77 transparent; animation: up 200ms ease-out both; }
+@keyframes up { from { opacity: 0; transform: translateY(8px); } }
+.words p { margin: 0 34px 0 0; overflow-wrap: anywhere; } .words .heard { color: #d5bd92; font-size: 17px; } .words .said { margin-top: 6px; } .words .said b { font-weight: 500; color: #ffd27a; } .words .note { margin-top: 8px; color: #ffb9a6; font-size: 17px; }
+.words ul { margin: 10px 0 0; padding: 0; list-style: none; } .words li + li { margin-top: 4px; } .words li > :is(a, button) { display: block; width: 100%; box-sizing: border-box; min-height: 40px; padding: 5px 10px 7px; border: 1px solid #cfa65a55; border-radius: 3px; background: none; color: #ffe0ad; font: inherit; font-size: 17px; line-height: 1.25; text-align: left; text-decoration: none; cursor: inherit; } .words li > :is(a, button):hover { background: #ffffff12; } .words small { display: block; color: #cdb58a; font-size: 15px; }
+.words .shut { position: absolute; top: 6px; right: 6px; display: grid; place-items: center; width: 40px; height: 40px; padding: 0; border: 0; background: none; color: #ffe0ad; font: inherit; font-size: 24px; line-height: 1; cursor: inherit; }
+@media (prefers-reduced-motion: reduce) { .words { animation: none; } .mic button.hold { transition: none; } }

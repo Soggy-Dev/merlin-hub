@@ -4,9 +4,11 @@ import { useEffect, useSyncExternalStore } from "react";
 import { hushed } from "./sound";
 import { loud } from "./music";
 
-/** The butler's voice. It is made on this computer, one sentence at a time, so the first is heard while the next is still being made. */
+/** The voice of Merlin and of the banker. It is made on this computer, one sentence at a time, so the first is heard while the next is still being made. */
 const HERE = process.env.NEXT_PUBLIC_BRIEFING_URL || "http://127.0.0.1:8787";
-export interface Manner { voice: string; volume: number; muted: boolean; quiet: boolean; from: string; to: string; hush: boolean; here: boolean; choices: { id: string; name: string }[] }
+export type Who = "merlin" | "banker";
+export type Level = "plain" | "casual" | "unfiltered";
+export interface Manner { voice: string; level: Level; banker: string; banker_level: Level; wake: boolean; volume: number; muted: boolean; quiet: boolean; from: string; to: string; hush: boolean; here: boolean; hears: boolean; locked: boolean; levels: Level[]; choices: { id: string; name: string }[]; banker_choices: { id: string; name: string }[] }
 interface State { manner: Manner | null; speaking: string; trouble: string }
 let state: State = { manner: null, speaking: "", trouble: "" };
 const listeners = new Set<() => void>();
@@ -35,10 +37,13 @@ export function stop() {
   turn++; now?.stop(); now = null; cancelAnimationFrame(raf); loud.voice = 0;
   if (state.speaking) set({ speaking: "" });
 }
+/** Silent for a moment while somebody seems to speak, and on again if it was nothing. */
+export const pause = () => { if (state.speaking) void ctx?.suspend(); };
+export const resume = () => { if (state.speaking) void ctx?.resume(); };
 const play = (sound: AudioBuffer, mine: number) => new Promise<void>((done) => { if (mine !== turn) return done(); const s = ctx!.createBufferSource(); s.buffer = sound; s.connect(level!); s.onended = () => done(); now = s; s.start(); });
 
 /** Says it. `unasked`: not in quiet hours, and not if the browser won't allow sound yet. Tells whether it was said to the end. */
-export async function speak(id: string, text: string, how: { unasked?: boolean; voice?: string; sample?: boolean; begun?: () => void } = {}): Promise<boolean> {
+export async function speak(id: string, text: string, how: { unasked?: boolean; who?: Who; voice?: string; sample?: boolean; begun?: () => void } = {}): Promise<boolean> {
   stop(); const mine = turn;
   await readManner(); const m = state.manner;
   if (mine !== turn) return false;
@@ -52,7 +57,7 @@ export async function speak(id: string, text: string, how: { unasked?: boolean; 
     if (ctx.state !== "running") throw new Error("The browser only allows sound after a click.");
     level!.gain.value = m.volume / 100;
     const parts: string[] = how.sample ? ["sample"] : (await (await ask("words", { text: text.slice(0, 30_000) })).json()).parts;
-    const make = async (p: string) => ctx!.decodeAudioData(await (await ask("say", { text: p, voice: how.voice, sample: how.sample })).arrayBuffer());
+    const make = async (p: string) => ctx!.decodeAudioData(await (await ask("say", { text: p, who: how.who, voice: how.voice, sample: how.sample })).arrayBuffer());
     let next = parts.length ? make(parts[0]) : null; cancelAnimationFrame(raf); raf = requestAnimationFrame(listen);
     for (let i = 0; next && mine === turn; i++) {
       const sound = await next; next = i + 1 < parts.length && mine === turn ? make(parts[i + 1]) : null; next?.catch(() => {});
@@ -64,7 +69,7 @@ export async function speak(id: string, text: string, how: { unasked?: boolean; 
   } catch (e) { if (mine === turn) { stop(); if (!how.unasked) set({ trouble: (e as Error).message }); } return false; }
 }
 
-/** The first time the hall opens on a day, the butler gives the briefing. It waits a little for what is still being read, and for the first click if the browser wants one. */
+/** The first time the hall opens on a day, Merlin gives the briefing. It waits a little for what is still being read, and for the first click if the browser wants one. */
 export function useDaily(ready: boolean) {
   useEffect(() => {
     if (!ready) return;
@@ -91,7 +96,7 @@ export function useDaily(ready: boolean) {
 
 const subscribe = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l); }; }, first: State = state;
 export const useVoice = () => useSyncExternalStore(subscribe, () => state, () => first);
-/** Escape silences the butler before it closes anything. */
+/** Escape silences whoever speaks before it closes anything. */
 export function useHush() {
   useEffect(() => {
     const key = (e: KeyboardEvent) => { if (e.key === "Escape" && state.speaking) { e.preventDefault(); e.stopImmediatePropagation(); stop(); } };

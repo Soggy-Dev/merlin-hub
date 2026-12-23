@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { dayName, GONE, post, when, type Money, type Proof, type Settings } from "./api";
 import { Missing } from "./Money";
+import { Manner } from "../Bell";
 import css from "./vault.module.css";
 
 const date = (d: string | null) => (d && !Number.isNaN(Date.parse(d)) ? new Date(`${d}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : dayName(d));
@@ -61,6 +62,7 @@ export function Keys({ settings, onSaid, onChanged }: { settings: Settings; onSa
   return (
     <>
       <section className={css.wide}><h3>Keys</h3><p>They are encrypted on this computer as soon as you press Save, and are never shown again.</p>{settings.keys.map((k) => <Key key={k.id} k={k} onDone={(s) => { onSaid(s); onChanged(); }} />)}</section>
+      <section className={css.wide}><h3>How they talk</h3><Manner /></section>
       <section className={css.wide}><h3>Practice or real</h3><p className={css.does}><span role="group" aria-label="Practice or real"><button type="button" aria-pressed={settings.mode === "sandbox"} onClick={() => change({ mode: "sandbox" })}>Practice (Sandbox)</button><button type="button" aria-pressed={settings.mode === "production"} onClick={() => change({ mode: "production" })}>Real accounts</button></span></p>
         <p className={css.quiet}>They are kept in separate files and never mixed. {settings.used} of {settings.limit} real connections used.</p>
         <p><label>Read my accounts every day at <input type="time" value={settings.money_at} onChange={(e) => e.target.value && change({ money_at: e.target.value })} /></label></p><p className={css.quiet}>If the computer was off then, it catches up when M.E.R.L.I.N. starts.</p></section>

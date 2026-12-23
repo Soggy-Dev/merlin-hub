@@ -162,17 +162,26 @@ Behind the door is a round room. Every chart hangs on one curved wall: click a p
 
 It needs `pip install cryptography` in `local/briefenv`. Tests: `python -m unittest briefing.tests.test_private briefing.tests.test_stocks`. The boards themselves are opened with made-up gaps by `npm test` in `frontend/`. A value that is missing reads "not available", never 0, and a board that breaks says so and offers Retry while the rest goes on.
 
-## The butler's voice
+## Talking to Merlin and the banker
 
-The bell at the bottom right of the hall brings the butler: choose a voice, mute, volume and quiet hours. An open entry has **Read aloud**, the orb pulses with the voice, and Escape stops it. Kokoro-82M speaks on this computer's processor (`briefing/voice.py`); nothing is sent anywhere, and neither the text nor the sound is kept.
+Hold the button at the bottom left of the hall or the vault, or the space bar, speak, and let go. A red light and the word "Listening" show when the microphone is on; it is off at all other times. Merlin answers in the hall, the banker in the vault or when you say "ask the banker". What was heard, the answer and its sources stand beside the button. Escape, "stop" or talking again silences them.
 
-It needs `pip install kokoro-onnx` in `local/briefenv`, and `kokoro-v1.0.onnx` with `voices-v1.0.bin` (from the releases of thewh1teagle/kokoro-onnx) in `local/briefing/voice`. Without them the hall stays silent.
+- **What they can do** is a fixed list (`briefing/talk.py`): what needs you, read or open an entry, calendar, weather, stocks, spending, bills and debts, the news, explain an article, save it for later, open the vault or a board, stop. Code matches the words first; the model may only sort what is left into the same list. They can't delete, send, buy or change a setting, and say so. The last ten minutes are kept in memory for "that article", "go on" and "the second one", and are gone after that, when the computer is locked and at a restart.
+- **Explaining an article**: `backend/public_page.py` fetches the original (public addresses only, 2 MB, 10 seconds, no cookies), and the model on this computer says what happened, why it matters and what is unclear. A sentence with a number or name that isn't in the article is thrown away. An article that doesn't load, or stands behind a paywall, is never guessed from its headline.
+- **Think harder** sends that one public article and the words of your question to Gemini through the hub, at most five times a day (`MERLIN_EXPERT_PER_DAY`), inside the daily limits. News from nearby, headlines about your stocks and questions that hold anything private are refused.
+- **During a simulation** (Fluent, CFX, OpenFOAM and others) no language model is loaded unless the graphics card has room for it. Everything that code answers goes on.
+- **How they talk**: three levels each, Plain, Casual and Unfiltered, and a voice each, under the bell and in the vault's ledger. The lines are in `briefing/manner.py`, and their mood follows the numbers, without deposits and against the S&P 500. Debts and missed bills are always said calmly. Amounts are only spoken when you ask "how much".
+- **Listen for "Merlin"** (off until you switch it on, under the bell): the microphone stays on while the hall is open. The page finds speech, this computer's Whisper reads it, and only what begins with his name is used. It pauses in quiet hours, when muted, when the computer is locked and when the hall is hidden.
 
-Dates, times, years and money are put into words first (`briefing/aloud.py`), so December 22 is "December the twenty-second".
+Everything is said and understood on this computer: Kokoro-82M speaks (`briefing/voice.py`), Whisper listens (`briefing/ears.py`), and neither sound nor words are kept.
+
+It needs `pip install kokoro-onnx faster-whisper` in `local/briefenv`, and `kokoro-v1.0.onnx` with `voices-v1.0.bin` (from the releases of thewh1teagle/kokoro-onnx) in `local/briefing/voice`. Without them the hall stays silent. Tests: `python -m unittest briefing.tests.test_talk`.
+
+An open entry has **Read aloud**, and the orb pulses with the voice. Dates, times, years and money are put into words first (`briefing/aloud.py`), so December 22 is "December the twenty-second".
 
 ## Place, weather, news, calendar and the daily briefing
 
-The first time the hall opens on a day, the butler gives a briefing of under 45 seconds: weather, the next appointment, what needs you, one money headline without amounts, the stock that moved most, and one or two headlines. Code writes it (`briefing/spoken.py`), no model. A headline is given beside a stock only when it names the company and says the same direction. A source that is down is named. The bell has **Brief me** to hear it again, and **Read the amounts aloud**.
+The first time the hall opens on a day, Merlin gives a briefing of under 45 seconds: weather, the next appointment, what needs you, one money headline without amounts, the stock that moved most, and one or two headlines. Code writes it (`briefing/spoken.py`), no model. A headline is given beside a stock only when it names the company and says the same direction. A source that is down is named. The bell has **Brief me** to hear it again, and **Read the amounts aloud**.
 
 - **Place** comes from Windows' location service when the hall opens, when the network changes and every 30 minutes; else from your internet address, marked approximate; or from a city you choose. Only the present place is kept, rounded to about a kilometre and encrypted.
 - **Weather** is from the National Weather Service, and from Open-Meteo outside the United States, where warnings aren't covered. **News** is Google News' RSS for your area and your topics, under 24 hours old, with the outlet's name.
