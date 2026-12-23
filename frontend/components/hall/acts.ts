@@ -80,7 +80,7 @@ function wield(a: Act, name: keyof typeof GIRTH, k: number, up = 0, spin = 0) {
 const drum = (a: Arms, side: "L" | "R", k: number, t: number) => lift5(a, side, k, (i) => (i === 4 ? -0.05 : -0.42 * Math.max(0, Math.sin(t * 7.5 + i * 0.95)) ** 2));
 
 /** Two fingers of the right hand against the side of the helmet; `off`: metres short of it. */
-function toEar(a: Arms, k: number, off: number) { bring(a, "R", k, [0.40 + off, 1.44, 0.10], [-0.25, 0.93, -0.12], [0, 0.1, -1], 0.6); lift5(a, "R", k, (i) => (i < 2 ? 0.12 : i === 4 ? 0.5 : 0.95)); }
+function toEar(a: Arms, k: number, off: number) { bring(a, "R", k, [0.48 + off, 1.44, 0.10], [-0.25, 0.93, -0.12], [0, 0.1, -1], 0.6); lift5(a, "R", k, (i) => (i < 2 ? 0.12 : i === 4 ? 0.3 : 0.95)); }
 
 /* ---------- the jobs ---------- */
 /** `k`: how much of it, `t`: a clock. The things they work with are in Props.ts. */
@@ -122,7 +122,7 @@ const IDLE = 5, idles: Record<string, Idle> = {
   drum: (a, u, t) => { if (a.arms) drum(a.arms, "R", hold(u, 0, 0.4, 3.4, 4), t); },
   /** Turns a hand over, closes it finger by finger, and opens it again. */
   fist: (a, u) => { const k = hold(u, 0, 0.9, 3.9, 4.9); if (!a.arms) return; bring(a.arms, "R", k, [0.23, 1.09, 0.50], [-0.35, 0.55, 0.75], [1, 0.2, 0.2]); lift5(a.arms, "R", k, (i) => 0.08 + 0.9 * hold(u, 1.1 + (3 - Math.min(i, 3)) * 0.16, 1.6 + (3 - Math.min(i, 3)) * 0.16, 3.0, 3.6)); a.rig.Head!.rotation.x += 0.18 * k; a.rig.Head!.rotation.y += 0.22 * k; },
-  think: (a, u, t) => { const k = hold(u, 0, 0.9, 4, 4.9); if (!a.arms) return; for (const s of ["L", "R"] as const) { bring(a.arms, s, k, [0.115, 1.0, 0.44], [-0.18, 0.62, 0.78], [-0.1, 0.8, -0.6], 0.1); lift5(a.arms, s, k, (i) => 0.12 + 0.10 * Math.sin(t * 2.2 + i * 0.7)); } a.rig.Head!.rotation.x += 0.06 * k; },
+  think: (a, u, t) => { const k = hold(u, 0, 0.9, 4, 4.9); if (!a.arms) return; for (const s of ["L", "R"] as const) { bring(a.arms, s, k, [0.183, 1.0, 0.44], [-0.18, 0.62, 0.78], [-0.1, 0.8, -0.6], 0.1); lift5(a.arms, s, k, (i) => 0.10 + 0.05 * Math.sin(t * 2.2 + i * 0.7)); } a.rig.Head!.rotation.x += 0.06 * k; },
   arms: (a, u) => { const k = hold(u, 0, 0.9, 3.8, 5); for (const n of ["Scythe", "Staff", "Flag"] as const) if (a.rig[n]) wield(a, n, k); },
   thumb: (a, u) => { const k = hold(u, 0, 0.6, 2.4, 3.1); if (!a.arms) return; bring(a.arms, "L", k, [0.30, 1.13, 0.52], [-0.5, 0.1, 0.85], [0, 1, 0]); lift5(a.arms, "L", k, (i) => (i === 4 ? -0.1 : 1)); a.rig.Head!.rotation.x += 0.1 * arc(u, 0.9, 1.6); },
   about: (a, u) => { const k = hold(u, 0, 0.5, 4.2, 5); a.rig.Body!.rotation.y += 0.32 * k * Math.sin(u * 1.5); if (a.rig.Eyes) a.rig.Eyes.position.x += 0.03 * k * Math.sin(u * 1.5 + 0.4); },
@@ -180,7 +180,7 @@ export const MOVES: Record<string, Mover> = {
     bring(arms, "L", hold(t, 0.05, 0.8, 5.2, 6.2), [0.385, 0.875, 0.30], [0.02, -0.10, 1], [-1, 0, 0], 0.30); // on the arm of the chair
     toEar(arms, hold(t, 0.2, 0.75, 2.5, 3.1), 0.035 * (1 - arc(t, 0.80, 1.04) - arc(t, 1.10, 1.34)) * (1 - ease((t - 1.3) / 0.2)));
     const s = hold(t, 2.75, 3.35, 4.15, 4.75); // up to the brow, held, and cut away
-    bring(arms, "R", s, [0.405 + 0.10 * cut, 1.555 + 0.04 * cut, 0.20 + 0.10 * cut], [-0.72, 0.58, 0.30], [-0.28, 0.09, -0.86], 0); lift5(arms, "R", s, (i) => (i === 4 ? 0.35 : 0.02));
+    bring(arms, "R", s, [0.42 + 0.10 * cut, 1.555 + 0.04 * cut, 0.25 + 0.10 * cut], [-0.72, 0.58, 0.30], [-0.28, 0.09, -0.86], 0); lift5(arms, "R", s, (i) => (i === 4 ? 0.35 : 0.02));
     head.rotation.x += -0.07 * hold(t, 0.2, 0.9, 5.1, 6) + 0.05 * (arc(t, 0.86, 1.08) + arc(t, 1.16, 1.38)) + 0.12 * arc(t, 4.1, 4.7); head.rotation.y *= 1 - 0.6 * hold(t, 2.7, 3.3, 4.3, 5); head.rotation.z -= 0.05 * hold(t, 0.6, 0.9, 1.4, 2.0);
     for (const { m } of a.mats) if (m.userData.screen) { const u = m.userData.screen; u.uOn.value = t < 1.3 ? 0 : t < 4.95 ? Math.min(1, (t - 1.3) / 0.75) : Math.max(0, 1 - (t - 4.95) / 0.55); u.uOff.value = t > 4.95 ? 1 : 0; u.uSince.value = t - 1.3; } } },
   nod: { needs: [], seconds: 1.8, cues: [[0.3, chime, [0, 1.5, 0.35]]], move: ({ rig, mats }, t) => { const k = arc(t, 0, 1.8); if (rig.ArmR && !rig.HandR) rig.ArmR.rotation.x -= 1.0 * k; if (rig.Head) rig.Head.rotation.x += 0.3 * arc(t, 0.3, 1.2); for (const { m } of mats) if (m.name === "tintglow") m.emissiveIntensity *= 1 + 2 * k; } },

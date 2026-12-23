@@ -2,13 +2,14 @@ import * as THREE from "three";
 
 /**
  * Hands with fingers. The model says where they bend (`fingers` on HandL and HandR: one chain per finger from knuckle to tip,
- * the thumb last); the bones are made here, so a hand stays one mesh and costs one draw call.
+ * the thumb last; `thick` is half a finger's thickness); the bones are made here, so a hand stays one mesh and costs one draw call.
  */
 export interface Hand { root: THREE.Object3D; bones: { bone: THREE.Bone; axis: THREE.Vector3; finger: number; joint: number }[]; bend: Float32Array; chains: THREE.Vector3[][]; thick: number; grips: Map<number, Grip>; pole: Grip | null; wrap: number }
 /** How this hand closes round a pole: where the pole lies, in the hand's own space, and how far every joint bends before it touches. */
 export interface Grip { at: THREE.Vector3; bend: number[] }
 type P = [number, number, number];
-const FLESH = new Map([["bone", 0.0125], ["silver", 0.0125], ["glove", 0.0148], ["joint", 0.0148]]); // what fingers are made of, and half their thickness
+/** What a hand is made of, so that all of it bends with the fingers. */
+const FLESH = new Set(["bone", "silver", "skin", "nail", "glove", "seam", "trim", "star", "rubber", "joint"]);
 const UP = new THREE.Vector3(0, 1, 0);
 const step = (x: number) => { const v = Math.min(1, Math.max(0, x)); return v * v * (3 - 2 * v); };
 
@@ -26,6 +27,7 @@ export function articulate(root: THREE.Object3D | undefined): Hand | null {
     }
   });
   root.updateMatrixWorld(true);
+  const fleshy = !!root.userData.thick, give = fleshy ? 0.0105 : 0.0075; // skin and cloth follow a joint more softly than bone
   const skeleton = new THREE.Skeleton(list), meshes: THREE.Mesh[] = [], p = new THREE.Vector3(), d = new THREE.Vector3(), q = new THREE.Vector3(), into = new THREE.Matrix4();
   root.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && FLESH.has((m.material as THREE.Material).name)) meshes.push(m); });
   for (const mesh of meshes) {
@@ -39,10 +41,11 @@ export function articulate(root: THREE.Object3D | undefined): Hand | null {
           d.copy(c[j + 1]).sub(c[j]); const len = d.length(); d.divideScalar(len);
           const s = q.copy(p).sub(c[j]).dot(d), far = q.addScaledVector(d, -Math.min(len, Math.max(j ? 0 : -0.012, s))).length();
           if (far >= best) continue;
-          best = far; const own = from[f] + j, r = 0.0075; // near a joint the skin follows both sides
+          best = far; const own = from[f] + j, r = give; // near a joint the skin follows both sides
           if (s < r) { a = j ? own - 1 : 0; b = own; w = step((s + r) / (2 * r)); }
           else if (j < c.length - 2 && s > len - r) { a = own; b = own + 1; w = step((s - len + r) / (2 * r)); }
           else { a = own; b = own; w = 1; }
+          if (fleshy && !j && a !== own + 1 && b === own) { if (a === own) a = 0; w *= step((0.026 - far) / 0.008); } // the palm gives way little by little
         }
       });
       idx[i * 4] = a; idx[i * 4 + 1] = b; wt[i * 4] = 1 - w; wt[i * 4 + 1] = w;
@@ -53,7 +56,7 @@ export function articulate(root: THREE.Object3D | undefined): Hand | null {
     if (mesh.children.length) for (const c of [...mesh.children]) skin.add(c);
     if (mesh === root) { root.add(skin); skin.position.set(0, 0, 0); skin.quaternion.identity(); skin.scale.set(1, 1, 1); (mesh as THREE.Mesh).geometry = new THREE.BufferGeometry(); } else mesh.removeFromParent();
   }
-  return { root, bones, bend: new Float32Array(chains.length), chains, thick: FLESH.get((meshes[0]?.material as THREE.Material)?.name) ?? 0.0125, grips: new Map(), pole: null, wrap: 0 };
+  return { root, bones, bend: new Float32Array(chains.length), chains, thick: root.userData.thick ?? 0.0125, grips: new Map(), pole: null, wrap: 0 };
 }
 
 const CURL = [0.75, 1.05, 0.8];

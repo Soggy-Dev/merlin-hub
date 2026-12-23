@@ -456,6 +456,11 @@ for name in WANT or ["guest", "ledger", "raven", *ROOM, *OWN]:
         bpy.context.view_layer.objects.active = parts[0]
     sc.render.bake.target = "VERTEX_COLORS"; bpy.ops.object.bake(type="AO")
     for o in eyes: o.hide_render = False; o.select_set(True)
+    for o in parts:  # a joint that is covered at rest but shows when it bends: never darker than this near that point (x, y, z, how near, how light)
+        if "clear" not in o: continue
+        *at, near, least = o["clear"]; del o["clear"]
+        for v, c in zip(o.data.vertices, o.data.color_attributes.active_color.data):
+            if (o.matrix_world @ v.co - Vector(at)).length < near and c.color[0] < least: c.color = (least, least, least, 1)
     if name in ROOM:  # one material for everything: the colours move into the vertices, under the shading
         own = mat("paint", (1, 1, 1), .8)
         for o in parts:
