@@ -26,10 +26,8 @@ export function Manner() {
     <div className={css.rules}>
       {one("merlin", "Merlin", "your butler, in the hall", m.voice, m.choices, (voice) => void tune({ voice }))}
       {one("banker", "The banker", "in the vault, or when you ask for him", m.banker, m.banker_choices, (banker) => void tune({ banker }))}
-      {m.hears ? <><label><input type="checkbox" role="switch" checked={m.wake} onChange={(e) => void tune({ wake: e.target.checked })} />Listen for “Merlin”</label>
-        <small>{m.wake ? "The microphone is on while the hall is open, and the red light shows it. Only what begins with his name is used; the rest is dropped at once. It stops in quiet hours, when the voice is muted, when the computer is locked and when the hall is hidden." : "Off: the microphone is only on while you hold the button at the bottom left, or the space bar. Sound is never saved."}</small></> : <small>Speech recognition isn’t installed on this computer, so you can only ask in writing.</small>}
+      <small>{m.hears ? "Microphone, speaker, volume, speed, the talk key and the word “Merlin”: the small gear beside the talk button, at the bottom left." : "Speech recognition isn’t installed on this computer, so you can only ask in writing."}</small>
       <label><input type="checkbox" role="switch" checked={m.muted} onChange={(e) => void tune({ muted: e.target.checked })} />Mute both voices</label>
-      <label>Volume <input type="range" min={0} max={100} step={5} value={m.volume} onChange={(e) => void tune({ volume: Number(e.target.value) })} /> {m.volume}%</label>
       <label><input type="checkbox" checked={m.quiet} onChange={(e) => void tune({ quiet: e.target.checked })} />Quiet hours</label>
       {m.quiet && <label>from <input type="time" value={m.from} onChange={(e) => e.target.value && void tune({ from: e.target.value })} /> to <input type="time" value={m.to} onChange={(e) => e.target.value && void tune({ to: e.target.value })} /></label>}
       <small>In quiet hours nothing is said unless you ask. Escape stops the voice.</small>

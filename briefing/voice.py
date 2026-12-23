@@ -80,7 +80,7 @@ class Voice:
         self.lately = [x for x in self.lately if time.time() - x[0] < 45]
         return [t for _, t in self.lately]
 
-    def say(self, text: str, voice: str = "blend") -> bytes:
+    def say(self, text: str, voice: str = "blend", speed: float = 1.0) -> bytes:
         """A WAV of it. Neither the text nor the sound is saved."""
         import numpy
         text = spoken(text)[:LONGEST]
@@ -89,7 +89,7 @@ class Voice:
             self.own()
             self.lately.append((time.time(), text))
             style = sum(self._it.get_voice_style(name) * part for name, part in VOICES[voice][1].items())
-            sound, rate = self._it.create(text, voice=style.astype("float32"), speed=PACE, lang=VOICES[voice][2])
+            sound, rate = self._it.create(text, voice=style.astype("float32"), speed=PACE * speed, lang=VOICES[voice][2])
             self._used = time.time()
         sound = numpy.concatenate([sound, numpy.zeros(int(rate * BREATH), sound.dtype)])
         out = io.BytesIO()

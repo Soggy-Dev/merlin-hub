@@ -3,11 +3,12 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { hushed } from "./sound";
 import { loud } from "./music";
+import { speaker } from "./ears";
 
 /** The voice of Merlin and of the banker. It is made on this computer, one sentence at a time, so the first is heard while the next is still being made. */
 const HERE = process.env.NEXT_PUBLIC_BRIEFING_URL || "http://127.0.0.1:8787";
 export type Who = "merlin" | "banker";
-export interface Manner { voice: string; banker: string; wake: boolean; volume: number; muted: boolean; quiet: boolean; from: string; to: string; hush: boolean; here: boolean; hears: boolean; locked: boolean; choices: { id: string; name: string }[]; banker_choices: { id: string; name: string }[] }
+export interface Manner { voice: string; banker: string; wake: boolean; volume: number; banker_volume: number; speed: number; banker_speed: number; muted: boolean; quiet: boolean; from: string; to: string; hush: boolean; here: boolean; hears: boolean; locked: boolean; choices: { id: string; name: string }[]; banker_choices: { id: string; name: string }[] }
 interface State { manner: Manner | null; speaking: string; trouble: string }
 let state: State = { manner: null, speaking: "", trouble: "" };
 const listeners = new Set<() => void>();
@@ -21,12 +22,12 @@ const ask = async (path: string, body?: unknown) => {
 export const readManner = async () => { try { set({ manner: await (await ask("voice")).json() }); } catch { set({ manner: null }); } };
 export const tune = async (b: Partial<Manner>) => {
   if (state.manner) set({ manner: { ...state.manner, ...b } });
-  if (level && b.volume != null) level.gain.value = b.volume / 100;
+  const loudness = whose === "banker" ? b.banker_volume : b.volume; if (level && loudness != null) level.gain.value = loudness / 100;
   if (b.muted) stop();
   try { set({ manner: await (await ask("voice", b)).json() }); } catch { void readManner(); }
 };
 
-let ctx: AudioContext | null = null, level: GainNode | null = null, ear: AnalyserNode | null = null, turn = 0, now: AudioBufferSourceNode | null = null, raf = 0;
+let ctx: AudioContext | null = null, level: GainNode | null = null, ear: AnalyserNode | null = null, turn = 0, whose: Who = "merlin", now: AudioBufferSourceNode | null = null, raf = 0;
 function listen() { // how loud the voice is at this moment, for the orb
   const d = new Uint8Array(ear!.fftSize); ear!.getByteTimeDomainData(d);
   let sum = 0; for (const x of d) sum += ((x - 128) / 128) ** 2;
@@ -36,6 +37,15 @@ export function stop() {
   turn++; now?.stop(); now = null; cancelAnimationFrame(raf); loud.voice = 0;
   if (state.speaking) set({ speaking: "" });
 }
+/** Which loudspeaker the voices come from. One that is gone is the Windows default again. */
+export const CHOICE = typeof AudioContext !== "undefined" && "setSinkId" in AudioContext.prototype;
+export async function through() { const c = ctx as (AudioContext & { setSinkId?: (id: string) => Promise<void>; sinkId?: string }) | null, id = speaker(); if (c?.setSinkId && c.sinkId !== id) await c.setSinkId(id).catch(() => c.setSinkId!("").catch(() => {})); }
+/** Plays a recording back once, as it was heard. */
+export async function replay(frames: Float32Array[], rate: number) {
+  stop(); whose = "merlin"; ready(); await through(); await ctx!.resume(); level!.gain.value = 1;
+  const n = frames[0]?.length ?? 0, sound = ctx!.createBuffer(1, Math.max(1, n * frames.length), rate); frames.forEach((f, i) => sound.getChannelData(0).set(f, i * n)); await play(sound, turn);
+}
+const ready = () => { if (!ctx) { ctx = new AudioContext(); level = ctx.createGain(); ear = ctx.createAnalyser(); ear.fftSize = 512; level.connect(ear).connect(ctx.destination); } };
 /** Silent for a moment while somebody seems to speak, and on again if it was nothing. */
 export const pause = () => { if (state.speaking) void ctx?.suspend(); };
 export const resume = () => { if (state.speaking) void ctx?.resume(); };
@@ -51,10 +61,10 @@ export async function speak(id: string, text: string, how: { unasked?: boolean; 
   if (m.muted || hushed()) { set({ trouble: m.muted ? "The voice is muted. Turn it on under the bell." : "The hall’s sound is off. Turn it on at the bottom right." }); return false; }
   set({ trouble: "", speaking: id });
   try {
-    if (!ctx) { ctx = new AudioContext(); level = ctx.createGain(); ear = ctx.createAnalyser(); ear.fftSize = 512; level.connect(ear).connect(ctx.destination); }
-    if (ctx.state !== "running") await Promise.race([ctx.resume(), new Promise((r) => setTimeout(r, 600))]);
-    if (ctx.state !== "running") throw new Error("The browser only allows sound after a click.");
-    level!.gain.value = m.volume / 100;
+    ready(); await through(); whose = how.who ?? "merlin";
+    if (ctx!.state !== "running") await Promise.race([ctx!.resume(), new Promise((r) => setTimeout(r, 600))]);
+    if (ctx!.state !== "running") throw new Error("The browser only allows sound after a click.");
+    level!.gain.value = (whose === "banker" ? m.banker_volume : m.volume) / 100;
     const parts: string[] = how.sample ? ["sample"] : (await (await ask("words", { text: text.slice(0, 30_000) })).json()).parts;
     const make = async (p: string) => ctx!.decodeAudioData(await (await ask("say", { text: p, who: how.who, voice: how.voice, sample: how.sample })).arrayBuffer());
     let next = parts.length ? make(parts[0]) : null; cancelAnimationFrame(raf); raf = requestAnimationFrame(listen);

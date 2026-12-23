@@ -17,13 +17,28 @@ test("a link that was opened long ago is no longer that article", () => { SCREEN
 
 test("held, the light is on; let go, the microphone is off, also when the window loses focus while the browser still asks", async () => {
   const { act } = React; document.body.innerHTML = "<main data-ready='true'></main><div id='r'></div>";
-  let live = 0, give; Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { getUserMedia: () => new Promise((ok) => { give = () => { live++; const t = { stop: () => { live--; } }; ok({ getTracks: () => [t] }); }; }) } });
-  globalThis.AudioContext = class { state = "running"; audioWorklet = { addModule: async () => {} }; createMediaStreamSource() { return { connect() {} }; } async close() {} }; globalThis.AudioWorkletNode = class { port = {}; }; globalThis.URL.createObjectURL = () => "blob:x"; globalThis.URL.revokeObjectURL = () => {};
+  let live = 0, give; Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { addEventListener() {}, enumerateDevices: async () => [], getUserMedia: () => new Promise((ok) => { give = () => { live++; const t = { stop: () => { live--; }, label: "Demo microphone", getSettings: () => ({}) }; ok({ getTracks: () => [t], getAudioTracks: () => [t] }); }; }) } });
+  globalThis.AudioContext = class { state = "running"; audioWorklet = { addModule: async () => {} }; createMediaStreamSource() { return { connect() {}, disconnect() {} }; } async close() {} async suspend() {} async resume() {} }; globalThis.AudioWorkletNode = class { port = {}; disconnect() {} }; globalThis.URL.createObjectURL = () => "blob:x"; globalThis.URL.revokeObjectURL = () => {};
   globalThis.fetch = async (u) => ({ ok: true, json: async () => (/private\/voice/.test(u) ? { hears: true, here: true, wake: false } : {}) });
   const Mic = require("../components/hall/Mic.tsx").default, root = createRoot(document.getElementById("r")), tick = () => act(async () => { await new Promise((r) => setTimeout(r, 20)); });
-  await act(async () => root.render(React.createElement(Mic, { away: false, onDo() {}, onEntry() {} }))); const mic = () => document.querySelector("main button[aria-label='Hold to talk to Merlin']"), key = (type, on = window) => act(async () => { on.dispatchEvent(new window.KeyboardEvent(type, { key: " ", bubbles: true, cancelable: true })); });
-  assert.ok(mic()); await key("keydown"); assert.match(document.querySelector("main").textContent, /Listening/); await act(async () => give()); await tick(); assert.equal(live, 1); await key("keyup"); await tick(); assert.equal(live, 0); assert.doesNotMatch(document.querySelector("main").textContent, /Listening/);
+  await act(async () => root.render(React.createElement(Mic, { away: false, onDo() {}, onEntry() {} }))); const mic = () => document.querySelector("main button[aria-label='Hold to talk to Merlin']"), key = (type, on = window) => act(async () => { on.dispatchEvent(new window.KeyboardEvent(type, { key: " ", code: "Space", bubbles: true, cancelable: true })); });
+  assert.ok(mic()); await key("keydown"); assert.match(document.querySelector("main").textContent, /Opening the microphone/); await act(async () => give()); await tick(); assert.equal(live, 1); await key("keyup"); await tick(); assert.equal(live, 0); assert.doesNotMatch(document.querySelector("main").textContent, /Listening/);
   await key("keydown"); await act(async () => window.dispatchEvent(new window.Event("blur"))); await act(async () => give()); await tick(); assert.equal(live, 0, "let go while the browser was still asking");
   const field = document.createElement("input"); document.body.append(field); field.focus(); give = null; await key("keydown", field); assert.equal(give, null, "a space in a field is a space"); await key("keyup", field); field.remove();
   await act(async () => root.unmount());
+});
+
+test("the microphone that is picked is the one that is opened; another one is refused, and an unplugged one is the Windows default", async () => {
+  const ears = require("../components/hall/ears.ts"), asked = []; let plugged = true, liar = false;
+  const list = () => [{ kind: "audioinput", deviceId: "default", label: "Default - Demo laptop mic" }, { kind: "audioinput", deviceId: "communications", label: "Communications - Demo laptop mic" }, { kind: "audioinput", deviceId: "a1", label: "Demo laptop mic" }, ...(plugged ? [{ kind: "audioinput", deviceId: "b2", label: "Demo headset (1a2b:3c4d)" }] : [])];
+  Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { addEventListener() {}, enumerateDevices: async () => list(), getUserMedia: async ({ audio }) => { asked.push(audio); const id = liar ? "a1" : audio.deviceId.exact, t = { stop() {}, label: list().find((d) => d.deviceId === id).label, getSettings: () => ({ deviceId: id, sampleRate: 48000 }) }; return { getTracks: () => [t], getAudioTracks: () => [t] }; } } });
+  await ears.look(); ears.change({ mic: { id: "b2", label: "Demo headset" }, clean: false });
+  const one = await ears.open(() => {}, () => {}); assert.equal(asked.at(-1).deviceId.exact, "b2"); assert.equal(asked.at(-1).noiseSuppression, false); assert.equal(one.name, "Demo headset"); assert.equal(one.fell, ""); one.close();
+  liar = true; await assert.rejects(ears.open(() => {}, () => {}), /instead of Demo headset/); liar = false;
+  plugged = false; await ears.look(); const two = await ears.open(() => {}, () => {}); assert.equal(asked.at(-1).deviceId.exact, "default"); assert.equal(two.name, "Demo laptop mic"); assert.equal(two.fell, "Demo headset"); two.close();
+  ears.change({ mic: null, clean: true });
+});
+test("silence, a whisper and a shout are told apart", () => {
+  const { weigh, verdict } = require("../components/hall/ears.ts"), at = (l) => weigh(Array.from({ length: 40 }, () => frame(l)));
+  assert.ok(weigh([new Float32Array(FRAME)]).silent); assert.ok(!at(0.004).silent); assert.equal(verdict(at(0.006)), "Too quiet"); assert.equal(verdict(at(0.08)), "Good"); assert.equal(verdict(at(0.6)), "Too loud");
 });

@@ -25,7 +25,7 @@ KEYS = {"plaid_client": ("Plaid client ID", r"[0-9a-f]{24}"), "plaid_sandbox": (
         "finnhub": ("Finnhub key", r"[A-Za-z0-9]{15,60}"), "tiingo": ("Tiingo key", r"[A-Za-z0-9]{30,60}"),
         "calendar": ("Google Calendar secret address", r"https://calendar\.google\.com/calendar/ical/[A-Za-z0-9%._@+-]+/private-[A-Za-z0-9]+/basic\.ics")}
 DEFAULTS = {"mode": "sandbox", "money_at": "06:00"}
-VOICE = {"voice": "blend", "volume": 80, "muted": False, "quiet": True, "from": "22:00", "to": "07:00", "banker": "lewis", "wake": False}
+VOICE = {"voice": "blend", "volume": 80, "muted": False, "quiet": True, "from": "22:00", "to": "07:00", "banker": "lewis", "banker_volume": 80, "speed": 1.0, "banker_speed": 1.0, "wake": False}
 CLOCK = r"([01]\d|2[0-3]):[0-5]\d"
 
 
@@ -193,7 +193,8 @@ class Private:
 
     def how(self, q: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
         """How Merlin and the banker speak. `hush`: it is quiet time, so nothing is said unasked."""
-        v = {**VOICE, **{k: x for k, x in (self.home.note("voice") or {}).items() if k in VOICE}}  # what an older version kept besides is ignored
+        v = {**VOICE, **{k: x for k, x in (self.home.note("voice") or {}).items() if k in VOICE}}
+        v["banker_volume"] = (self.home.note("voice") or {}).get("banker_volume", v["volume"])  # one volume for both, until he has his own; what an older version kept besides is ignored
         now = time.strftime("%H:%M")
         hush = v["quiet"] and v["from"] != v["to"] and (v["from"] <= now < v["to"] if v["from"] < v["to"] else now >= v["from"] or now < v["to"])
         return {**v, "hush": hush, "here": self.voice.here, "locked": machine.locked(), "hears": self.ears is not None and self.ears.here, "choices": self._choices("merlin"), "banker_choices": self._choices("banker")}
@@ -205,7 +206,7 @@ class Private:
     def tune(self, b: Dict[str, Any]) -> Dict[str, Any]:
         new = {k: v for k, v in self.how().items() if k in VOICE}
         for k, v in b.items():
-            fits = {"voice": isinstance(v, str) and v in voices.FOR["merlin"], "banker": isinstance(v, str) and v in voices.FOR["banker"], "wake": isinstance(v, bool), "volume": isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 100, "muted": isinstance(v, bool), "quiet": isinstance(v, bool),
+            fits = {"voice": isinstance(v, str) and v in voices.FOR["merlin"], "banker": isinstance(v, str) and v in voices.FOR["banker"], "wake": isinstance(v, bool), **{x: isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 100 for x in ("volume", "banker_volume")}, **{x: isinstance(v, (int, float)) and not isinstance(v, bool) and 0.8 <= v <= 1.25 for x in ("speed", "banker_speed")}, "muted": isinstance(v, bool), "quiet": isinstance(v, bool),
                     "from": bool(re.fullmatch(CLOCK, str(v))), "to": bool(re.fullmatch(CLOCK, str(v)))}
             if not fits.get(k):
                 raise Refusal("The voice can’t be set like that.")
@@ -218,14 +219,15 @@ class Private:
 
     def say(self, b: Dict[str, Any]) -> bytes:
         text, whose = str(b.get("text") or ""), "banker" if b.get("who") == "banker" else "merlin"
-        who = b.get("voice") or self.how()["banker" if whose == "banker" else "voice"]
+        how = self.how()
+        who, speed = b.get("voice") or how["banker" if whose == "banker" else "voice"], how["banker_speed" if whose == "banker" else "speed"]
         if not self.voice.here:
             raise Refusal("The voice isn’t installed on this computer.")
         if b.get("sample"):
             text = voices.SAMPLE[whose]
         if who not in voices.VOICES or not 0 < len(text) <= 2 * voices.LONGEST:
             raise Refusal("I can’t say that.")
-        return self.voice.say(text, who)
+        return self.voice.say(text, who, speed)
 
     # ---------------------------------------------------------------- place, news, calendar, and the briefing
 

@@ -57,10 +57,11 @@ class Manner(unittest.TestCase):
         self.assertFalse(self.at("13:30"))
 
     def test_only_known_settings(self):
-        for bad in ({"voice": "x"}, {"volume": 101}, {"volume": True}, {"muted": 1}, {"from": "25:00"}, {"hush": True}):
+        for bad in ({"voice": "x"}, {"volume": 101}, {"volume": True}, {"muted": 1}, {"from": "25:00"}, {"hush": True}, {"speed": 2}, {"speed": True}, {"banker_volume": -1}):
             with self.assertRaises(Refusal):
                 self.me.tune(bad)
         self.assertEqual(self.me.tune({"voice": "george", "volume": 40})["voice"], "george")
+        self.assertEqual(self.me.tune({"banker_speed": 0.9})["banker_speed"], 0.9)
 
     def test_an_old_level_is_forgotten(self):
         self.me.home.note("voice", {"voice": "fable", "level": "unfiltered", "banker_level": "casual"})

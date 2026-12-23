@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import { Finder, open, pcm, type Ear } from "./ears";
+import { Finder, hearing, look, open, pcm, useHearing, weigh, which, type Ear } from "./ears";
+import Gear from "./Gear";
 import { onScreen, SCREEN } from "./screen";
 import { pause, readManner, resume, speak, stop, useVoice, type Who } from "./voice";
 import { useSteady } from "../steady";
@@ -13,7 +14,7 @@ interface Source { title: string; url: string; from: string; at?: number | null;
 export interface Deed { stop?: boolean; open?: string; close?: boolean; entry?: string; read?: string }
 interface Answer { heard: string; who: Who; name: string; said: string; sources: Source[]; do: Deed; later: string; first?: boolean }
 interface Shown { heard: string; who: Who; name: string; said: string; sources: Source[]; note: string }
-type State = "idle" | "listening" | "working";
+type State = "idle" | "opening" | "listening" | "working";
 const NOTHING: Shown = { heard: "", who: "merlin", name: "Merlin", said: "", sources: [], note: "" }, web = (u: string) => (/^https?:\/\//i.test(u) ? u : undefined);
 
 const tell = async <T,>(path: string, body: unknown, sound = false): Promise<T> => {
@@ -25,14 +26,16 @@ const tell = async <T,>(path: string, body: unknown, sound = false): Promise<T> 
 /** The topmost open board. A board makes everything outside it unreachable, so the button moves into it. */
 const top = () => (typeof document === "undefined" ? null : ([...document.querySelectorAll("dialog[open]")].pop() ?? document.querySelector("main")) as HTMLElement | null);
 const watch = (f: () => void) => { const o = new MutationObserver(f); o.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["open"] }); return () => o.disconnect(); };
-/** Whether the space bar belongs to something else just now. */
-const taken = () => !!document.activeElement?.closest("input, textarea, select, button, a, summary, iframe, [contenteditable='true'], [role='slider']");
+/** Whether the key to talk belongs to something else just now. The space bar also presses buttons; any other key only matters where one can write. */
+const taken = (code: string) => !!document.activeElement?.closest(`textarea, select, iframe, [contenteditable='true'], input${code === "Space" ? ", button, a, summary, [role='slider']" : ":not([type='checkbox'], [type='radio'], [type='range'])"}`);
+const TAIL = 260; // ms that he goes on listening after the button is let go: people let go on their last word
 
 /** Talking to Merlin, and in the vault to the banker. The microphone is on while the button or the space bar is held, or, if that is switched on under the bell, while the word "Merlin" is waited for. */
 export default function Mic({ away, onDo, onEntry }: { away: boolean; onDo: (d: Deed) => void; onEntry: (id: string) => void }) {
   const { manner: m, speaking, trouble } = useVoice(), place = useSyncExternalStore(watch, top, () => null);
-  const [state, setState] = useState<State>("idle"), [shown, setShown] = useState<Shown | null>(null), [waiting, setWaiting] = useState(false), [hidden, setHidden] = useState(false);
-  const held = useRef(false), kept = useRef<Float32Array[]>([]), ear = useRef<Ear | null>(null), steady = useRef<Ear | null>(null), turn = useRef(0), since = useRef(0), next = useRef(0); // `next`: until when he listens without his name
+  const [state, setState] = useState<State>("idle"), [shown, setShown] = useState<Shown | null>(null), [waiting, setWaiting] = useState(false), [hidden, setHidden] = useState(false), [gear, setGear] = useState(false), [using, setUsing] = useState(""), [again, setAgain] = useState(0);
+  const known = useHearing(), mic = which(known);
+  const held = useRef(false), kept = useRef<Float32Array[]>([]), ear = useRef<Ear | null>(null), steady = useRef<Ear | null>(null), turn = useRef(0), since = useRef(0), ending = useRef(false), next = useRef(0); // `next`: until when he listens without his name
   const talking = useRef(false); talking.current = !!speaking;
 
   const ask = useSteady(async (body: { text: string } | { later: string }, heard: string, mine: number, before?: Promise<unknown>): Promise<void> => {
@@ -54,25 +57,33 @@ export default function Mic({ away, onDo, onEntry }: { away: boolean; onDo: (d: 
   // ---- while it is held
   const begin = useSteady(async () => {
     if (held.current || away) return;
-    held.current = true; turn.current++; since.current = performance.now(); kept.current = []; stop(); setShown(null); setState("listening");
+    held.current = true; turn.current++; since.current = performance.now(); kept.current = []; stop(); setShown(null); setState(steady.current ? "listening" : "opening"); setUsing(steady.current?.name ?? "");
     void tell("private/ready", {}).catch(() => {});
     if (steady.current) return; // it is on already
-    try { const e = await open((f) => { if (held.current && kept.current.length < 1700) kept.current.push(f); }, () => {}); if (held.current) ear.current = e; else e.close(); }
-    catch { if (held.current) { held.current = false; setState("idle"); setShown({ ...NOTHING, note: "The microphone isn’t allowed or not connected. Allow it for this page in the browser’s address bar." }); } }
+    const start = async (lost = ""): Promise<void> => {
+      try {
+        const e = await open((f) => { if (!held.current || kept.current.length > 1700) return; if (!kept.current.length) setState("listening"); kept.current.push(f); }, () => { if (held.current) void start(ear.current?.name); });
+        if (!held.current) return e.close();
+        ear.current = e; setUsing(e.name); if (lost || e.fell) setShown({ ...NOTHING, note: `${lost || e.fell} isn’t connected${lost ? " any more" : ""}, so I’m using the Windows default: ${e.name}.` });
+      } catch (e) { if (held.current) { held.current = false; setState("idle"); setShown({ ...NOTHING, note: (e as Error).message }); } }
+    };
+    await start();
   });
   const end = useSteady(async () => {
     if (!held.current) return;
-    held.current = false; const sound = kept.current, mine = turn.current; kept.current = []; ear.current?.close(); ear.current = null;
-    if (sound.length < 12) { setState("idle"); setShown({ ...NOTHING, note: performance.now() - since.current < 700 ? "Hold it while you speak, then let go." : "I heard nothing." }); return; }
+    if (ending.current) return; ending.current = true; if (kept.current.length) await new Promise((r) => setTimeout(r, TAIL)); ending.current = false; if (!held.current) return;
+    held.current = false; const sound = kept.current, mine = turn.current, name = ear.current?.name ?? steady.current?.name ?? "The microphone"; kept.current = []; ear.current?.close(); ear.current = null;
+    if (sound.length < 12) { setState("idle"); setShown({ ...NOTHING, note: performance.now() - since.current < 900 ? "Hold it while you speak, then let go." : "I heard nothing." }); return; }
+    const w = weigh(sound); if (w.silent) { setState("idle"); setShown({ ...NOTHING, note: `${name} sends only silence. It may be muted, or a headset that is switched off. Pick another one under the gear.` }); return; }
     setState("working");
     try {
       const { text } = await tell<{ text: string }>("hear", pcm(sound), true); if (mine !== turn.current) return;
-      if (!text) { setState("idle"); setShown({ ...NOTHING, note: "I heard no words." }); return; }
+      if (!text) { setState("idle"); setShown({ ...NOTHING, note: w.db < -34 ? `I heard no words. ${name} came in very quiet.` : "I heard no words." }); return; }
       await answer(text);
     } catch (e) { if (mine === turn.current) { setState("idle"); setShown({ ...NOTHING, note: (e as Error).message }); } }
   });
   useEffect(() => {
-    const down = (e: KeyboardEvent) => { if (e.key !== " " || e.ctrlKey || e.altKey || e.metaKey || taken() || document.querySelector("main")?.dataset.ready !== "true") return; e.preventDefault(); if (!e.repeat) void begin(); }, up = (e: KeyboardEvent) => { if (e.key === " " && held.current) { e.preventDefault(); void end(); } }, off = () => void end();
+    const down = (e: KeyboardEvent) => { if (e.code !== hearing().key.code || e.ctrlKey || e.altKey || e.metaKey || taken(e.code) || document.querySelector("main")?.dataset.ready !== "true") return; e.preventDefault(); if (!e.repeat) void begin(); }, up = (e: KeyboardEvent) => { if (e.code === hearing().key.code && held.current) { e.preventDefault(); void end(); } }, off = () => void end();
     const click = (e: MouseEvent) => { const a = (e.target as Element).closest?.("a[href]") as HTMLAnchorElement | null; if (a && web(a.href)) { SCREEN.article = a.getAttribute("href")!; SCREEN.clicked = Date.now(); } };
     window.addEventListener("keydown", down); window.addEventListener("keyup", up); window.addEventListener("blur", off); window.addEventListener("pointerup", off); window.addEventListener("pointercancel", off); document.addEventListener("click", click, true);
     return () => { window.removeEventListener("keydown", down); window.removeEventListener("keyup", up); window.removeEventListener("blur", off); window.removeEventListener("pointerup", off); window.removeEventListener("pointercancel", off); document.removeEventListener("click", click, true); held.current = false; ear.current?.close(); ear.current = null; turn.current++; };
@@ -95,16 +106,16 @@ export default function Mic({ away, onDo, onEntry }: { away: boolean; onDo: (d: 
     if (!listens) return;
     let gone = false; const find = new Finder();
     const frame = (f: Float32Array) => { if (held.current) { find.reset(); if (kept.current.length < 1700) kept.current.push(f); return; } const got = find.hear(f, talking.current); if (got === "begun") pause(); else if (got) void heard(got); };
-    void open(frame, () => { steady.current = null; setWaiting(false); }).then((e) => { if (gone) return e.close(); steady.current = e; setWaiting(true); }, () => setShown({ ...NOTHING, note: "I can’t wait for my name: the microphone isn’t allowed or not connected." }));
+    void open(frame, () => { steady.current = null; setWaiting(false); setAgain((n) => n + 1); }).then((e) => { if (gone) return e.close(); steady.current = e; setWaiting(true); }, (e: Error) => { if (!gone) setShown({ ...NOTHING, note: `I can’t listen for my name. ${e.message}` }); });
     return () => { gone = true; steady.current?.close(); steady.current = null; setWaiting(false); resume(); };
-  }, [listens, heard]);
+  }, [listens, heard, mic, again]);
 
   // ---- what was said goes away by itself, unless it is being read
   const box = useRef<HTMLElement>(null);
   useEffect(() => { if (!shown || speaking || state !== "idle") return; const t = setInterval(() => { if (!box.current?.matches(":hover, :focus-within")) setShown(null); }, shown.sources.length ? 25_000 : 11_000); return () => clearInterval(t); }, [shown, speaking, state]);
   const shut = useCallback(() => { turn.current++; stop(); setShown(null); setState("idle"); }, []);
   if (!place || away || (m && !m.hears)) return null;
-  const words = state === "listening" ? "Listening" : state === "working" ? "One moment…" : waiting ? "Listening for “Merlin”" : wake && m && (m.hush || m.muted) ? `Not listening: ${m.muted ? "muted" : "quiet hours"}` : "";
+  const words = state === "opening" ? "Opening the microphone…" : state === "listening" ? `Listening${using && `: ${using}`}` : state === "working" ? "One moment…" : waiting ? "Listening for “Merlin”" : wake && m && (m.hush || m.muted) ? `Not listening: ${m.muted ? "muted" : "quiet hours"}` : "";
   return createPortal(
     <>
       {shown && <aside ref={box} className={css.words} aria-label="Merlin">
@@ -113,10 +124,14 @@ export default function Mic({ away, onDo, onEntry }: { away: boolean; onDo: (d: 
         {shown.sources.length > 0 && <ul>{shown.sources.map((s, i) => { const body = <>{s.title}<small>{[s.by && `Answered by ${s.by}`, s.from, s.day || s.at ? new Date(s.day ? `${s.day}T12:00:00` : s.at! * 1000).toLocaleDateString("en-US", { month: "short", day: "numeric" }) : ""].filter(Boolean).join(", ")}</small></>; return <li key={i}>{s.entry ? <button type="button" onClick={() => onEntry(s.entry)}>{body}</button> : web(s.url) ? <a href={s.url} target="_blank" rel="noopener noreferrer">{body}</a> : body}</li>; })}</ul>}
         <button type="button" className={css.shut} aria-label="Close" onClick={shut}>×</button>
       </aside>}
-      <div className={css.mic} data-state={state} data-on={state === "listening" || waiting}>
-        <button type="button" className={css.hold} aria-label="Hold to talk to Merlin" title="Hold to talk to Merlin. The space bar does the same." aria-pressed={state === "listening"}
+      {gear && <Gear onLeave={() => setGear(false)} />}
+      <div className={css.mic} data-state={state} data-on={state === "listening" || waiting || gear}>
+        <button type="button" className={css.hold} aria-label="Hold to talk to Merlin" title={`Hold to talk to Merlin. ${known.hearing.key.name} does the same.`} aria-pressed={state === "listening"}
           onPointerDown={(e) => { if (e.button === 0) { e.preventDefault(); void begin(); } }} onContextMenu={(e) => e.preventDefault()} onKeyDown={(e) => { if (e.key === " " || e.key === "Enter") { e.preventDefault(); e.stopPropagation(); if (!e.repeat) void begin(); } }} onKeyUp={(e) => { if (e.key === " " || e.key === "Enter") { e.preventDefault(); void end(); } }}>
           <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden><rect x="9" y="3.5" width="6" height="11" rx="3" /><path d="M5.8 11.5a6.2 6.2 0 0 0 12.4 0M12 17.7v3M9 20.7h6" /></svg><i className={css.light} />
+        </button>
+        <button type="button" className={css.gear} aria-label="Voice settings" title="Voice settings" aria-expanded={gear} onClick={() => { setShown(null); void look(); setGear(!gear); }}>
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" aria-hidden><path d="M10.3 3h3.4l.5 2.6 1.9 1.1 2.5-.9 1.7 2.9-2 1.8v2.2l2 1.8-1.7 2.9-2.5-.9-1.9 1.1-.5 2.6h-3.4l-.5-2.6-1.9-1.1-2.5.9-1.7-2.9 2-1.8v-2.2l-2-1.8 1.7-2.9 2.5.9 1.9-1.1z" /><circle cx="12" cy="11.9" r="2.9" /></svg>
         </button>
         <p className={css.state} role="status">{words}</p>
       </div>
