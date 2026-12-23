@@ -283,9 +283,9 @@ class Doors(Case):
 
     def test_recordings(self):
         ears = self.server.worker.ears
-        ears.here, ears.hear = True, lambda sound: f"{len(sound)} bytes"
+        ears.here, ears.listen = True, lambda sound: {"text": f"{len(sound)} bytes", "ask": ""}
         kind = {"Content_Type": "application/octet-stream"}
-        self.assertEqual(self.ask("/hear", b"\0" * 32000, **kind)[2], {"text": "32000 bytes"})
+        self.assertEqual(self.ask("/hear", b"\0" * 32000, **kind)[2], {"text": "32000 bytes", "ask": ""})
         for data in (b"\0" * 100, b"\0" * 32001, b"\0" * (16000 * 2 * 60 + 2)):
             self.assertEqual(self.ask("/hear", data, **kind)[0], 400)
         self.assertEqual(self.ask("/hear", b"\0" * 32000, Origin="https://evil.example", **kind)[0], 403)

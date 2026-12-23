@@ -25,7 +25,7 @@ KEYS = {"plaid_client": ("Plaid client ID", r"[0-9a-f]{24}"), "plaid_sandbox": (
         "finnhub": ("Finnhub key", r"[A-Za-z0-9]{15,60}"), "tiingo": ("Tiingo key", r"[A-Za-z0-9]{30,60}"),
         "calendar": ("Google Calendar secret address", r"https://calendar\.google\.com/calendar/ical/[A-Za-z0-9%._@+-]+/private-[A-Za-z0-9]+/basic\.ics")}
 DEFAULTS = {"mode": "sandbox", "money_at": "06:00"}
-VOICE = {"voice": "blend", "volume": 80, "muted": False, "quiet": True, "from": "22:00", "to": "07:00", "banker": "lewis", "banker_volume": 80, "speed": 1.0, "banker_speed": 1.0, "wake": False}
+VOICE = {"voice": "blend", "volume": 80, "muted": False, "quiet": True, "from": "22:00", "to": "07:00", "banker": "lewis", "banker_volume": 80, "speed": 1.0, "banker_speed": 1.0, "wake": False, "ears": ""}
 CLOCK = r"([01]\d|2[0-3]):[0-5]\d"
 
 
@@ -48,8 +48,8 @@ class Private:
         cfg["topics"] = self.home.note("topics") or [t.strip() for t in cfg.get("interests", "").split(",") if t.strip()]
         self.prices = stocks.Prices(self.vault, self.keys, ask_prices)
         self.reading, self.told, self.pricing, self.seen = threading.Lock(), "", threading.Lock(), 0.0
-        self.gets = {"settings": self.settings, "money": self.money, "report": self.report, "marks": self.marks, "stocks": self.stocks, "trend": self.trend, "voice": self.how, "place": self.around, "spoken": self.spoken, "later": self.later}
-        self.posts = {"key": self.key, "settings": self.change, "connect": self.connect, "read": self.read_now, "category": self.category, "unmark": self.unmark, "prove": self.prove, "watch": self.watch, "alerts": self.alerts, "voice": self.tune, "words": self.words, "say": self.say, "city": self.city, "topics": self.topics, "spoken": self.was_said, "amounts": self.amounts, "talk": self.speak_with, "ready": self.ready, "later": self.not_later}
+        self.gets = {"settings": self.settings, "money": self.money, "report": self.report, "marks": self.marks, "stocks": self.stocks, "trend": self.trend, "voice": self.how, "place": self.around, "spoken": self.spoken, "later": self.later, "clips": lambda q: self.ears.tested()}
+        self.posts = {"key": self.key, "settings": self.change, "connect": self.connect, "read": self.read_now, "category": self.category, "unmark": self.unmark, "prove": self.prove, "watch": self.watch, "alerts": self.alerts, "voice": self.tune, "words": self.words, "say": self.say, "city": self.city, "topics": self.topics, "spoken": self.was_said, "amounts": self.amounts, "talk": self.speak_with, "ready": self.ready, "later": self.not_later, "clips": self.clips}
 
     # ---------------------------------------------------------------- settings
 
@@ -206,13 +206,35 @@ class Private:
     def tune(self, b: Dict[str, Any]) -> Dict[str, Any]:
         new = {k: v for k, v in self.how().items() if k in VOICE}
         for k, v in b.items():
-            fits = {"voice": isinstance(v, str) and v in voices.FOR["merlin"], "banker": isinstance(v, str) and v in voices.FOR["banker"], "wake": isinstance(v, bool), **{x: isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 100 for x in ("volume", "banker_volume")}, **{x: isinstance(v, (int, float)) and not isinstance(v, bool) and 0.8 <= v <= 1.25 for x in ("speed", "banker_speed")}, "muted": isinstance(v, bool), "quiet": isinstance(v, bool),
+            fits = {"voice": isinstance(v, str) and v in voices.FOR["merlin"], "banker": isinstance(v, str) and v in voices.FOR["banker"], "wake": isinstance(v, bool), "ears": isinstance(v, str) and self.ears is not None and v in self.ears.installed(), **{x: isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 100 for x in ("volume", "banker_volume")}, **{x: isinstance(v, (int, float)) and not isinstance(v, bool) and 0.8 <= v <= 1.25 for x in ("speed", "banker_speed")}, "muted": isinstance(v, bool), "quiet": isinstance(v, bool),
                     "from": bool(re.fullmatch(CLOCK, str(v))), "to": bool(re.fullmatch(CLOCK, str(v)))}
             if not fits.get(k):
                 raise Refusal("The voice can’t be set like that.")
             new[k] = v
         self.home.note("voice", new)
         return self.how()
+
+    def ears_model(self) -> str:
+        return (self.home.note("voice") or {}).get("ears", "")
+
+    def clips(self, b: Dict[str, Any]) -> Dict[str, Any]:
+        """The ten sentences: compare the speech models on them, or delete them."""
+        if b.get("delete") is True:
+            n = self.ears.forget_clips()
+            return {**self.ears.tested(), "said": f"{n} recordings deleted." if n else "There are none."}
+        if b.get("compare") is not True or self.ears.busy or not any(s["read"] for s in self.ears.tested()["sentences"]):
+            raise Refusal("Read at least one sentence first." if not self.ears.busy else "They are being compared already.")
+        self.ears.busy = "Starting…"
+
+        def go():
+            try:
+                self.ears.compare()
+            except Exception as e:
+                print(f"[briefing] compare: {type(e).__name__}: {e}", flush=True)
+            finally:
+                self.ears.busy = ""
+        threading.Thread(target=go, daemon=True).start()
+        return self.ears.tested()
 
     def words(self, b: Dict[str, Any]) -> Dict[str, Any]:
         return {"parts": voices.pieces(str(b.get("text") or ""))}

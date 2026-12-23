@@ -2,6 +2,7 @@
 import io
 import json
 import re
+import tempfile
 import time
 import unittest
 from datetime import date, datetime, timedelta
@@ -422,6 +423,31 @@ class Hearing(unittest.TestCase):
         self.assertEqual(hear("I told her about the bank account, and Merlin was there"), {"text": "", "spoke": True})
         self.assertEqual(hear("the second one", open_=True)["text"], "the second one")
         self.assertEqual(hear(""), {"text": "", "spoke": False})
+
+    def ears(self, *said):
+        e = ears.Ears({"speech": "base.en", "data_path": tempfile.gettempdir() + "/no-such-folder"})
+        e.names, e._models = lambda: ["UMOK", "Merlin"], {"base.en": lambda sound, hint, quick: list(said)}
+        return e.listen(b"\0" * 32000)
+
+    def test_doubt_and_silence(self):
+        self.assertEqual(self.ears(), {"text": "", "ask": ""})
+        self.assertEqual(self.ears(("I would like to hear from you.", -1.3, 0.8)), {"text": "", "ask": ""})  # made up out of noise
+        self.assertEqual(self.ears(("How likely is it umok rebounds?", -0.2, 0.0)), {"text": "How likely is it UMOK rebounds?", "ask": ""})
+        self.assertEqual(self.ears(("How likely is it", -0.2, 0.0), ("you mock rebounds?", -0.2, 0.0))["ask"], "How likely is it UMOK rebounds?")
+        self.assertEqual(self.ears(("Open the fault.", -1.1, 0.1)), {"text": "Open the fault.", "ask": "Open the fault."})
+
+    def test_the_sentences(self):
+        self.assertEqual(ears.mistakes("What needs me in M.E.R.L.I.N. today?", "what needs me in merlin today"), (0, 6))
+        self.assertEqual(ears.mistakes("How is it with S&P?", "How's it with S and D?"), (1, 7))
+        with tempfile.TemporaryDirectory() as d:
+            e = ears.Ears({"speech": "base.en", "data_path": d})
+            self.assertEqual(len(e.sentences()), 10)
+            e.keep(2, b"\0\1" * 9000)
+            self.assertEqual([s["read"] for s in e.tested()["sentences"]].index(True), 2)
+            with mock.patch.object(ears, "_whisper", return_value=lambda sound, hint, quick: [("Which bills are due this week?", 0.0, 0.0)]):
+                r = e.compare()
+            self.assertEqual([(m["id"], m["wrong"], m["words"]) for m in r["models"]], [("base.en", 0, 6)])
+            self.assertEqual((e.forget_clips(), e.tested()["results"]["models"][0]["lines"]), (1, []))
 
     def test_he_does_not_hear_himself(self):
         own = ["You’re up 14 percent this month, Sir. The S and P managed 3."]

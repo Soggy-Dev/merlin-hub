@@ -13,7 +13,7 @@ const HERE = process.env.NEXT_PUBLIC_BRIEFING_URL || "http://127.0.0.1:8787";
 interface Source { title: string; url: string; from: string; at?: number | null; day?: string; entry: string; by?: string }
 export interface Deed { stop?: boolean; open?: string; close?: boolean; entry?: string; read?: string }
 interface Answer { heard: string; who: Who; name: string; said: string; sources: Source[]; do: Deed; later: string; first?: boolean }
-interface Shown { heard: string; who: Who; name: string; said: string; sources: Source[]; note: string }
+interface Shown { heard: string; who: Who; name: string; said: string; sources: Source[]; note: string; ask?: string }
 type State = "idle" | "opening" | "listening" | "working";
 const NOTHING: Shown = { heard: "", who: "merlin", name: "Merlin", said: "", sources: [], note: "" }, web = (u: string) => (/^https?:\/\//i.test(u) ? u : undefined);
 
@@ -28,12 +28,13 @@ const top = () => (typeof document === "undefined" ? null : ([...document.queryS
 const watch = (f: () => void) => { const o = new MutationObserver(f); o.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["open"] }); return () => o.disconnect(); };
 /** Whether the key to talk belongs to something else just now. The space bar also presses buttons; any other key only matters where one can write. */
 const taken = (code: string) => !!document.activeElement?.closest(`textarea, select, iframe, [contenteditable='true'], input${code === "Space" ? ", button, a, summary, [role='slider']" : ":not([type='checkbox'], [type='radio'], [type='range'])"}`);
+const YES = /^\W*(yes|yeah|yep|yup|correct|right|exactly|that's (right|it)|i did)\b/i, NO = /^\W*(no|nope|wrong|not that)\b/i;
 const TAIL = 260; // ms that he goes on listening after the button is let go: people let go on their last word
 
 /** Talking to Merlin, and in the vault to the banker. The microphone is on while the button or the space bar is held, or, if that is switched on under the bell, while the word "Merlin" is waited for. */
 export default function Mic({ away, onDo, onEntry }: { away: boolean; onDo: (d: Deed) => void; onEntry: (id: string) => void }) {
   const { manner: m, speaking, trouble } = useVoice(), place = useSyncExternalStore(watch, top, () => null);
-  const [state, setState] = useState<State>("idle"), [shown, setShown] = useState<Shown | null>(null), [waiting, setWaiting] = useState(false), [hidden, setHidden] = useState(false), [gear, setGear] = useState(false), [using, setUsing] = useState(""), [again, setAgain] = useState(0);
+  const [state, setState] = useState<State>("idle"), [shown, setShown] = useState<Shown | null>(null), [waiting, setWaiting] = useState(false), [hidden, setHidden] = useState(false), [gear, setGear] = useState(false), [using, setUsing] = useState(""), [again, setAgain] = useState(0), [mending, setMending] = useState<string | null>(null), asked = useRef("");
   const known = useHearing(), mic = which(known);
   const held = useRef(false), kept = useRef<Float32Array[]>([]), ear = useRef<Ear | null>(null), steady = useRef<Ear | null>(null), turn = useRef(0), since = useRef(0), ending = useRef(false), next = useRef(0); // `next`: until when he listens without his name
   const talking = useRef(false); talking.current = !!speaking;
@@ -52,13 +53,30 @@ export default function Mic({ away, onDo, onEntry }: { away: boolean; onDo: (d: 
     setState("idle");
     if (a.said) { await speak("talk", a.said, { who: a.who }); if (mine === turn.current && a.said.trim().endsWith("?")) next.current = Date.now() + 9000; }
   });
-  const answer = useSteady(async (text: string) => { const mine = ++turn.current; setState("working"); try { await ask({ text }, text, mine); } catch (e) { if (mine === turn.current) { setState("idle"); setShown({ ...NOTHING, heard: text, note: (e as Error).message }); } } });
+  const answer = useSteady(async (text: string) => { const mine = ++turn.current; asked.current = ""; setMending(null); setState("working"); setShown({ ...NOTHING, heard: text }); try { await ask({ text }, text, mine); } catch (e) { if (mine === turn.current) { setState("idle"); setShown({ ...NOTHING, heard: text, note: (e as Error).message }); } } });
 
+  /** What was heard, on its way to an answer. If the ears aren't sure, he asks first; "yes" then means what he asked. */
+  const take = useSteady(async (text: string, ask: string) => {
+    const doubt = asked.current; asked.current = "";
+    if (doubt && YES.test(text)) return answer(doubt);
+    if (doubt && NO.test(text)) { setState("idle"); setShown({ ...NOTHING, note: "Say it again, or click on the words to correct them.", heard: doubt }); return; }
+    if (!ask) return answer(text);
+    const mine = turn.current; asked.current = ask; setState("idle"); setShown({ ...NOTHING, heard: text, ask });
+    await speak("talk", `Did you say: ${ask.replace(/[.?!]+$/, "")}?`, { who: "merlin" }); if (mine === turn.current) next.current = Date.now() + 9000;
+  });
+  /** The words so far, while somebody still speaks. */
+  const follow = useSteady(async (mine: number) => {
+    for (let had = 0; held.current && mine === turn.current; await new Promise((r) => setTimeout(r, 220))) {
+      const n = kept.current.length; if (n < 28 || n - had < 14) continue; had = n;
+      try { const { text } = await tell<{ text: string }>("hear?part=1", pcm(kept.current.slice(0, n)), true); if (held.current && mine === turn.current && text) setShown({ ...NOTHING, heard: text }); } catch { return; }
+    }
+  });
   // ---- while it is held
   const begin = useSteady(async () => {
     if (held.current || away) return;
-    held.current = true; turn.current++; since.current = performance.now(); kept.current = []; stop(); setShown(null); setState(steady.current ? "listening" : "opening"); setUsing(steady.current?.name ?? "");
+    held.current = true; turn.current++; since.current = performance.now(); kept.current = []; stop(); setMending(null); setShown(null); setState(steady.current ? "listening" : "opening"); setUsing(steady.current?.name ?? "");
     void tell("private/ready", {}).catch(() => {});
+    void follow(turn.current);
     if (steady.current) return; // it is on already
     const start = async (lost = ""): Promise<void> => {
       try {
@@ -77,9 +95,9 @@ export default function Mic({ away, onDo, onEntry }: { away: boolean; onDo: (d: 
     const w = weigh(sound); if (w.silent) { setState("idle"); setShown({ ...NOTHING, note: `${name} sends only silence. It may be muted, or a headset that is switched off. Pick another one under the gear.` }); return; }
     setState("working");
     try {
-      const { text } = await tell<{ text: string }>("hear", pcm(sound), true); if (mine !== turn.current) return;
+      const { text, ask: doubt } = await tell<{ text: string; ask: string }>("hear", pcm(sound), true); if (mine !== turn.current) return;
       if (!text) { setState("idle"); setShown({ ...NOTHING, note: w.db < -34 ? `I heard no words. ${name} came in very quiet.` : "I heard no words." }); return; }
-      await answer(text);
+      await take(text, doubt);
     } catch (e) { if (mine === turn.current) { setState("idle"); setShown({ ...NOTHING, note: (e as Error).message }); } }
   });
   useEffect(() => {
@@ -99,7 +117,7 @@ export default function Mic({ away, onDo, onEntry }: { away: boolean; onDo: (d: 
       const a = await tell<{ text: string; spoke: boolean; called?: boolean }>(`private/wake?speaking=${+spoke}&open=${+free}`, pcm(sound), true);
       if (held.current || mine !== turn.current) return;
       if (a.called) { stop(); next.current = Date.now() + 9000; setShown({ ...NOTHING, note: "" , said: "Yes?" }); void tell("private/ready", {}).catch(() => {}); return; }
-      if (a.text) { next.current = 0; stop(); await answer(a.text); } else if (spoke && a.spoke) stop(); else resume(); // somebody spoke, though not to him: he still doesn't talk over them
+      if (a.text) { next.current = 0; stop(); await take(a.text, ""); } else if (spoke && a.spoke) stop(); else resume(); // somebody spoke, though not to him: he still doesn't talk over them
     } catch { resume(); }
   });
   useEffect(() => {
@@ -112,14 +130,16 @@ export default function Mic({ away, onDo, onEntry }: { away: boolean; onDo: (d: 
 
   // ---- what was said goes away by itself, unless it is being read
   const box = useRef<HTMLElement>(null);
-  useEffect(() => { if (!shown || speaking || state !== "idle") return; const t = setInterval(() => { if (!box.current?.matches(":hover, :focus-within")) setShown(null); }, shown.sources.length ? 25_000 : 11_000); return () => clearInterval(t); }, [shown, speaking, state]);
-  const shut = useCallback(() => { turn.current++; stop(); setShown(null); setState("idle"); }, []);
+  useEffect(() => { if (!shown || speaking || state !== "idle" || mending !== null) return; const t = setInterval(() => { if (!box.current?.matches(":hover, :focus-within")) setShown(null); }, shown.sources.length || shown.ask ? 25_000 : 11_000); return () => clearInterval(t); }, [shown, speaking, state, mending]);
+  const shut = useCallback(() => { turn.current++; asked.current = ""; setMending(null); stop(); setShown(null); setState("idle"); }, []);
   if (!place || away || (m && !m.hears)) return null;
   const words = state === "opening" ? "Opening the microphone…" : state === "listening" ? `Listening${using && `: ${using}`}` : state === "working" ? "One moment…" : waiting ? "Listening for “Merlin”" : wake && m && (m.hush || m.muted) ? `Not listening: ${m.muted ? "muted" : "quiet hours"}` : "";
   return createPortal(
     <>
       {shown && <aside ref={box} className={css.words} aria-label="Merlin">
-        {shown.heard && <p className={css.heard}>“{shown.heard}”</p>}
+        {shown.heard && (mending === null ? <p className={css.heard}>{state === "idle" ? <button type="button" title="Click to correct it" onClick={() => setMending(shown.ask || shown.heard)}>“{shown.heard}”</button> : `“${shown.heard}”`}</p>
+          : <form className={css.mend} onSubmit={(e) => { e.preventDefault(); const t = mending.trim(); if (t.length > 1) { stop(); void answer(t); } }}><input autoFocus aria-label="What you said" value={mending} maxLength={300} onChange={(e) => setMending(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setMending(null); } }} /><button type="submit">Ask</button></form>)}
+        {shown.ask && mending === null && <div role="status" className={css.asks}><p>Did you say “{shown.ask}”</p><button type="button" onClick={() => { stop(); void answer(shown.ask!); }}>Yes</button><button type="button" onClick={() => { stop(); setMending(shown.ask!); }}>Correct it</button></div>}
         <div role="status">{shown.said && <p className={css.said}><b>{shown.name}:</b> {shown.said}</p>}{(shown.note || (shown.said && trouble)) && <p className={css.note}>{shown.note || trouble}</p>}</div>
         {shown.sources.length > 0 && <ul>{shown.sources.map((s, i) => { const body = <>{s.title}<small>{[s.by && `Answered by ${s.by}`, s.from, s.day || s.at ? new Date(s.day ? `${s.day}T12:00:00` : s.at! * 1000).toLocaleDateString("en-US", { month: "short", day: "numeric" }) : ""].filter(Boolean).join(", ")}</small></>; return <li key={i}>{s.entry ? <button type="button" onClick={() => onEntry(s.entry)}>{body}</button> : web(s.url) ? <a href={s.url} target="_blank" rel="noopener noreferrer">{body}</a> : body}</li>; })}</ul>}
         <button type="button" className={css.shut} aria-label="Close" onClick={shut}>×</button>

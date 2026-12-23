@@ -12,7 +12,7 @@ from typing import Any, Dict
 
 from . import caller
 from . import ears as speech
-from . import machine, music, talk, write
+from . import machine, music, names, talk, write
 from .catalog import SOURCES
 from .net import Reader
 from .private import Private, Refusal
@@ -72,6 +72,7 @@ class Worker(threading.Thread):
         self.cfg, self.store, self.brain, self.busy, self.ears = cfg, store, brain, threading.Lock(), speech.Ears(cfg)
         if private:
             private.ears, private.talk = self.ears, talk.Talk(cfg, store, private, brain)
+            self.ears.chosen, self.ears.names = private.ears_model, lambda: names.gather(private, store)
 
     def run(self):
         while True:
@@ -121,7 +122,7 @@ class Worker(threading.Thread):
 
 
 def handler(cfg, store, brain, worker, private=None):
-    names = {f"127.0.0.1:{cfg['port']}", f"localhost:{cfg['port']}"}
+    hosts = {f"127.0.0.1:{cfg['port']}", f"localhost:{cfg['port']}"}
 
     class Handler(BaseHTTPRequestHandler):
         server_version, sys_version, timeout = "briefing", "", 30
@@ -129,7 +130,7 @@ def handler(cfg, store, brain, worker, private=None):
         def allowed(self) -> bool:
             """Only this computer, by its own name, and only the hall's pages: a website that is open in the browser gets nothing."""
             origin = self.headers.get("Origin")
-            if self.client_address[0] != "127.0.0.1" or self.headers.get("Host") not in names or (origin and origin not in cfg["pages"]) or (not origin and self.headers.get("Sec-Fetch-Site", "none") not in ("none", "same-origin")):
+            if self.client_address[0] != "127.0.0.1" or self.headers.get("Host") not in hosts or (origin and origin not in cfg["pages"]) or (not origin and self.headers.get("Sec-Fetch-Site", "none") not in ("none", "same-origin")):
                 self.reply(403, {"error": "not allowed"})
                 return False
             return True
@@ -210,6 +211,16 @@ def handler(cfg, store, brain, worker, private=None):
                 print(f"[briefing] wake: {type(e).__name__}", flush=True)
                 self.reply(500, {"error": "I couldn’t make that out."})
 
+        def clip(self, q: Dict[str, str]) -> None:
+            """One sentence that was read out for the comparison. The only sound that is ever saved, in local/, until the test is over."""
+            size = int(self.headers.get("Content-Length") or 0) if (self.headers.get("Content-Length") or "0").isdigit() else 0
+            n = int(q.get("n", "-1")) if q.get("n", "").isdigit() else -1
+            if not 0 <= n < len(worker.ears.sentences()) or size % 2 or not speech.RATE // 2 < size <= speech.RATE * 2 * 20 or self.headers.get("Content-Type") != "application/octet-stream":
+                self.drop(size)
+                return self.reply(400, {"error": "not a sentence of the test"})
+            worker.ears.keep(n, self.take(size))
+            self.reply(200, worker.ears.tested())
+
         def drop(self, size: int) -> None:
             """Takes in what is refused, up to a point: closing the line on it would lose the answer on its way."""
             self.taken, left = True, min(size, 8_000_000)
@@ -243,7 +254,7 @@ def handler(cfg, store, brain, worker, private=None):
                 self.reply(200, {})
 
         def do_GET(self):
-            if self.path.startswith("/connect/") and self.client_address[0] == "127.0.0.1" and self.headers.get("Host") in names and caller.from_here(self.client_address[1], self.server.server_address[1]):
+            if self.path.startswith("/connect/") and self.client_address[0] == "127.0.0.1" and self.headers.get("Host") in hosts and caller.from_here(self.client_address[1], self.server.server_address[1]):
                 return self.connect(self.path[9:])  # opened from the hall as a window; the address itself is the ticket, and it is good for one connection
             if not self.allowed():
                 return
@@ -270,7 +281,7 @@ def handler(cfg, store, brain, worker, private=None):
 
         def do_POST(self):
             if self.path.startswith("/connect/"):
-                if not private or self.client_address[0] != "127.0.0.1" or not caller.from_here(self.client_address[1], self.server.server_address[1]) or self.headers.get("Host") not in names or self.headers.get("Origin") != f"http://{self.headers.get('Host')}":
+                if not private or self.client_address[0] != "127.0.0.1" or not caller.from_here(self.client_address[1], self.server.server_address[1]) or self.headers.get("Host") not in hosts or self.headers.get("Origin") != f"http://{self.headers.get('Host')}":
                     return self.reply(403, {"error": "not allowed"})
                 given = self.body()
                 return self.told(lambda b: private.finished(self.path[9:], b), given) if given else self.reply(400, {"error": "not an answer"})
@@ -281,15 +292,17 @@ def handler(cfg, store, brain, worker, private=None):
                     return
                 if self.path.partition("?")[0] == "/private/wake":
                     return self.listen(dict(urllib.parse.parse_qsl(self.path.partition("?")[2])))
+                if self.path.partition("?")[0] == "/private/clip":
+                    return self.clip(dict(urllib.parse.parse_qsl(self.path.partition("?")[2])))
                 how, given = private.posts.get(self.path[9:]), self.body()
                 return self.told(how, given) if how and given is not None else self.reply(400 if how else 404, {"error": "not something I can do"})
             size = int(self.headers.get("Content-Length") or 0) if (self.headers.get("Content-Length") or "0").isdigit() else 0
-            if self.path == "/hear":
+            if self.path in ("/hear", "/hear?part=1"):
                 if not worker.ears.here or size % 2 or not speech.RATE // 2 < size <= speech.RATE * 2 * speech.LONGEST or self.headers.get("Content-Type") != "application/octet-stream":
                     self.drop(size)
                     return self.reply(400, {"error": "not a recording of up to a minute"})
                 try:
-                    return self.reply(200, {"text": worker.ears.hear(self.take(size))})
+                    return self.reply(200, {"text": worker.ears.hear(self.take(size), quick=True)} if self.path.endswith("part=1") else worker.ears.listen(self.take(size)))
                 except Exception as e:
                     print(f"[briefing] hear: {type(e).__name__}: {e}", flush=True)
                     return self.reply(500, {"error": "I couldn’t make that out. Type the question instead."})
