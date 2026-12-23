@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MathUtils } from "three";
 import { useAgents } from "@/components/agents";
 import { useTopics } from "@/components/topics";
@@ -10,7 +10,7 @@ import GodsEye from "@/components/hall/GodsEye";
 import BoardView, { type Open } from "@/components/hall/BoardView";
 import Undo, { type Note } from "@/components/Undo";
 import OrbView from "@/components/hall/OrbView";
-import { EYE, EYE_ONLY, NO_NODES, type Layer } from "@/components/hall/useNodes";
+import { mapOf, NO_DOTS, NO_NODES, type Layer } from "@/components/hall/useNodes";
 import type { Gate } from "@/components/hall/Portal";
 import { useLive } from "@/components/hall/live";
 import { useMusic } from "@/components/hall/music";
@@ -19,9 +19,9 @@ import { stop, useDaily, useHush, useVoice } from "@/components/hall/voice";
 import { BOARDS, boardFor, isBoard } from "@/components/hall/board";
 import { useDrone } from "@/components/hall/Drone";
 import { markOpened } from "@/components/hall/fresh";
-import { verdictOf, type Entry } from "@/components/hall/entry";
+import { ago, verdictOf, type Entry } from "@/components/hall/entry";
 import type { Act, Door } from "@/components/hall/Opening";
-import { useRecords } from "@/components/hall/records";
+import { useAway, useRecords } from "@/components/hall/records";
 import { allReady, progress, TAGS } from "@/components/hall/stage";
 import { now } from "@/components/hall/live";
 import { useSteady } from "@/components/steady";
@@ -115,12 +115,13 @@ export default function HallPage() {
     return () => window.removeEventListener("keydown", key);
   }, [back, open, shut, ask, card, closeUp]);
 
+  const [dot, setDot] = useState<string | null>(null);
   useEffect(() => {
-    const hot = hover || !!agent;
+    const hot = focus ? !!dot : hover || !!agent;
     if (hot) document.body.dataset.sceneHot = "1";
     else delete document.body.dataset.sceneHot;
     document.body.classList.toggle("cursor-hot", hot);
-  }, [hover, agent]);
+  }, [hover, agent, focus, dot]);
 
   const onAgent = useCallback((id: Agent, over: boolean) => setAgent((now) => (over ? id : now === id ? null : now)), []);
   const { off, toggle } = useSound(), { music, toggleMusic } = useMusic(ready && !still);
@@ -132,6 +133,9 @@ export default function HallPage() {
   useEffect(() => { if (!news) return; const t = setTimeout(() => setFiled(news), 8000); return () => clearTimeout(t); }, [news]); // the boards change once the letter has gone into the orb
   const { records, all, failed, rate, reload } = useRecords(!!agents, filed);
   const changed = useCallback(() => { void reload(); }, [reload]);
+  const { archived, trashed } = useAway(focus, all);
+  const inside = layer === "topics" && !ask.trim() && !open, map = useMemo(() => mapOf(records ?? [], topics), [records, topics]), nodes = inside ? map.nodes : NO_NODES, dots = inside ? map.dots : NO_DOTS;
+  const pointed = dot && inside ? all?.find((e) => e.id === dot) : undefined;
   const onEntry = useSteady((id: string) => { const e = all?.find((x) => x.id === id); if (e) show({ board: boardFor(e), entry: id }); });
   // Archived or deleted: its scroll burns at once, and for a few seconds that can be undone. Nothing is asked first, since both can be restored.
   const [note, setNote] = useState<Note | null>(null), noted = useRef(0);
@@ -147,9 +151,16 @@ export default function HallPage() {
       void reload();
     });
   }, [live, reload, shut]);
+  const bringBack = useCallback(async (e: Entry, from: "archived" | "trash") => {
+    const name = e.short_title || e.title, tell = (text: string) => setNote({ key: ++noted.current, text });
+    try { const r = await fetch(`${API_URL}/api/submissions/many`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids: [e.id], action: from === "trash" ? "restore" : "unarchive" }) }); if (!r.ok) throw new Error(String(r.status)); tell(`“${name}” is back.`); }
+    catch { tell(`“${name}” couldn’t be brought back just now. Try again.`); }
+    void reload();
+  }, [reload]);
   const onMember = useSteady((id: Agent) => { if (layer !== "hall" || open) return; live.current.poke[id] = now(); setCloseUp(null); setCard((c) => (c === id ? null : id)); });
   const onBoard = useSteady((id: string) => {
     if (id === "GEMMA") return onMember(id);
+    if (layer !== "hall" && !open && isBoard(id)) return onAway(); // the boards at the sides are not there while the orb is open
     if (layer !== "hall" || open) return;
     setCard(null);
     if (id === "VAULT") { setCloseUp(null); setAgent(null); setVault(true); return; }
@@ -161,8 +172,8 @@ export default function HallPage() {
     if (gate === "shut" && came.current) buttons.current.get("eye")?.focus({ preventScroll: true });
     came.current = gate !== "shut";
   }, [gate]);
-  const onPick = useSteady(() => { if (layer === "hall" && !open) { setCard(null); setCloseUp(null); go("topics"); } });
-  const onAway = useSteady(() => { if (open) shut(); else if (card || closeUp) { setCard(null); setCloseUp(null); } else if (gate === "shut") back(); });
+  const onPick = useSteady(() => { if (pointed) return onEntry(pointed.id); if (layer === "hall" && !open) { setCard(null); setCloseUp(null); go("topics"); } });
+  const onAway = useSteady(() => { if (pointed) onEntry(pointed.id); else if (open) shut(); else if (card || closeUp) { setCard(null); setCloseUp(null); } else if (gate === "shut") back(); });
   const turnBy = (e: React.KeyboardEvent) => {
     const step = MathUtils.degToRad(10), max = MathUtils.degToRad(40);
     const dir = e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : 0;
@@ -178,7 +189,7 @@ export default function HallPage() {
   return (
     <main ref={root} className={styles.hall} data-ready={ready} data-act={act} data-gate={gate} data-reading={!!open}>
       <GodsEye gate={gate} wanted={hotNode === "eye"} beyond={beyond} onLeave={back} />
-      {prepared && <HallScene hover={hover} focus={focus} turn={turn} still={still} live={live} agents={agents} agent={agent} onAgent={onAgent} onHover={setHover} onPick={onPick} onAway={onAway} nodes={layer === "topics" && !ask.trim() && !open ? EYE_ONLY : NO_NODES} hotNode={hotNode} nodeButton={nodeButton} gate={gate} onThrough={onThrough} onBack={onBack} labels={root} records={records} drone={drone} closeUp={open?.board ?? closeUp} onThere={setThere} door={door} beyond={beyond} onAct={setAct} onMember={onMember} onBoard={onBoard} />}
+      {prepared && <HallScene hover={hover} focus={focus} turn={turn} still={still} live={live} agents={agents} agent={agent} onAgent={onAgent} onHover={setHover} onPick={onPick} onAway={onAway} nodes={nodes} dots={dots} onDot={setDot} hotNode={hotNode} nodeButton={nodeButton} gate={gate} onThrough={onThrough} onBack={onBack} labels={root} records={records} drone={drone} closeUp={open?.board ?? closeUp} onThere={setThere} door={door} beyond={beyond} onAct={setAct} onMember={onMember} onBoard={onBoard} />}
       <h1 className={styles.title}>Merlin</h1>
       <div ref={tag("name")} className={styles.tag}><span className={styles.agentName} data-shown={!!agent && ready && !card && !closeUp && !open && !focus}>{nameOf(agent)}</span></div>
       {card && !focus && (
@@ -232,15 +243,19 @@ export default function HallPage() {
         Merlin: all audit entries
       </button>
       <span id="orb-keys" hidden>Left and right arrow keys turn the orb.</span>
-      {focus && <OrbView layer={layer} shown={gate === "shut" && !open} records={records} all={all} topics={topics} agents={agents} failed={failed} ask={ask} onAsk={setAsk} onTopic={go} onEntry={onEntry} onRate={rate} />}
+      {focus && <OrbView layer={layer} shown={gate === "shut" && !open} records={records} all={all} archived={archived} trashed={trashed} onBack={bringBack} topics={topics} agents={agents} failed={failed} ask={ask} onAsk={setAsk} onTopic={go} onEntry={onEntry} onRate={rate} />}
       {layer === "topics" && !ask.trim() && (
         <div className={styles.nodes} data-shown={gate === "shut" && !open} inert={gate !== "shut" || !!open}>
-          <button ref={(el) => { if (el) buttons.current.set(EYE.id, el); else buttons.current.delete(EYE.id); }} type="button" className={styles.node} data-kind="eye" data-hot={hotNode === EYE.id} data-no-snap
-            onPointerEnter={() => setHotNode(EYE.id)} onPointerLeave={() => setHotNode(null)} onFocus={() => setHotNode(EYE.id)} onBlur={() => setHotNode(null)} onClick={() => { setHotNode(null); setGate("opening"); }}>
-            <span className={styles.nodeName}>{EYE.label}<small>{EYE.note}</small></span>
-          </button>
+          {map.nodes.map((n) => (
+            <button key={n.id} ref={(el) => { if (el) buttons.current.set(n.id, el); else buttons.current.delete(n.id); }} type="button" className={styles.node} data-kind={n.kind} data-hot={hotNode === n.id} data-no-snap
+              onPointerEnter={() => setHotNode(n.id)} onPointerLeave={() => setHotNode(null)} onFocus={() => setHotNode(n.id)} onBlur={() => setHotNode(null)} onClick={() => { setHotNode(null); if (n.kind === "eye") setGate("opening"); else go(n.id); }}>
+              {n.count !== undefined && <span className={styles.nodeCount}>{n.count}</span>}
+              <span className={styles.nodeName}>{n.label}<small data-waiting={!!n.waiting}>{n.note}</small></span>
+            </button>
+          ))}
         </div>
       )}
+      <div ref={tag("entry")} className={styles.tag}><p className={styles.dot} data-shown={!!pointed && gate === "shut"}>{pointed && <><b>{pointed.short_title || pointed.title}</b><small>{agents?.find((a) => a.id === pointed.source_agent)?.name ?? pointed.source_agent}, {ago(pointed.created_at)}{pointed.rating === "needs_you" && <em>, needs you</em>}</small></>}</p></div>
       {cut && !open && gate === "shut" && <p className={styles.cut} role="alert"><strong>Connector offline</strong>ChatGPT, Claude and other apps can’t reach the hub. To fix it, double-click the M.E.R.L.I.N icon on your desktop.</p>}
       <p className={styles.status} role="status" data-shown={!!status && !focus && !open && !note}>{status}</p>
       <button type="button" className={styles.sound} aria-label={off ? "Turn sound on" : "Mute sound"} data-tip={off ? "Turn sound on" : "Mute sound"} data-off={off} data-away={gate !== "shut" || !!open} onClick={toggle}>

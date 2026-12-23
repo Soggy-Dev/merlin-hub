@@ -26,7 +26,7 @@ import Streams from "./Streams";
 import Shader from "./Shader";
 import { DUST_FRAG, DUST_VERT } from "./shaders";
 import Nodes from "./Nodes";
-import type { OrbNode } from "./useNodes";
+import type { Dot, OrbNode } from "./useNodes";
 import Ledger from "./Ledger";
 import Runes from "./Runes";
 import Portal, { diveOf, type Gate, type Passage } from "./Portal";
@@ -215,6 +215,9 @@ function HallScene(props: {
   onPick: () => void;
   onAway: () => void;
   nodes: OrbNode[];
+  dots: Dot[];
+  /** The entry under the pointer in the open orb. */
+  onDot: (id: string | null) => void;
   hotNode: string | null;
   nodeButton: (id: string) => HTMLElement | null | undefined;
   gate: Gate;
@@ -262,7 +265,7 @@ function HallScene(props: {
           <Stage name="council"><group name={OWN}>
             <HallCharacters agents={agents} hot={props.agent} still={still} live={live} onHover={props.onAgent} onPick={props.onMember} />
             {agents.filter((a) => a.place === "table").map((a) => <Ledger key={a.id} who={a} hot={props.agent === a.id} still={still} live={live} onHover={props.onAgent} onPick={props.onMember} />)}
-            <Boards look={gemma} records={props.records} agents={agents} live={live} still={still} hot={props.agent} reading={props.closeUp} onHover={props.onAgent} onPick={props.onBoard} />
+            <Boards look={gemma} records={props.records} agents={agents} live={live} still={still} hot={props.agent} reading={props.closeUp} inside={props.focus && !isBoard(props.closeUp)} onHover={props.onAgent} onPick={props.onBoard} />
             <Suspense fallback={null}>{props.drone && <Drone key={props.drone.saved} info={props.drone} open={props.closeUp === "DRONE"} hot={props.agent === "DRONE"} still={still} live={live} onHover={props.onAgent} onPick={() => props.onBoard("DRONE")} />}</Suspense>
           </group></Stage>
         </Suspense>
@@ -277,7 +280,7 @@ function HallScene(props: {
             <Portal gate={props.gate} passage={passage} eye={eye} still={still} beyond={props.beyond} onThrough={props.onThrough} onBack={props.onBack} />
             <Nodes nodes={REHEARSAL} hot={null} still={still} turn={props.turn} button={nobody} eye={aside} />
           </Stage>
-          <Nodes nodes={props.nodes} hot={props.hotNode} still={still} turn={props.turn} button={props.nodeButton} eye={eye} />
+          <Nodes nodes={props.nodes} dots={props.dots} onDot={props.onDot} hot={props.hotNode} still={still} turn={props.turn} button={props.nodeButton} eye={eye} />
         </Suspense>
       )}
     </Canvas>

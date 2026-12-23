@@ -25,3 +25,16 @@ export function useRecords(on: boolean, news: number) {
   }, [load]);
   return { records, all, failed: failed && !all, rate, reload: load };
 }
+
+/** What has been archived or put in the trash. The hub leaves both out of its normal list, so they are asked for when the orb opens. */
+export function useAway(on: boolean, news: unknown) {
+  const [archived, setArchived] = useState<Entry[]>([]), [trashed, setTrashed] = useState<Entry[]>([]);
+  useEffect(() => {
+    if (!on) return;
+    let gone = false;
+    const get = async (which: string, set: (e: Entry[]) => void) => { try { const r = await fetch(`${API_URL}/api/submissions?${which}=true&limit=500`); if (r.ok) { const list = await r.json(); if (!gone) set(list); } } catch { /* the orb already says when the hub can't be reached */ } };
+    void get("archived", setArchived); void get("trashed", setTrashed);
+    return () => { gone = true; };
+  }, [on, news]);
+  return { archived, trashed };
+}

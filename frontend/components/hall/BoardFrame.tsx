@@ -67,8 +67,18 @@ function slateTexture() {
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
 }
 
+/** How far the boards at the sides have gone while the orb is open: 0 there, 1 gone. */
+export const GONE = { value: 0 };
+/** The same material, but it can dissolve. It stays a solid one, so nothing has to be sorted or built again when it does. */
+function dissolving(m: THREE.MeshStandardMaterial) {
+  const c = m.clone();
+  c.onBeforeCompile = (s) => { s.uniforms.uGone = GONE; s.fragmentShader = `uniform float uGone;\n${s.fragmentShader}`.replace("#include <clipping_planes_fragment>", "#include <clipping_planes_fragment>\n  if(fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(0.06711056,0.00583715))))<uGone) discard;"); };
+  c.customProgramCacheKey = () => "dissolving";
+  return c;
+}
+
 export interface FrameSize { w: number; h: number; floor: number; great: boolean }
-/** The boards themselves, without what is written on them. All of them share three materials. */
+/** The boards themselves, without what is written on them. The two at the sides share materials that can dissolve. */
 export function useFrames(sizes: FrameSize[]) {
   withGl(useThree((s) => s.gl));
   const maps = useLoader(StoneLoader, OAK);
@@ -77,7 +87,7 @@ export function useFrames(sizes: FrameSize[]) {
     const oak = new THREE.MeshStandardMaterial({ map, normalMap, roughnessMap, color: "#b2946c", normalScale: new THREE.Vector2(1.1, 1.1), emissive: "#ff9a55", emissiveMap: map, emissiveIntensity: 0.075 }), iron = new THREE.MeshStandardMaterial({ color: "#3b3633", metalness: 0.88, roughness: 0.48 }), chalk = new THREE.MeshStandardMaterial({ color: "#d8d2c4", roughness: 0.95 });
     const wiped = slateTexture(), slate = new THREE.MeshStandardMaterial({ map: wiped, roughness: 0.86, emissive: "#ffe2c4", emissiveMap: wiped, emissiveIntensity: 0.42 }); // a little light of their own stands for the many fires that are only baked into the walls
     for (const [m, k] of [[oak, 0.55], [iron, 1.5], [chalk, 0.6], [slate, 0.5]] as const) mirrors(m, k);
-    return { mats: { oak, iron, chalk, slate }, sets: sizes.map((s) => build(s.w, s.h, s.floor, s.great)) };
+    return { mats: { oak, iron, chalk, slate }, side: { oak: dissolving(oak), iron: dissolving(iron), chalk: dissolving(chalk), slate: dissolving(slate) }, sets: sizes.map((s) => build(s.w, s.h, s.floor, s.great)) };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [maps]);
 }

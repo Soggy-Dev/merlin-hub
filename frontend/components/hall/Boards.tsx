@@ -6,7 +6,7 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { BLANK, nameIn, type AgentInfo, type Look } from "../agents";
 import { ago, toneOf, type Entry } from "./entry";
-import { useFrames } from "./BoardFrame";
+import { GONE, useFrames } from "./BoardFrame";
 import { BOARDS, facing, onGreat, waits, type BoardId } from "./board";
 import { chartOf, pretty } from "./figure";
 import { isNew, useOpened } from "./fresh";
@@ -125,16 +125,16 @@ function blank(from: THREE.Object3D) {
 }
 interface Desk { ctx: CanvasRenderingContext2D; tex: THREE.CanvasTexture; pages: Page[]; at: number; shown: string; pen: Pen | null; t: number; long: number; since: number; clearing: number }
 
-export default function Boards({ look, records, agents, live, still, hot, reading, onHover, onPick }: { look: Look; records: Entry[] | null; agents: AgentInfo[] | null; live: React.RefObject<Live>; still: boolean; hot: string | null; reading: string | null; onHover: (id: string, over: boolean) => void; onPick: (id: string) => void }) {
+export default function Boards({ look, records, agents, live, still, hot, reading, inside, onHover, onPick }: { look: Look; records: Entry[] | null; agents: AgentInfo[] | null; live: React.RefObject<Live>; still: boolean; hot: string | null; reading: string | null; /** The orb is open, so the boards at the sides are out of the way. */ inside: boolean; onHover: (id: string, over: boolean) => void; onPick: (id: string) => void }) {
   const gltf = useLoader(GLTFLoader, look.url, withDraco), aniso = useThree((s) => s.gl.capabilities.getMaxAnisotropy());
   const desks = useMemo(() => new Map(BOARDS.map((b): [string, Desk] => {
     const c = document.createElement("canvas"); c.width = W; c.height = H;
     const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.NoColorSpace; tex.anisotropy = Math.min(8, aniso);
     return [b.id, { ctx: c.getContext("2d")!, tex, pages: [], at: 0, shown: "", pen: null, t: 0, long: 1, since: 0, clearing: 0 }];
   })), [aniso]);
-  const u = useMemo(() => new Map(BOARDS.map((b) => [b.id, { uTex: { value: desks.get(b.id)!.tex }, uShow: { value: 0 }, uTime: { value: 0 }, uHot: { value: 0 }, uAway: { value: 0 } }])), [desks]);
+  const u = useMemo(() => new Map(BOARDS.map((b) => [b.id, { uTex: { value: desks.get(b.id)!.tex }, uShow: { value: 0 }, uTime: { value: 0 }, uHot: { value: 0 }, uAway: { value: 0 }, uGone: { value: 0 } }])), [desks]);
   const frames = useFrames(BOARDS.map((b) => ({ w: b.width, h: b.height, floor: -b.pos[1], great: b.id === "great" })));
-  const font = useRef("serif"), panels = useRef(new Map<string, THREE.Mesh>());
+  const font = useRef("serif"), panels = useRef(new Map<string, THREE.Mesh>()), sides = useRef(new Map<string, THREE.Group>());
   useEffect(() => { font.current = getComputedStyle(document.querySelector("main")!).getPropertyValue("--font-hand") || "serif"; }, []);
   const seen = useOpened();
   useEffect(() => {
@@ -162,6 +162,7 @@ export default function Boards({ look, records, agents, live, still, hot, readin
 
   useFrame((s, dt) => {
     const step = Math.min(dt, 0.05), t = still ? 0 : s.clock.elapsedTime, L = live.current, ease = (k: number) => (still ? 1 : 1 - Math.exp(-step * k));
+    GONE.value = still ? +inside : THREE.MathUtils.clamp(GONE.value + (inside ? step : -step) / 0.45, 0, 1); for (const o of sides.current.values()) o.visible = GONE.value < 1;
     let busy: string | null = null;
     for (const [id, d] of desks) if (d.pen) busy = id;
     // One board at a time. New entries first; otherwise a page has its time and then makes room for the next one.
@@ -169,7 +170,7 @@ export default function Boards({ look, records, agents, live, still, hot, readin
     if (STAGE.boards.value > 0 && far.pages.length && far.shown !== far.pages[0].key) { far.shown = far.pages[0].key; far.ctx.clearRect(0, 0, W, H); const pen = new Pen(far.ctx, font.current); far.pages[0].draw(pen); pen.draw(far.ctx, 1); far.tex.needsUpdate = true; }
     if (!busy && STAGE.boards.value > 0.9 && !L.sorting && v.sort < 0.02 && !L.hands && now() - v.sorted > 1.2) for (const [id, d] of desks) {
       if (id === "great" || !d.pages.length) continue;
-      const held = hot === "results" || hot === "needs", rest = 34 + 9 * [...desks.keys()].indexOf(id); // nothing changes under the pointer
+      const held = inside || hot === "results" || hot === "needs", rest = 34 + 9 * [...desks.keys()].indexOf(id); // nothing changes under the pointer
       if (held && d.shown) { d.since = Math.max(d.since, now() - rest + 4); continue; }
       const page = d.pages[d.at], stale = d.shown !== "" && !d.pages.some((p) => p.key === d.shown), due = !still && d.pages.length > 1 && now() - d.since > rest && reading !== id;
       if (d.shown === page.key && !due && !stale) continue;
@@ -182,12 +183,12 @@ export default function Boards({ look, records, agents, live, still, hot, readin
       const d = desks.get(busy)!;
       if (d.clearing > 0) { d.clearing -= step; d.ctx.globalCompositeOperation = "destination-out"; d.ctx.fillStyle = "rgb(0 0 0 / 0.16)"; d.ctx.fillRect(0, 0, W, H); d.ctx.globalCompositeOperation = "source-over"; if (d.clearing <= 0) d.ctx.clearRect(0, 0, W, H); d.tex.needsUpdate = true; }
       else {
-        const was = Math.floor(d.t * d.long * 24); d.t = Math.min(1, d.t + step / d.long);
+        const was = Math.floor(d.t * d.long * 24); d.t = GONE.value === 1 ? 1 : Math.min(1, d.t + step / d.long);
         if (d.t === 1 || Math.floor(d.t * d.long * 24) !== was) { d.ctx.clearRect(0, 0, W, H); const tip = d.pen!.draw(d.ctx, d.t); d.tex.needsUpdate = true; v.tip.set(tip.x / W - 0.5, 0.5 - tip.y / H, 0); }
         if (d.t === 1) { d.pen = null; d.since = now(); }
       }
     }
-    for (const b of BOARDS) { const x = u.get(b.id)!, order = BOARDS.indexOf(b) * 0.22; x.uShow.value = THREE.MathUtils.clamp((STAGE.boards.value - order) / 0.56, 0, 1); x.uAway.value += ((reading === b.id ? (desks.get(b.id)!.shown === "stars only" ? 0.45 : 1) : 0) - x.uAway.value) * ease(5); x.uHot.value += ((hot === b.id || reading === b.id ? 1 : 0) - x.uHot.value) * ease(9); }
+    for (const b of BOARDS) { const x = u.get(b.id)!, order = BOARDS.indexOf(b) * 0.22; if (b.id !== "great") x.uGone.value = GONE.value; x.uShow.value = THREE.MathUtils.clamp((STAGE.boards.value - order) / 0.56, 0, 1); x.uAway.value += ((reading === b.id ? (desks.get(b.id)!.shown === "stars only" ? 0.45 : 1) : 0) - x.uAway.value) * ease(5); x.uHot.value += ((hot === b.id || reading === b.id ? 1 : 0) - x.uHot.value) * ease(9); }
 
     /* Gemma */
     const g = body.current!, at = busy ? BOARDS.find((b) => b.id === busy)! : null, writing = !!at && !!desks.get(busy!)?.pen;
@@ -251,8 +252,8 @@ export default function Boards({ look, records, agents, live, still, hot, readin
 
   return (
     <>
-      {BOARDS.map((b, i) => { const s = frames.sets[i], m = frames.mats; return (
-        <group key={b.id} position={b.pos} rotation={[0, facing(b), 0]} onPointerOver={(e) => { e.stopPropagation(); onHover(b.id, true); }} onPointerOut={() => onHover(b.id, false)} onClick={(e) => { e.stopPropagation(); onPick(b.id); }}>
+      {BOARDS.map((b, i) => { const s = frames.sets[i], m = b.id === "great" ? frames.mats : frames.side; return (
+        <group key={b.id} ref={(o) => { if (o && b.id !== "great") sides.current.set(b.id, o); }} position={b.pos} rotation={[0, facing(b), 0]} onPointerOver={(e) => { e.stopPropagation(); if (!inside) onHover(b.id, true); }} onPointerOut={() => onHover(b.id, false)} onClick={(e) => { e.stopPropagation(); onPick(b.id); }}>
           <mesh geometry={s.oak} material={m.oak} renderOrder={1.5} /><mesh geometry={s.iron} material={m.iron} renderOrder={1.5} /><mesh geometry={s.chalk} material={m.chalk} renderOrder={1.5} /><mesh geometry={s.slate} material={m.slate} position-z={0.012} renderOrder={1.5} />
           <mesh ref={(o) => { if (o) panels.current.set(b.id, o); }} position-z={0.016} renderOrder={2.5}>
             <planeGeometry args={[b.width, b.height]} />

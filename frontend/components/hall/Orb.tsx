@@ -93,7 +93,7 @@ export default function Orb({
   const picked = useRef(-1);
   const drag = useRef<{ x: number; y: number; yaw: number; pitch: number; moved: boolean } | null>(null);
   const uniforms = useMemo(
-    () => ({ uTime: { value: 4 }, uRes: { value: new THREE.Vector2(1, 1) }, uPick: { value: -1 }, uPickAmt: { value: 0 }, uFocus: { value: 0 }, uBusy: { value: 0 }, uBurst: { value: 99 }, uWake: STAGE.orb }),
+    () => ({ uTime: { value: 4 }, uRes: { value: new THREE.Vector2(1, 1) }, uPick: { value: -1 }, uPickAmt: { value: 0 }, uFocus: { value: 0 }, uInside: { value: 0 }, uBusy: { value: 0 }, uBurst: { value: 99 }, uWake: STAGE.orb }),
     [],
   );
   const halo = useMemo(() => ({ uR: { value: HALL.orbRadius }, uPower: { value: 1 }, uWake: STAGE.orb }), []);
@@ -121,11 +121,12 @@ export default function Orb({
     body.current.rotation.set(e.pitch, e.yaw + uniforms.uTime.value * 0.05, 0);
     state.gl.getDrawingBufferSize(uniforms.uRes.value);
     // Let one node fade before the next lights up.
-    const want = hover ? picked.current : -1, amt = uniforms.uPickAmt;
+    const want = hover && !focus ? picked.current : -1, amt = uniforms.uPickAmt;
     if (want !== uniforms.uPick.value && amt.value < 0.08) uniforms.uPick.value = want;
     const goal = want >= 0 && want === uniforms.uPick.value ? 1 : 0;
     amt.value += (goal - amt.value) * (still ? 1 : 1 - Math.exp(-dt * 16));
     uniforms.uFocus.value += ((focus || hover ? 1 : 0) - uniforms.uFocus.value) * k;
+    uniforms.uInside.value += ((focus ? 1 : 0) - uniforms.uInside.value) * (still ? 1 : 1 - Math.exp(-dt * 4));
   });
 
   // Dragging continues outside the orb, so listen on the window.
