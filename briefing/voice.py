@@ -1,4 +1,5 @@
-"""Reads text aloud with Kokoro-82M, on this computer's processor. Needs `pip install kokoro-onnx` and two files in the data folder; without them the hall stays silent."""
+"""Reads text aloud with Kokoro-82M, on this computer's processor. Needs `pip install kokoro-onnx` and two files in the data folder; without them the hall stays silent.
+With `pip install misaki[en]` it reads the phonetic spelling it was trained on. Without that it gets eSpeak’s, and says many words wrong. How flat a voice sounds is another matter and lies in the voice itself: Fable moves most, George least, a blend in between."""
 import importlib.util
 import io
 import re
@@ -17,6 +18,7 @@ VOICES = {"george": ("George", {"bm_george": 1.0}, "en-gb"), "fable": ("Fable", 
 FOR = {"merlin": ("blend", "george", "fable"), "banker": ("lewis", "daniel", "michael")}  # who may speak with which
 PACE = 1.0  # as the voice was recorded; stretched, it drags
 BREATH = 0.32  # seconds of silence after each piece, or the next sentence treads on its heels
+LEVEL = 0.085  # how loud speech is made, on average: one voice is recorded half as loud as another
 SAMPLE = {"merlin": "Good evening, Sir. It’s Tuesday, December 22, and the rain should clear by 9:30 PM. Nothing is on your calendar until tomorrow, and you’re up 2% today. The S&P managed 1.",
           "banker": "Good evening, Sir. I am pleased to report a rise of 14% over the last month. The market as a whole advanced 3%. The books are in order, and the vault is quiet."}
 
@@ -60,7 +62,7 @@ class Voice:
         folder = Path(cfg.get("data_path") or ".") / "voice"
         self.model, self.styles = folder / "kokoro-v1.0.onnx", folder / "voices-v1.0.bin"
         self.here = self.model.exists() and self.styles.exists() and importlib.util.find_spec("kokoro_onnx") is not None
-        self._it, self._used, self._lock = None, 0.0, threading.Lock()
+        self._it, self._sounds, self._used, self._lock = None, {}, 0.0, threading.Lock()
         self.lately: List[Any] = []  # (when, words) of the last half minute, so that he can tell his own voice from the owner's
 
     def _load(self):
@@ -71,6 +73,17 @@ class Voice:
             how.intra_op_num_threads = 6
             self._it = Kokoro.from_session(onnxruntime.InferenceSession(str(self.model), how, providers=["CPUExecutionProvider"]), str(self.styles))
         self._used = time.time()
+
+    def _spell(self, text: str, lang: str) -> str:
+        """The text in the sounds the model was trained on, or "" if that isn't installed."""
+        if lang not in self._sounds:
+            try:
+                from misaki import en, espeak
+                self._sounds[lang] = en.G2P(trf=False, british=lang == "en-gb", fallback=espeak.EspeakFallback(british=lang == "en-gb"))
+            except Exception as e:  # not installed, or not whole
+                print(f"[briefing] voice without misaki: {type(e).__name__}", flush=True)
+                self._sounds[lang] = None
+        return self._sounds[lang](text)[0] if self._sounds[lang] else ""
 
     def wake(self) -> None:
         with self._lock:
@@ -89,8 +102,11 @@ class Voice:
             self.own()
             self.lately.append((time.time(), text))
             style = sum(self._it.get_voice_style(name) * part for name, part in VOICES[voice][1].items())
-            sound, rate = self._it.create(text, voice=style.astype("float32"), speed=PACE * speed, lang=VOICES[voice][2])
+            sounds = self._spell(text, VOICES[voice][2])
+            sound, rate = self._it.create(sounds or text, voice=style.astype("float32"), speed=PACE * speed, lang=VOICES[voice][2], is_phonemes=bool(sounds))
             self._used = time.time()
+        loud = numpy.sqrt(numpy.mean(sound[numpy.abs(sound) > 0.01] ** 2)) if (numpy.abs(sound) > 0.01).any() else 1.0
+        sound = sound * min(LEVEL / loud, 0.95 / max(1e-6, float(numpy.abs(sound).max())))
         sound = numpy.concatenate([sound, numpy.zeros(int(rate * BREATH), sound.dtype)])
         out = io.BytesIO()
         with wave.open(out, "wb") as w:
@@ -102,6 +118,6 @@ class Voice:
         if self._it is not None and self._lock.acquire(blocking=False):
             try:
                 if time.time() - self._used > STAY:
-                    self._it = None
+                    self._it, self._sounds = None, {}
             finally:
                 self._lock.release()
