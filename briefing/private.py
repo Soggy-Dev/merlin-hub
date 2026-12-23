@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 from urllib.parse import urlsplit
 
-from . import config, machine, manner, proof, spoken, stocks, sums, wording
+from . import config, machine, manner, proof, repeats, spoken, stocks, sums, wording
 from . import place as places
 from . import talk as talking
 from . import voice as voices
@@ -49,7 +49,7 @@ class Private:
         self.prices = stocks.Prices(self.vault, self.keys, ask_prices)
         self.reading, self.told, self.pricing, self.seen = threading.Lock(), "", threading.Lock(), 0.0
         self.gets = {"settings": self.settings, "money": self.money, "report": self.report, "marks": self.marks, "stocks": self.stocks, "trend": self.trend, "voice": self.how, "place": self.around, "spoken": self.spoken, "later": self.later, "clips": lambda q: self.ears.tested()}
-        self.posts = {"key": self.key, "settings": self.change, "connect": self.connect, "read": self.read_now, "category": self.category, "unmark": self.unmark, "prove": self.prove, "watch": self.watch, "alerts": self.alerts, "voice": self.tune, "words": self.words, "say": self.say, "city": self.city, "topics": self.topics, "spoken": self.was_said, "amounts": self.amounts, "talk": self.speak_with, "ready": self.ready, "later": self.not_later, "clips": self.clips}
+        self.posts = {"key": self.key, "settings": self.change, "connect": self.connect, "read": self.read_now, "category": self.category, "repeat": self.repeat, "unmark": self.unmark, "prove": self.prove, "watch": self.watch, "alerts": self.alerts, "voice": self.tune, "words": self.words, "say": self.say, "city": self.city, "topics": self.topics, "spoken": self.was_said, "amounts": self.amounts, "talk": self.speak_with, "ready": self.ready, "later": self.not_later, "clips": self.clips}
 
     # ---------------------------------------------------------------- settings
 
@@ -175,6 +175,13 @@ class Private:
     def category(self, b: Dict[str, Any]) -> Dict[str, Any]:
         if not sums.fix(self.bank.shelf, str(b.get("move")), str(b.get("category") or ""), b.get("always") is not False):
             raise Refusal("That charge or category doesn’t exist any more.")
+        return {"said": "Saved. I’ll remember it."}
+
+    def repeat(self, b: Dict[str, Any]) -> Dict[str, Any]:
+        """The owner confirms, renames or dismisses a subscription or a bill, or takes that back."""
+        word, name = str(b.get("word") or ""), b.get("name")
+        if name is not None and not isinstance(name, str) or not repeats.tell(self.bank.shelf, str(b.get("id")), word, name, str(b.get("every") or "")):
+            raise Refusal("That payment isn’t there any more.")
         return {"said": "Saved. I’ll remember it."}
 
     def marks(self, q: Dict[str, str]) -> Dict[str, Any]:

@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS days (account TEXT, day TEXT, current INTEGER, PRIMAR
 CREATE TABLE IF NOT EXISTS moves (id TEXT PRIMARY KEY, account TEXT, day TEXT, posted TEXT, name TEXT, merchant TEXT, amount INTEGER, currency TEXT, pending INTEGER, main TEXT, detail TEXT, channel TEXT);
 CREATE TABLE IF NOT EXISTS fixes (key TEXT PRIMARY KEY, category TEXT, at REAL);
 CREATE TABLE IF NOT EXISTS marks (move TEXT PRIMARY KEY, category TEXT, why TEXT, batch TEXT, at REAL);
+CREATE TABLE IF NOT EXISTS subs (move TEXT PRIMARY KEY, word TEXT, name TEXT, every TEXT, at REAL);
 CREATE TABLE IF NOT EXISTS debts (account TEXT PRIMARY KEY, kind TEXT, body TEXT, at REAL);
 CREATE TABLE IF NOT EXISTS papers (id TEXT PRIMARY KEY, symbol TEXT, name TEXT, type TEXT, price TEXT, price_day TEXT, currency TEXT, cash INTEGER, contract TEXT);
 CREATE TABLE IF NOT EXISTS held (account TEXT, paper TEXT, shares TEXT, cost INTEGER, price TEXT, price_day TEXT, value INTEGER, PRIMARY KEY (account, paper));

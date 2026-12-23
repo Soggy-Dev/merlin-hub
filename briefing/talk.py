@@ -608,8 +608,9 @@ class Talk:
         self.remember("spending")
         amount, inward = re.search(r"\bhow much\b|\bamount\b|\bin total\b", t), re.search(r"\b(income|earn(?:ed)?|make|made|come in|came in|money in)\b", t)
         if "subscription" in t:
-            n = len(m["subscriptions"])
-            return {"said": self.real((f"You have {spoken.count(n, 'subscription', 'subscriptions')}" if n else "I see no subscriptions") + (f", about {usd(m['subscriptions_monthly'])} a month." if amount and n else ".") + (f" {', '.join(s['name'] for s in m['subscriptions'][:4])}{' and others' if n > 4 else ''}." if n else ""))}
+            its = [s for s in m["subscriptions"] if sums.counted(s)]
+            n = len(its)
+            return {"said": self.real((f"You have {spoken.count(n, 'subscription', 'subscriptions')}" if n else "I see no subscriptions") + (f", about {usd(m['subscriptions_monthly'])} a month." if amount and n else ".") + (f" {', '.join(s['name'] for s in its[:4])}{' and others' if n > 4 else ''}." if n else ""))}
         kind, day, name = ("day", today - timedelta(days=1), "yesterday") if "yesterday" in t else ("day", today, "today") if re.search(r"\btoday\b", t) else ("month", today.replace(day=1) - timedelta(days=1), "last month") if "last month" in t else ("month", today, "this month") if "month" in t else ("week", today - timedelta(days=7), "last week") if "last week" in t else ("week", today, "this week")
         r = sums.report(shelf, kind, day)
         if amount:

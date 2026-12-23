@@ -8,6 +8,7 @@ from collections import defaultdict
 from datetime import date, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
+from . import repeats
 from .bank import called, merchant_key, retired
 
 NAMES = {"FOOD_AND_DRINK": "Food and drink", "GENERAL_MERCHANDISE": "Shopping", "RENT_AND_UTILITIES": "Rent and utilities", "TRANSPORTATION": "Transport", "TRAVEL": "Travel", "ENTERTAINMENT": "Entertainment", "MEDICAL": "Health",
@@ -261,48 +262,9 @@ def unusual(moves: List[Dict[str, Any]], start: date, end: date) -> List[Dict[st
     return out[::-1]
 
 
-PERIODS = ((7, 1, "week", 4), (14, 2, "two weeks", 3), (30, 4, "month", 3), (91, 7, "three months", 3), (365, 10, "year", 2))
-PER_MONTH = {"week": 52 / 12, "two weeks": 26 / 12, "month": 1, "three months": 1 / 3, "year": 1 / 12}
-
-
-def later(day: date, every: str) -> date:
-    if every == "week":
-        return day + timedelta(days=7)
-    if every == "two weeks":
-        return day + timedelta(days=14)
-    n = {"month": 1, "three months": 3, "year": 12}[every]
-    y, m = divmod(day.year * 12 + day.month - 1 + n, 12)
-    return date(y, m + 1, min(day.day, calendar.monthrange(y, m + 1)[1]))
-
-
-def repeating(moves: List[Dict[str, Any]], today: date) -> List[Dict[str, Any]]:
-    """Charges that come back at even intervals. Subscriptions keep their price; bills may change it."""
-    by = defaultdict(list)
-    for t in moves:
-        if t["kind"] == "spend" and t["currency"] in ("USD", ""):
-            by[t["key"]].append(t)
-    out = []
-    for all_ in by.values():
-        all_.sort(key=lambda t: t["day"])
-        days = sorted({t["day"] for t in all_})
-        if len(days) < 2:
-            continue
-        gaps = [(D(b) - D(a)).days for a, b in zip(days, days[1:])]
-        for long, give, every, least in PERIODS:
-            last = gaps[-3:]
-            if len(days) < least or any(abs(g - long) > give for g in last):
-                continue
-            new, sums = all_[-1], [sum(t["amount"] for t in all_ if t["day"] == d) for d in days[-4:]]
-            bill = new["category"] in BILLS or new["detail"].endswith(("INSURANCE", "TELEPHONE", "INTERNET_AND_CABLE"))
-            even = max(sums) <= min(sums) * (1.05 if every in ("week", "two weeks") else 1.3)
-            if not even and not bill:
-                break
-            due = later(D(days[-1]), every)
-            if due < today - timedelta(days=10):
-                break  # it stopped coming
-            out.append({"name": new["merchant"] or new["name"], "every": every, "amount": sums[-1], "last": days[-1], "next": due.isoformat(), "bill": bill, "monthly": round(sums[-1] * PER_MONTH[every]), "rose": sums[-1] - sums[-2] if sums[-1] != sums[-2] and not bill else 0, "category": new["category"]})
-            break
-    return sorted(out, key=lambda r: r["next"])
+def counted(r: Dict[str, Any]) -> bool:
+    """Whether a row that repeats is sure enough to add up, and still comes."""
+    return r["state"] in ("confirmed", "likely") and not r["ended"] and bool(r["next"])
 
 
 def bills(shelf, again: List[Dict[str, Any]], today: date, ahead: int = 30) -> List[Dict[str, Any]]:
@@ -318,8 +280,8 @@ def bills(shelf, again: List[Dict[str, Any]], today: date, ahead: int = 30) -> L
         if b.get("is_overdue") or (due and today.isoformat() <= due <= (today + timedelta(days=ahead)).isoformat()):
             out.append({"name": called(a["bank"], a["name"]), "day": due or "", "amount": owed[2] or owed[0], "statement": owed[1] if d["kind"] == "credit" else 0, "overdue": bool(b.get("is_overdue")), "sure": True})
     for r in again:
-        if r["category"] == "LOAN_PAYMENTS" and kinds & {"student", "mortgage"}:
-            continue  # the bank already gave the date
+        if r["bill"] == "Loan" and kinds & {"student", "mortgage"} or not counted(r):
+            continue  # the bank already gave the date; or it isn't sure, or stopped
         if today.isoformat() <= r["next"] <= (today + timedelta(days=ahead)).isoformat():
             out.append({"name": r["name"], "day": r["next"], "amount": r["amount"], "statement": 0, "overdue": False, "sure": False})
     return sorted(out, key=lambda b: (not b["overdue"], b["day"]))
@@ -432,15 +394,17 @@ def overview(shelf, env: str, today: Optional[date] = None) -> Dict[str, Any]:
     """All that doesn't depend on the chosen day."""
     today = today or date.today()
     moves = sorted_moves(shelf)
-    again = repeating(moves, today)
-    subs = [r for r in again if not r["bill"]]
+    every = repeats.find(moves, today, repeats.words(shelf))
+    again = [r for r in every if r["state"] != "dismissed"]
+    subs, standing = [r for r in again if not r["bill"]], [r for r in again if r["bill"]]
+    first = min((t["day"] for t in moves), default="")
     debts = {d["account"]: json.loads(d["body"]) for d in shelf.all("SELECT * FROM debts")}
     whole = lambda v: None if v is None else round(v * 100)  # noqa: E731
     debts = {k: {"due": b.get("next_payment_due_date"), "least": whole(b.get("next_monthly_payment") or b.get("minimum_payment_amount")), "statement": whole(b.get("last_statement_balance")), "overdue": bool(b.get("is_overdue"))} for k, b in debts.items()}
     held = accounts(shelf)
-    return {"env": env, "today": today.isoformat(), "first": min((t["day"] for t in moves), default=""), "worth": worth(shelf), "by_day": worth_by_day(shelf), "months": months(moves, today),
+    return {"env": env, "today": today.isoformat(), "first": first, "worth": worth(shelf), "by_day": worth_by_day(shelf), "months": months(moves, today),
             "accounts": [{k: a[k] for k in ("id", "name", "bank", "mask", "type", "subtype", "current", "available", "most", "currency", "at", "live", "gone")} | {"called": called(a["bank"], a["name"]), "debt": debts.get(i)} for i, a in held.items()],
-            "unclear": sum(deposit(t) for t in moves), "bills": bills(shelf, again, today), "subscriptions": subs, "subscriptions_monthly": sum(r["monthly"] for r in subs), "missing": missing(shelf, env), "reach": reach(shelf), "choices": [{"id": k, "name": v} for k, v in CHOICES.items()]}
+            "unclear": sum(deposit(t) for t in moves), "bills": bills(shelf, again, today), "subscriptions": subs, "subscriptions_monthly": sum(r["monthly"] for r in subs if counted(r)), "standing": standing, "standing_monthly": sum(r["monthly"] for r in standing if counted(r)), "dismissed": [r for r in every if r["state"] == "dismissed"], "history": (today - D(first)).days if first else 0, "missing": missing(shelf, env), "reach": reach(shelf), "choices": [{"id": k, "name": v} for k, v in CHOICES.items()]}
 
 
 def fix(shelf, move: str, category: str, always: bool) -> bool:

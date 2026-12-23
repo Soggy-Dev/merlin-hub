@@ -4,10 +4,10 @@ import { useCallback, useContext, useEffect, useState } from "react";
 import { Covered, dayName, get, monthName, post, step, useMoney, veil, when, type Account, type Marks, type Money, type Move, type Report } from "./api";
 import { Broken } from "./Board";
 import { Lines, Pairs } from "./Plot";
+import { Repeats } from "./Repeats";
 import css from "./vault.module.css";
 
 const BLUE = "#4a8fe0", ORANGE = "#cf8a26";
-const EVERY: Record<string, string> = { week: "weekly", "two weeks": "every two weeks", month: "monthly", "three months": "every three months", year: "yearly" };
 export const Tile = ({ name, children, note }: { name: string; children: React.ReactNode; note?: React.ReactNode }) => <div className={css.tile}><dt>{name}</dt><dd>{children}</dd>{note && <small>{note}</small>}</div>;
 export const Missing = ({ lines: all }: { lines: string[] }) => { const note = all.find((l) => l.startsWith("This is Plaid")), lines = all.filter((l) => l !== note); return <>{note && <p className={css.practice}>{note}</p>}{lines.length > 0 && <section className={css.missing} aria-label="What is missing"><h3>What’s missing</h3><ul>{lines.map((l) => <li key={l}>{l}</li>)}</ul></section>}</>; };
 const short = (cents: number) => { const d = Math.abs(cents) / 100, s = cents < 0 ? "−" : ""; return d >= 1e6 ? `${s}$${+(d / 1e6).toFixed(2)}M` : d >= 1000 ? `${s}$${+(d / 1000).toFixed(2)}k` : `${s}$${Math.round(d)}`; };
@@ -17,7 +17,7 @@ export const waitsFor = (n?: number) => (n ? `${n === 1 ? "One deposit isn’t" 
 const kindOf = (a: Account) => (a.subtype || a.type || "Account").replace(/^./, (c) => c.toUpperCase());
 
 /** With `only`, just those sections: a piece of the room's wall opens its own. */
-export function Overview({ data, only }: { data: Money; only?: string[] }) {
+export function Overview({ data, only, onSaid, onChanged }: { data: Money; only?: string[]; onSaid?: (s: string) => void; onChanged?: () => void }) {
   const on = (k: string) => !only || only.includes(k);
   const say = useMoney(), covered = useContext(Covered), axis = (v: number) => (covered ? "•••" : short(v)), days = data.by_day, breaks = days.flatMap((d, i) => (i && d.known !== days[i - 1].known ? [i] : []));
   const have = data.accounts.filter((a) => !a.gone && !["credit", "loan"].includes(a.type)), owe = data.accounts.filter((a) => !a.gone && ["credit", "loan"].includes(a.type));
@@ -41,7 +41,7 @@ export function Overview({ data, only }: { data: Money; only?: string[] }) {
         {on("balances") && <section><h3>Balances</h3>{have.length ? <table><tbody>{have.map(row)}</tbody></table> : <p className={css.quiet}>No accounts yet.</p>}</section>}
         {on("debt") && <section><h3>Card and loan debt</h3>{owe.length ? <table><tbody>{owe.map((a) => <tr key={a.id}><th scope="row">{nameOf(a)}{a.mask && ` ••${a.mask}`}<small>{a.debt?.due ? `${a.debt.overdue ? "Overdue, was due" : "Due"} ${dayName(a.debt.due)}, at least ${say(a.debt.least)}` : "The bank gave no due date"}, read {when(a.at)}</small></th><td>{say(a.current, { currency: a.currency })}{a.most != null && <small>of {say(a.most, { round: true })}</small>}</td></tr>)}</tbody></table> : <p className={css.quiet}>None connected.</p>}</section>}
         {on("bills") && <section><h3>Bills in the next 30 days</h3>{data.bills.length ? <table><tbody>{data.bills.map((b, i) => <tr key={i}><th scope="row">{b.name}<small>{b.overdue ? "Overdue since" : b.sure ? "Due" : "Expected around"} {(b.day ? dayName(b.day) : "an unknown day")}{!b.sure && ", worked out from past payments"}</small></th><td>{say(b.amount)}{!!b.statement && <small>minimum; statement {say(b.statement)}</small>}</td></tr>)}</tbody></table> : <p className={css.quiet}>None found.</p>}</section>}
-        {on("subs") && <section><h3>Subscriptions</h3>{data.subscriptions.length ? <table><tbody>{data.subscriptions.map((s) => <tr key={s.name}><th scope="row">{s.name}<small>{EVERY[s.every] ?? s.every}, next around {dayName(s.next)}{s.rose > 0 && `, went up by ${say(s.rose)}`}</small></th><td>{say(s.amount)}</td></tr>)}</tbody></table> : <p className={css.quiet}>None found yet. It takes three payments to be sure.</p>}</section>}
+        {on("subs") && <Repeats data={data} onSaid={onSaid} onChanged={onChanged} />}
       </div>
     </>
   );

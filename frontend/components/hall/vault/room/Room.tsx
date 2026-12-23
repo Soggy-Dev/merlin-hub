@@ -95,5 +95,5 @@ function Details({ id, piece, ledger, onLedger, onSaid, onChanged, onFlat }: { i
   if (!money) return wait(why.money);
   if (id === "flow") return <><Overview data={money} only={["flow"]} /><Reports data={money} onSaid={onSaid} onChanged={onChanged} /></>;
   if (id === "balances") return <><Overview data={money} only={["missing", "balances", "debt"]} /><Reach data={money} /></>;
-  return <Overview data={money} only={{ worth: ["missing", "tiles", "worth"], bills: ["bills"], subs: ["subs"] }[id] ?? []} />;
+  return <Overview data={money} only={{ worth: ["missing", "tiles", "worth"], bills: ["bills"], subs: ["subs"] }[id] ?? []} onSaid={onSaid} onChanged={onChanged} />;
 }

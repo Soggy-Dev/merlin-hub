@@ -18,7 +18,7 @@ try:
 except ImportError:
     raise unittest.SkipTest("cryptography is not installed")
 
-from briefing import bank, brain, caller, config, keep, net, proof, server, sums, wording
+from briefing import bank, brain, caller, config, keep, net, proof, repeats, server, sums, wording
 from briefing.bank import called
 from briefing.net import BankError
 from briefing.private import Private, Refusal
@@ -503,12 +503,13 @@ class Sums(Case):
     def test_subscriptions_bills_and_what_stopped(self):
         self.plaid.add(*[move(f"s{n}", 15.49, day=30 * n + 5, name="STREAMY", main="ENTERTAINMENT") for n in range(5)], *[move(f"p{n}", 90 + 20 * n, day=30 * n + 3, name="POWER CO", main="RENT_AND_UTILITIES") for n in range(4)],
                        *[move(f"g{n}", 40 + 13 * n, day=7 * n + 1, name="GROCER", main="FOOD_AND_DRINK") for n in range(8)], *[move(f"o{n}", 9, day=30 * n + 100, name="OLD THING") for n in range(4)])
-        got = {r["name"]: r for r in sums.repeating(self.read(), TODAY)}
-        self.assertEqual(set(got), {"STREAMY", "POWER CO"})
-        self.assertEqual((got["STREAMY"]["bill"], got["STREAMY"]["monthly"], got["POWER CO"]["bill"]), (False, 1549, True))
+        every = repeats.find(self.read(), TODAY)
+        got = {r["name"]: r for r in every if not r["ended"]}
+        self.assertEqual((set(got), [r["name"] for r in every if r["ended"]]), ({"Streamy", "Power Co"}, ["Old Thing"]))
+        self.assertEqual((got["Streamy"]["bill"], got["Streamy"]["monthly"], got["Power Co"]["bill"]), ("", 1549, "Utilities"))
         due = sums.bills(self.bank.shelf, list(got.values()), TODAY)
         self.assertEqual([(b["sure"], b["amount"]) for b in due if b["sure"]], [(True, 2500)])
-        self.assertTrue([b for b in due if not b["sure"] and b["name"] == "STREAMY"])
+        self.assertTrue([b for b in due if not b["sure"] and b["name"] == "Streamy"])
 
     def test_what_stands_out(self):
         self.plaid.add(*[move(f"c{n}", 5, day=10 + n, name="CAFE") for n in range(4)], move("big", 60, name="CAFE"), move("d1", 33, name="TWICE"), move("d2", 33, name="TWICE"), move("ok", 6, name="CAFE"))

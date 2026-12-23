@@ -165,7 +165,7 @@ export function write(p: Piece, d: Wall, pen: Pen) {
     const seen = its.slice(0, over ? n - 1 : n), size = same(seen); seen.forEach((b, i) => row(0.32 + i * 0.128, b.name, b.value, b.note, 0, size)); if (over) pen.put(`and ${its.length - n + 1} more`, x, 0.32 + (n - 1) * 0.128, side, { color: INK.soft });
   } else if (p.kind === "subs") {
     title(); if (wait(m, d.why?.money)) return;
-    const its = m!.subscriptions; pen.put(its.length ? `${its.length} that repeat, a month` : "None found yet.", x, 0.31, side, { color: INK.soft }); if (its.length) pen.put(say(m!.subscriptions_monthly), end, 0.31, side, { right: true });
+    const its = m!.subscriptions.filter((s) => !s.ended && s.state !== "possible"); pen.put(its.length ? `${its.length} that repeat${its.length === 1 ? "s" : ""}, a month` : "None found yet.", x, 0.31, side, { color: INK.soft }); if (its.length) pen.put(say(m!.subscriptions_monthly), end, 0.31, side, { right: true });
   } else if (p.kind === "holdings") {
     title(); if (wait(k, d.why?.stocks)) return; const all = panes(p, d); if (!all.length) { pen.put("Nothing is held yet.", x, 0.44, side, { color: INK.soft }); return; }
     for (const q of all) {

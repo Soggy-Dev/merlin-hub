@@ -8,13 +8,14 @@ export interface Connection { id: string; bank: string; made: number; repair: bo
 export interface Move { id: string; day: string; name: string; said: string; amount: number; currency: string; pending: boolean; kind: string; category: string; where: string; fixed: boolean; marked?: string; why?: string }
 /** Deposits marked as income by a fixed rule, and those only the owner can explain. */
 export interface Marks { marked: Move[]; unclear: Move[] }
+export interface Repeat { id?: string; name: string; every: string; amount: number; last: string; next: string; bill: string | boolean; monthly: number; rose: number; before?: number | null; category: string; times?: number; state?: string; yours?: boolean; ended?: boolean }
 export interface Money {
   env: "sandbox" | "production"; today: string; first: string | null; ready: boolean; reading: boolean;
   worth: { have: number; owe: number; net: number; left_out: string[]; retirement?: { name: string; amount: number | null } | null };
   reach?: { id: string; name: string; subtype: string; what: string; count: number; first: string | null; last: string | null; empty: boolean; balances: string | null; lacks?: string }[]; by_day: { day: string; net: number; known: number; read: number }[];
   months: { month: string; money_in: number; net_spent: number; kept: number; partial: boolean }[]; accounts: Account[]; connections: Connection[];
   bills: { name: string; day: string; amount: number | null; statement?: number; overdue: boolean; sure: boolean }[];
-  subscriptions: { name: string; every: string; amount: number; last: string; next: string; bill: boolean; monthly: number; rose: number; category: string }[];
+  subscriptions: Repeat[]; standing?: Repeat[]; standing_monthly?: number; dismissed?: Repeat[]; history?: number;
   subscriptions_monthly: number; missing: string[]; unclear?: number; choices: { id: string; name: string }[];
 }
 export interface Report {
