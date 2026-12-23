@@ -6,8 +6,8 @@ export type Way = "shut" | "opening" | "inside" | "leaving";
 export const SAFE = { t: 0, ready: false, skip: false, inside: false, waited: 0, part: 0 };
 export const forget = () => Object.assign(SAFE, { t: 0, ready: false, skip: false, inside: false, waited: 0, part: 0 });
 
-/** The middle of the opening, in the wall's face. Everything here is in the hall's own metres. */
-export const DOOR = { at: new Vector3(HALL.halfWidth, 1.3, -(HALL.firstPier + HALL.bay * (HALL.doorBay + 0.5))), hole: 1.2, ring: 1.52, thick: 0.4 };
+/** The middle of the opening, in the wall's face; how wide it is, and the stone round it. Everything here is in the hall's own metres, and as in tools/blender/vault_door.py. */
+export const DOOR = { at: new Vector3(HALL.halfWidth, 1.3, -(HALL.firstPier + HALL.bay * (HALL.doorBay + 0.5))), hole: 1.14, ring: 1.66 };
 /** The round room behind it: its middle, how wide it is, and where the viewer stands. */
 export const ROOM = { x: 12.1, z: DOOR.at.z, r: 4.6, eye: 2.75, back: 3.4 };
 export const STAND = { pos: new Vector3(ROOM.x - ROOM.back, ROOM.eye, ROOM.z), at: new Vector3(ROOM.x + ROOM.r, ROOM.eye, ROOM.z) };
@@ -15,10 +15,10 @@ export const STAND = { pos: new Vector3(ROOM.x - ROOM.back, ROOM.eye, ROOM.z), a
 const { clamp, smoothstep, smootherstep } = MathUtils;
 export const SECONDS = 3.2, HOLD = 0.3; // it waits here, with the wheel turning, until the room can be drawn
 export const LEAST = 14; // seconds: if the room still isn't there by then, the flat page opens instead
-export const wheelAt = (t: number) => 14.2 * smoothstep(t, 0, 0.36);
-/** How far bolt `i` of eight is drawn back. */
-export const boltAt = (t: number, i: number) => smoothstep(t, 0.25 + 0.012 * i, 0.335 + 0.012 * i);
-export const SWING = 1.86, swingAt = (t: number) => SWING * smootherstep(t, 0.42, 0.82);
+export const wheelAt = (t: number) => 14.2 * smoothstep(t, 0, 0.38);
+/** How far the eight bolts are drawn back. One gear moves them all, and the wheel turns that gear once it has caught. */
+export const boltAt = (t: number) => smoothstep(t, 0.17, 0.38);
+export const SWING = 1.52, swingAt = (t: number) => SWING * smootherstep(t, 0.42, 0.82);
 /** Light that breaks out as the door gives way, and is left behind once the viewer is through. */
 export const glowAt = (t: number) => smoothstep(t, 0.4, 0.56) * (1 - smoothstep(t, 0.74, 0.93));
 

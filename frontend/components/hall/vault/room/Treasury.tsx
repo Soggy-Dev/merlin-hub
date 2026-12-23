@@ -7,7 +7,7 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { STONES } from "../../HallModel";
 import { LightMapLoader, loadEnvironment, withDraco } from "../../stage";
 import { MOTE_FRAG, MOTE_VERT } from "../glow";
-import { aside, fovIn, ROOM, SAFE, STAND, type Way } from "../safe";
+import { aside, DOOR, fovIn, ROOM, SAFE, STAND, type Way } from "../safe";
 import { BLANK, fetchLooks } from "../../../agents";
 import { Banker, errands, greeting } from "./banker";
 import { ASKED, EYE, listen, look, tell } from "./store";
@@ -17,12 +17,14 @@ const LIGHT = 2 * 3.4; // LIGHT_SCALE in tools/blender/pack_textures.py, and how
 /** How much of the window the page beside an open piece takes. */
 export const PART = 0.56;
 
+/** The passage between hall and room is part of the door (VaultDoor.tsx), and wide enough for the open leaf: the room's own wall ends round it. */
+const PASSAGE = `if(vRoom.x<8.02&&vRoom.y>0.03&&distance(vRoom.yz,vec2(${DOOR.at.y.toFixed(2)},${DOOR.at.z.toFixed(2)}))<2.03) discard;`;
 function stone(light: THREE.Texture): Record<string, THREE.Material> {
   const n = (v: number) => new THREE.Vector2(v, v), all: Record<string, THREE.Material> = {};
   const lit = (name: string, p: THREE.MeshStandardMaterialParameters) => {
     const m = new THREE.MeshStandardMaterial({ vertexColors: true, lightMap: light, lightMapIntensity: LIGHT * Math.PI, envMapIntensity: 0, ...p });
     // The baked light holds all of it already: the live lamps only add their glint.
-    m.onBeforeCompile = (sh) => { sh.fragmentShader = sh.fragmentShader.replace("#include <lights_fragment_begin>", "#include <lights_fragment_begin>\n reflectedLight.directDiffuse=vec3(0.0);"); }; m.customProgramCacheKey = () => "treasury"; all[name] = m;
+    m.onBeforeCompile = (sh) => { sh.fragmentShader = sh.fragmentShader.replace("#include <lights_fragment_begin>", "#include <lights_fragment_begin>\n reflectedLight.directDiffuse=vec3(0.0);"); sh.vertexShader = sh.vertexShader.replace("void main() {", "varying vec3 vRoom;\nvoid main() { vRoom=position;"); sh.fragmentShader = sh.fragmentShader.replace("void main() {", `varying vec3 vRoom;\nvoid main() { ${PASSAGE}`); }; m.customProgramCacheKey = () => "treasury"; all[name] = m;
   };
   lit("wall", { ...STONES.wall, color: "#a9adb8", normalScale: n(1.2) }); lit("vault", { ...STONES.vault, color: "#8e96a8", normalScale: n(1.1) }); lit("trim", { ...STONES.trim, color: "#a7a89f", normalScale: n(1.1) }); lit("floor", { ...STONES.floor, color: "#8d95a6", roughness: 0.6, envMapIntensity: 0.25, normalScale: n(1.1) });
   lit("oak", { ...STONES.oak, color: "#7c6248", roughness: 0.7, envMapIntensity: 0.4 }); lit("felt", { color: "#0b2a1d", roughness: 0.95 }); lit("iron", { color: "#3d434c", metalness: 0.85, roughness: 0.46, envMapIntensity: 0.9 }); lit("steel", { color: "#5d6875", metalness: 0.8, roughness: 0.36, envMapIntensity: 1 }); lit("gold", { color: "#ecc468", metalness: 0.9, roughness: 0.28, envMapIntensity: 1.5, emissive: "#4a3508", emissiveIntensity: 0.5 });

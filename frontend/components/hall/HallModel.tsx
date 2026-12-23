@@ -48,10 +48,10 @@ export const STONES: Partial<Record<"wall" | "vault" | "trim" | "floor" | "oak",
 
 function useMaterials() {
   const set = useStones();
-  const [hallLight, furnitureLight] = useLoader(LightMapLoader, ["/hall/light_hall.webp", "/hall/light_furniture.webp"]);
+  const [hallLight, furnitureLight, doorLight] = useLoader(LightMapLoader, ["/hall/light_hall.webp", "/hall/light_furniture.webp", "/hall/light_door.webp"]);
 
   return useMemo(() => {
-    for (const t of [hallLight, furnitureLight]) {
+    for (const t of [hallLight, furnitureLight, doorLight]) {
       t.channel = 1;
       t.colorSpace = THREE.SRGBColorSpace;
       t.anisotropy = 4;
@@ -71,9 +71,9 @@ function useMaterials() {
       brass: make(light, { color: "#d0a050", metalness: 0.7, roughness: 0.34, envMapIntensity: 1.8 }),
       leather: make(light, { color: "#4a1410", roughness: 0.62, envMapIntensity: 0.25 }),
     });
-    const hall = forObject(hallLight), furniture = forObject(furnitureLight);
+    const hall = forObject(hallLight), furniture = forObject(furnitureLight), { wall, trim } = hall, surround = { wall: make(doorLight, { map: wall.map, normalMap: wall.normalMap, roughnessMap: wall.roughnessMap, color: wall.color, normalScale: wall.normalScale }), trim: make(doorLight, { map: trim.map, normalMap: trim.normalMap, roughnessMap: trim.roughnessMap, color: trim.color, normalScale: trim.normalScale }) } as Record<string, THREE.MeshStandardMaterial>;
     for (const [to, m] of [["wall", hall.wall], ["vault", hall.vault], ["trim", hall.trim], ["floor", hall.floor], ["oak", furniture.oak_top]] as const) STONES[to] = { map: m.map, normalMap: m.normalMap, roughnessMap: m.roughnessMap };
-    for (const set of [hall, furniture]) for (const [name, m] of Object.entries(set)) warm(m, name === "oak_top", set === hall && (name === "wall" || name === "trim"));
+    for (const set of [hall, furniture, surround]) for (const [name, m] of Object.entries(set)) warm(m, name === "oak_top", set === hall && (name === "wall" || name === "trim"));
     const hanging = {
       iron: new THREE.MeshStandardMaterial({ color: "#3a3532", metalness: 0.85, roughness: 0.5, envMapIntensity: 1.5 }),
       wax: new THREE.MeshStandardMaterial({ color: "#d9bf8c", roughness: 0.6, emissive: "#8a4a16", emissiveIntensity: 0.55 }),
@@ -82,8 +82,8 @@ function useMaterials() {
       iron: new THREE.MeshStandardMaterial({ color: "#3d3936", metalness: 0.8, roughness: 0.5 }),
       oak_chair: new THREE.MeshStandardMaterial({ ...set("oak", 1.1), color: "#8a7355", roughness: 0.85, vertexColors: true }),
     } as Record<string, THREE.MeshStandardMaterial>;
-    return { Hall: hall, Furniture: furniture, Chandelier: hanging, Door: door };
-  }, [set, hallLight, furnitureLight]);
+    return { Hall: hall, Furniture: furniture, Chandelier: hanging, Door: door, Surround: surround };
+  }, [set, hallLight, furnitureLight, doorLight]);
 }
 
 /** Shared by every surface the hall's fire falls on. */
@@ -101,8 +101,8 @@ const FIRELIGHT = /* glsl */ `
     float have=mix(mix(lit(i*2.0),lit(i*2.0+2.0),f),mix(lit(i*2.0+1.0),lit(i*2.0+3.0),f),smoothstep(-2.5,2.5,vHall.x)); // before its torches are lit, a bay has only the moon
     c=mix(c,vec3(dot(c,vec3(0.30,0.50,0.20))),0.20*clamp((c.r-c.b)/max(c.r,0.001),0.0,1.0)); // a little less orange than it was baked
     return c*mix(1.0,v,warm)*mix(1.0,have,clamp((c.r-c.b)/max(c.r,0.001)*1.8+0.15,0.0,1.0))*uHall; }`;
-/** The wall is open where the vault's round door stands, and the bench that stood there is gone. Done here, so that the baked hall stays as it is. */
-const DOORWAY = `if(vHall.x>5.9&&abs(vHall.z-(${DOOR.at.z.toFixed(2)}))<2.25&&(distance(vHall.yz,vec2(${DOOR.at.y.toFixed(2)},${DOOR.at.z.toFixed(2)}))<${(DOOR.hole + 0.1).toFixed(2)}||(vHall.x<6.56&&vHall.y>0.01&&vHall.y<0.66))) discard;`;
+/** Where the vault's door is, the wall, its arch, its bench and its beam give way to those of door.glb, between the piers and up to the window. Done here, so that the baked hall stays as it is. */
+const DOORWAY = `if(vHall.x>6.02&&vHall.x<7.4&&abs(vHall.z-(${DOOR.at.z.toFixed(2)}))<1.9&&vHall.y>0.004&&vHall.y<3.12) discard;`;
 function warm(m: THREE.MeshStandardMaterial, polished: boolean, cut: boolean) {
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, FIRE, POOLS);
@@ -283,13 +283,13 @@ function Windows({ still }: { still: boolean }) {
 }
 
 export default function HallModel({ still, live }: { still: boolean; live: React.RefObject<Live> }) {
-  const gltf = useLoader(GLTFLoader, "/models/hall.glb", withDraco);
+  const [gltf, vault] = useLoader(GLTFLoader, ["/models/hall.glb", "/models/door.glb"], withDraco);
   const mats = useMaterials();
 
-  const { hall, furniture, chandelier, door } = useMemo(() => {
+  const { hall, furniture, chandelier, door, surround } = useMemo(() => {
     const out: Record<string, THREE.Object3D> = {};
-    for (const root of ["Hall", "Furniture", "Chandelier", "Door"] as const) {
-      const node = gltf.scene.getObjectByName(root)!;
+    for (const root of ["Hall", "Furniture", "Chandelier", "Door", "Surround"] as const) {
+      const node = (root === "Surround" ? vault : gltf).scene.getObjectByName(root)!;
       node.traverse((o) => {
         const m = o as THREE.Mesh;
         if (!m.isMesh) return;
@@ -297,7 +297,7 @@ export default function HallModel({ still, live }: { still: boolean; live: React
         const next = (mats[root] as Record<string, THREE.Material>)[was.name];
         if (next) m.material = next;
         m.renderOrder = root === "Hall" ? 1 : 0; // walls and floor last: what stands in front of them is then never painted twice
-        m.receiveShadow = root === "Hall" || root === "Furniture";
+        m.receiveShadow = root === "Hall" || root === "Furniture" || root === "Surround";
         m.castShadow = root === "Furniture";
         const tint = m.geometry.getAttribute("color");
         if (tint && !m.geometry.userData.tinted) { // one random grey per part -> gentle variation between boards and stones
@@ -310,10 +310,10 @@ export default function HallModel({ still, live }: { still: boolean; live: React
       });
       out[root.toLowerCase()] = node;
     }
-    return out as { hall: THREE.Object3D; furniture: THREE.Object3D; chandelier: THREE.Object3D; door: THREE.Object3D };
-  }, [gltf, mats]);
+    return out as { hall: THREE.Object3D; furniture: THREE.Object3D; chandelier: THREE.Object3D; door: THREE.Object3D; surround: THREE.Object3D };
+  }, [gltf, vault, mats]);
 
-  const lit = useMemo(() => [...Object.values(mats.Hall), ...Object.values(mats.Furniture)], [mats]);
+  const lit = useMemo(() => [...Object.values(mats.Hall), ...Object.values(mats.Furniture), ...Object.values(mats.Surround)], [mats]);
   useFrame((s) => {
     const mean = fireMean();
     s.scene.environmentIntensity = mean; // metal has nothing to mirror in the dark
@@ -330,6 +330,7 @@ export default function HallModel({ still, live }: { still: boolean; live: React
   return (
     <>
       <primitive object={hall} />
+      <primitive object={surround} />
       <primitive object={furniture} />
       {[...HALL.chandeliers, LAMP_AT].map((c, i) => <Chandelier key={i} node={chandelier} at={c} seed={i * 2.4} still={still} />)}
       <Banners still={still} />

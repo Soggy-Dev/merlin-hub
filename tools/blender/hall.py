@@ -10,6 +10,7 @@ from mathutils import Vector
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 C = json.load(open(os.path.join(ROOT, "frontend/components/hall/hall-dims.json")))
 args = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+VAULT_BAY = "VAULT_BAY" in os.environ  # set by vault_door.py, which bakes only its own pieces in this hall
 SIZE, SAMPLES = int(args[0]) if args else 2048, int(args[1]) if len(args) > 1 else 128
 LIGHT_SCALE = 2.0  # brightest irradiance stored; the scene multiplies it back
 
@@ -246,6 +247,9 @@ def side_walls():
     for s in (-1, 1):
         for i in range(N):
             cy = Y0 + BAY * (i + .5); rot = s * math.pi / 2; X = s * (HW + .35)
+            if VAULT_BAY and s > 0 and i == C["doorBay"]:  # vault_door.py builds what stands below this window
+                w = extrude("bay", [(-BAY / 2, 3.12), (BAY / 2, 3.12), (BAY / 2, SPR + 2.4), (-BAY / 2, SPR + 2.4)], .7, WALL, [pointed(1.7, 3.3, 5.6, 1.0)], .0); w.location = (X, cy, 0); w.rotation_euler.z += rot
+                window(X - s * .05, cy, rot, 1.7, 3.3, 5.6); continue
             win = pointed(1.7, 3.3, 5.6, 1.0); door_bay = s < 0 and i == C["doorBay"]; niche = pointed(1.9, .0 if door_bay else .55, 1.75, .8)
             w = extrude("bay", [(-BAY / 2, 0), (BAY / 2, 0), (BAY / 2, SPR + 2.4), (-BAY / 2, SPR + 2.4)], .7, WALL, [win, niche], .0)
             w.location = (X, cy, 0); w.rotation_euler.z += rot

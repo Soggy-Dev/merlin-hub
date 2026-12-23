@@ -9,7 +9,7 @@ export const SPILL_LIGHT_FRAG = /* glsl */ `uniform float uGlow, uTime, uOpen; v
     vec3 c=vec3(1.0,0.66,0.26)*rim*0.75+mix(vec3(1.0,0.70,0.34),vec3(0.34,0.60,1.0),0.55)*out_*0.75+vec3(0.30,0.55,1.0)*in_*0.12;
     gl_FragColor=vec4(c*uGlow*gap*smoothstep(2.7,1.6,r),1.0); }`;
 export const SPARK_VERT = /* glsl */ `uniform float uGlow, uOpen, uPx; attribute vec4 aMore; varying float vA; varying float vBlue;
-  void main(){ float age=clamp(uOpen/1.86,0.0,1.0), born=aMore.x*0.35, a=clamp((age-born)/0.65,0.0,1.0); vec3 p=position;
+  void main(){ float age=clamp(uOpen/1.52,0.0,1.0), born=aMore.x*0.35, a=clamp((age-born)/0.65,0.0,1.0); vec3 p=position;
     p.xy*=1.0+a*(0.1+0.45*aMore.y); p.z+=a*(0.25+1.5*aMore.z); p.y-=a*a*(0.35+0.5*aMore.w); p.x+=sin(a*6.0+aMore.w*20.0)*0.06;
     vA=smoothstep(0.0,0.08,a)*(1.0-a)*uGlow; vBlue=step(0.72,aMore.w); vec4 mv=modelViewMatrix*vec4(p,1.0); gl_PointSize=clamp(uPx*(0.006+0.014*aMore.y)/max(-mv.z,0.2),1.5,18.0); gl_Position=projectionMatrix*mv; }`;
 export const SPARK_FRAG = /* glsl */ `varying float vA; varying float vBlue; void main(){ float r=length(gl_PointCoord-0.5)*2.0; gl_FragColor=vec4(mix(vec3(1.0,0.70,0.34),vec3(0.55,0.75,1.0),vBlue)*exp(-r*r*4.0)*vA*0.9,1.0); }`;
