@@ -13,3 +13,4 @@ article.page { position: absolute; top: 18px; right: 18px; bottom: 72px; width: 
 @keyframes near { from { opacity: 0; transform: translateX(26px); } to { opacity: 1; transform: none; } }
 .said { position: absolute; left: 50%; top: 18px; z-index: 3; margin: 0; padding: 9px 18px 11px; border: 1px solid #ffc46b; border-radius: 3px; background: #0b1016f2; transform: translateX(-50%); opacity: 0; visibility: hidden; transition: opacity 160ms; } .said[data-shown="true"] { opacity: 1; visibility: visible; }
 @media (prefers-reduced-motion: reduce) { .page { animation: none; } }
+.said[data-beside="true"] { left: 22vw; max-width: 38vw; } /* over the wall, not over the page's title */

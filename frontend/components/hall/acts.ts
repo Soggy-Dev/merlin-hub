@@ -16,11 +16,11 @@ import { WING } from "./mail";
 export const PARTS = ["Body", "Head", "Eyes", "ArmL", "ArmR", "Chest", "Mark", "ForeL", "ForeR", "HandL", "HandR", "Scythe", "Staff", "Flag"] as const;
 export type Rig = Partial<Record<(typeof PARTS)[number], THREE.Object3D>>;
 export type Mats = { m: THREE.MeshStandardMaterial; glow: THREE.Color; power: number }[];
-type V3 = [number, number, number];
+export type V3 = [number, number, number];
 export const ease = (x: number) => { const v = Math.min(1, Math.max(0, x)); return v * v * (3 - 2 * v); };
 /** 0 to 1 and back to 0 between a and d, holding from b to c. */
 export const hold = (x: number, a: number, b: number, c: number, d: number) => ease((x - a) / (b - a)) * (1 - ease((x - c) / (d - c)));
-const arc = (t: number, a: number, b: number) => (t > a && t < b ? Math.sin(((t - a) / (b - a)) * Math.PI) : 0);
+export const arc = (t: number, a: number, b: number) => (t > a && t < b ? Math.sin(((t - a) / (b - a)) * Math.PI) : 0);
 export const chance = (n: number) => { const v = Math.sin(n * 127.1 + 11.7) * 43758.5453; return v - Math.floor(v); };
 
 /* ---------- two arms, to which several wishes can be added ---------- */
@@ -40,7 +40,7 @@ export function armsOf(rig: Rig, rest: Map<THREE.Object3D, THREE.Vector3>, L: Ha
   return l && r ? { L: side(l, L), R: side(r, R), lean: 0, turn: { x: 0, v: 0 }, tilt: { x: 0, v: 0 }, bow: { x: 0, v: 0 }, lift: 0, t: 0, seed: 0 } : null;
 }
 const FLAT = new THREE.Quaternion(), p = new THREE.Vector3(), q = new THREE.Quaternion(), q2 = new THREE.Quaternion(), d = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0);
-const slow = (t: number, n: number) => Math.sin(t * 0.37 + n) * 0.6 + Math.sin(t * 0.83 + n * 2.3) * 0.4; // never repeats in a way one could notice
+export const slow = (t: number, n: number) => Math.sin(t * 0.37 + n) * 0.6 + Math.sin(t * 0.83 + n * 2.3) * 0.4; // never repeats in a way one could notice
 /** Start again from hands flat on the table. */
 export function settle(a: Arms, t = 0) { a.lean = 0; a.lift = 0; a.t = t; for (const s of [a.L, a.R]) { s.to.copy(s.arm.w); s.turn.copy(FLAT); s.bend.fill(0); s.head = 0; if (s.hand) s.hand.wrap = 0; } }
 const BACK = new THREE.Vector3(0, 1, 0), tip = new THREE.Quaternion(), slid = new THREE.Vector3(), X = new THREE.Vector3(1, 0, 0);
@@ -72,14 +72,14 @@ export function apply(a: Arms, act: Act) {
   }
 }
 /** Brings a hand somewhere, by `k`. x counts outwards from the middle, so that the same numbers do for both sides. It goes there in a bow, up and out, the wrist a little ahead and the fingers one after another. */
-function bring(a: Arms, side: "L" | "R", k: number, to: V3, f: V3, thumb: V3, bend = 0) {
+export function bring(a: Arms, side: "L" | "R", k: number, to: V3, f: V3, thumb: V3, bend = 0) {
   if (k <= 0) return;
   const s = a[side], m = side === "R" ? 1 : -1;
   const way = Math.sin(Math.PI * k), far = p.set(m * to[0], to[1], to[2]).distanceTo(s.to), hang = a.t ? 0.0035 : 0;
   p.y += hang * slow(a.t * 2.1, a.seed); p.z += hang * slow(a.t * 1.7, a.seed + 3); s.to.lerp(p, k); s.to.y += way * Math.min(0.05, 0.13 * far); s.to.x += m * way * Math.min(0.035, 0.09 * far); s.turn.slerp(turned(m, [m * f[0], f[1], f[2]], [m * thumb[0], thumb[1], thumb[2]], q), k ** 0.8);
   for (let i = 0; i < 5; i++) s.bend[i] += (bend - s.bend[i]) * ease(k * 1.32 - 0.08 * Math.min(i, 4)) + 0.14 * way * (1 - k) * (i < 4 ? 1 : 0.4);
 }
-const lift5 = (a: Arms, side: "L" | "R", k: number, f: (i: number) => number) => { for (let i = 0; i < 5; i++) a[side].bend[i] += (f(i) - a[side].bend[i]) * k; };
+export const lift5 = (a: Arms, side: "L" | "R", k: number, f: (i: number) => number) => { for (let i = 0; i < 5; i++) a[side].bend[i] += (f(i) - a[side].bend[i]) * k; };
 
 /** Everything a job needs to know in a frame. */
 export interface Act { rig: Rig; rest: Map<THREE.Object3D, THREE.Vector3>; root: THREE.Object3D; mats: Mats; arms: Arms | null; t: number; dt: number; g?: number } // `g`: how much of the pastime is left when something else comes up
@@ -101,7 +101,7 @@ function wield(a: Act, name: keyof typeof GIRTH, k: number, up = 0, spin = 0) {
   for (let i = 0; i < 5; i++) s.bend[i] *= 1 - come;
   s.hand.pole = grip; s.hand.wrap = ease((k - 0.74) / 0.26);
 }
-const drum = (a: Arms, side: "L" | "R", k: number, t: number) => lift5(a, side, k, (i) => (i === 4 ? -0.05 : -0.42 * Math.max(0, Math.sin(t * 7.5 + i * 0.95)) ** 2));
+export const drum = (a: Arms, side: "L" | "R", k: number, t: number) => lift5(a, side, k, (i) => (i === 4 ? -0.05 : -0.42 * Math.max(0, Math.sin(t * 7.5 + i * 0.95)) ** 2));
 
 /** Two fingers of the right hand against the side of the helmet; `off`: metres short of it. */
 function toEar(a: Arms, k: number, off: number) { a.R.head = Math.max(a.R.head, k); bring(a, "R", k, [0.48 + off, 1.44, 0.10], [-0.25, 0.93, -0.12], [0, 0.1, -1], 0.6); lift5(a, "R", k, (i) => (i < 2 ? 0.12 : i === 4 ? 0.3 : 0.95)); }

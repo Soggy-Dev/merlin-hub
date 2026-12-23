@@ -31,7 +31,7 @@ export function placesOf(agents: AgentInfo[]): Place[] {
 }
 
 /** Children ride on their parent's joint: shoulder > elbow > wrist, and the mark sits in the head. */
-const JOINTS = [["Head", "Mark"], ["ArmL", "ForeL"], ["ArmR", "ForeR"], ["ForeL", "HandL"], ["ForeR", "HandR"]] as const;
+export const JOINTS = [["Head", "Mark"], ["ArmL", "ForeL"], ["ArmR", "ForeR"], ["ForeL", "HandL"], ["ForeR", "HandR"]] as const;
 function Member({ place, places, index, hot, still, live, onHover, onPick }: { place: Place; places: Place[]; index: number; hot: boolean; still: boolean; live: React.RefObject<Live>; onHover: (a: Agent, over: boolean) => void; onPick: (a: Agent) => void }) {
   const who = place.who;
   const gltf = useLoader(GLTFLoader, who.look.url, withDraco);
@@ -239,14 +239,16 @@ function starlight(m: THREE.MeshStandardMaterial, g: THREE.BufferGeometry) {
 /** Parts that must stay white (or steel) under orange firelight carry a little cool light of their own. */
 const COOL: Record<string, number> = { trim: 0.20, edge: 0.34, steel: 0.16, bone: 0.05, raised: 0.05, robe: 0.055, shell: 0.06, glove: 0.05, banner: 0.09 };
 /** Woven cloth, painted in the shader so it stays sharp up close: a fine twill, plus the rim light. Wooden parts get the rim light only. */
-function clothe(m: THREE.MeshStandardMaterial, edge: number) {
-  if (m.name !== "robe" && m.name !== "wood") return;
+export function clothe(m: THREE.MeshStandardMaterial, edge: number) {
+  if (m.name !== "robe" && m.name !== "wood" && m.name !== "vest") return;
   const rim = (m.userData.rim = { value: edge });
   m.onBeforeCompile = (sh) => {
     sh.uniforms.uRim = rim;
     sh.vertexShader = "varying vec3 vCloth;\n" + sh.vertexShader.replace("#include <begin_vertex>", "#include <begin_vertex>\n vCloth = position;");
     sh.fragmentShader = "varying vec3 vCloth;\nuniform float uRim;\n" + sh.fragmentShader
-      .replace("#include <color_fragment>", m.name === "wood" ? "#include <color_fragment>" : `#include <color_fragment>
+      .replace("#include <color_fragment>", m.name === "wood" ? "#include <color_fragment>" : m.name === "vest" ? `#include <color_fragment>
+        { vec2 w_ = vec2(vCloth.x + vCloth.y, vCloth.x - vCloth.y) * 27.0, f_ = abs(fract(w_) - 0.5), c_ = floor(w_); float over_ = mod(c_.x + c_.y, 2.0), far_ = 1.0 - smoothstep(0.25, 0.9, fwidth(w_.x)); // broad ribbons, over and under each other
+          float a_ = smoothstep(0.34, 0.28, f_.x), b_ = smoothstep(0.34, 0.28, f_.y), rib = max(a_ * (over_ > 0.5 ? 1.0 : 0.62), b_ * (over_ > 0.5 ? 0.62 : 1.0)); diffuseColor.rgb *= mix(1.7, 0.55 + 2.6 * rib, far_); }` : `#include <color_fragment>
         float twill = sin((vCloth.x + vCloth.z) * 620.0) * sin((vCloth.y - vCloth.z) * 620.0);
         twill *= 1.0 - smoothstep(0.4, 2.2, fwidth(vCloth.x + vCloth.z) * 620.0);
         diffuseColor.rgb *= 1.0 + 0.16 * twill;`)

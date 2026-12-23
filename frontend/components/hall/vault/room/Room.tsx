@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Raycaster, Vector2, Vector3 } from "three";
-import { Covered, Down, get, post, type Money, type Performance, type Settings, type Stocks, type Trend } from "../api";
+import { Covered, Down, get, post, type Money, type Performance, type Report, type Settings, type Stocks, type Trend } from "../api";
 import { Accounts, Keys, Reach } from "../Accounts";
 import { Board, Broken } from "../Board";
 import { Overview, Reports } from "../Money";
@@ -11,7 +11,7 @@ import { Holdings } from "../Stocks";
 import slate from "../vault.module.css";
 import { layout, probe, type Piece, type Tip } from "./pieces";
 import css from "./room.module.css";
-import { clear, EYE, look, tell, useKnown } from "./store";
+import { ASKED, clear, EYE, look, tell, useKnown } from "./store";
 
 const ray = new Raycaster(), at = new Vector2(), spot = new Vector3();
 /** What the pointer is on: the wall is a piece of a cylinder, so this is a sum and no search. */
@@ -22,7 +22,10 @@ export function under(x: number, y: number, pieces: Piece[]) {
 /** Where a point of the wall is on the page. */
 export function onPage(p: Piece, x: number, y: number) { if (!EYE.camera) return null; const a = (p.s + x) / ROOM.r; spot.set(ROOM.x + ROOM.r * Math.cos(a), p.y + p.h - y, ROOM.z + ROOM.r * Math.sin(a)).project(EYE.camera); return { x: (spot.x * 0.5 + 0.5) * window.innerWidth, y: (0.5 - spot.y * 0.5) * window.innerHeight }; }
 /** The counter, with the ledger on it. */
-const onCounter = (x: number, y: number) => { if (!EYE.camera) return false; spot.set(13.55, 1.02, ROOM.z).project(EYE.camera); const cx = (spot.x * 0.5 + 0.5) * window.innerWidth, cy = (0.5 - spot.y * 0.5) * window.innerHeight, u = window.innerHeight / 900; return Math.abs(x - cx) < 210 * u && y > cy - 40 * u && y < cy + 170 * u; };
+const onCounter = (x: number, y: number) => { if (!EYE.camera) return false; spot.set(13.55, 0.80, ROOM.z).project(EYE.camera); const cx = (spot.x * 0.5 + 0.5) * window.innerWidth, cy = (0.5 - spot.y * 0.5) * window.innerHeight, u = window.innerHeight / 900; return Math.abs(x - cx) < 210 * u && y > cy - 40 * u && y < cy + 170 * u; };
+
+/** The banker: from the top of his hood to the counter. */
+const onBanker = (x: number, y: number) => { if (!EYE.camera) return false; const at = (h: number) => { spot.set(14.2, h, ROOM.z).project(EYE.camera!); return { x: (spot.x * 0.5 + 0.5) * window.innerWidth, y: (0.5 - spot.y * 0.5) * window.innerHeight }; }, top = at(1.84), foot = at(0.93), tall = foot.y - top.y, k = (y - top.y) / tall; return k > 0 && k < 1 && Math.abs(x - top.x) < tall * (k < 0.6 ? 0.30 : 0.44); };
 
 export const MORE: Record<string, string[]> = { portfolio: ["parts", "missing", "tiles", "portfolio"], holdings: ["parts", "missing", "table", "chart", "checks", "watch", "news"], gains: ["parts", "tiles", "history"], alerts: ["alerts"], stock: ["chart", "news"] };
 const READ = { trend: "trend?span=3m" };
@@ -34,7 +37,7 @@ export default function Room({ way, onLeave, onFlat }: { way: Way; onLeave: () =
   const read = useCallback(async () => { // each on its own: what one can't give costs only the pieces that need it
     const no = (e: unknown) => (e as Error).message, put = <T,>(ask: Promise<T>, got: (v: T) => void, lost: (e: unknown) => void) => ask.then((v) => { if (here.current) got(v); }, (e) => { if (here.current) lost(e); });
     await Promise.all([
-      put(get<Money>("money"), (money) => { tell({ money, why: { ...look().why, money: "" } }); if (first.current && !money.connections.length) { setLedger(money.ready ? "accounts" : "settings"); tell({ open: "ledger" }); } first.current = false; }, (e) => tell({ ...(e instanceof Down ? { money: null } : {}), why: { ...look().why, money: no(e) } })),
+      put(get<Money>("money"), (money) => { tell({ money, why: { ...look().why, money: "" } }); if (money.connections.length && asked.current.get("odd") !== Math.max(...money.accounts.map((a) => a.at), 0)) { asked.current.set("odd", Math.max(...money.accounts.map((a) => a.at), 0)); void put(get<Report>(`report?kind=week&day=${money.today}`), (r) => tell({ odd: r.unusual.length }), () => {}); } if (first.current && !money.connections.length) { setLedger(money.ready ? "accounts" : "settings"); tell({ open: "ledger" }); } first.current = false; }, (e) => tell({ ...(e instanceof Down ? { money: null } : {}), why: { ...look().why, money: no(e) } })),
       put(get<Settings>("settings"), (settings) => tell({ settings, why: { ...look().why, settings: "" } }), (e) => tell({ why: { ...look().why, settings: no(e) } })),
       put(get<Stocks>("stocks?part=regular"), (stocks) => {
         tell({ stocks, why: { ...look().why, stocks: "" } }); if (!stocks.rows.length) return;
@@ -48,7 +51,7 @@ export default function Room({ way, onLeave, onFlat }: { way: Way; onLeave: () =
   useEffect(() => { const t = setInterval(read, reading ? 2500 : 60_000); return () => clearInterval(t); }, [read, reading]);
   useEffect(() => { if (!d.said) return; const t = setTimeout(() => say(""), 9000); return () => clearTimeout(t); }, [d.said, say]);
   const back = useCallback(() => { const was = look().open; tell({ open: null }); setTip(null); if (was) requestAnimationFrame(() => box.current?.querySelector<HTMLElement>(`[data-piece="${CSS.escape(was)}"]`)?.focus({ preventScroll: true })); }, []), leave = useCallback(() => { tell({ open: null, hot: null }); setTip(null); onLeave(); }, [onLeave]);
-  const open = (id: string) => { setTip(null); tell({ open: id === "movers" || id === "more" ? "holdings" : id, hot: null }); };
+  const open = (id: string) => { setTip(null); if (id !== "ledger") ASKED.push({ deed: "point", piece: id }); tell({ open: id === "movers" || id === "more" ? "holdings" : id, hot: null }); };
   useEffect(() => { // Escape: what is open, then the wall, then out
     if (!inside) return; const key = (e: KeyboardEvent) => { if (e.key !== "Escape" || e.defaultPrevented) return; e.preventDefault(); e.stopPropagation(); if (look().open) back(); else leave(); };
     window.addEventListener("keydown", key); return () => window.removeEventListener("keydown", key);
@@ -56,17 +59,17 @@ export default function Room({ way, onLeave, onFlat }: { way: Way; onLeave: () =
   useEffect(() => { if (inside && !look().open) box.current?.focus({ preventScroll: true }); }, [inside]);
   const again = async () => { try { say((await post("read", {})).said ?? ""); } catch (e) { say((e as Error).message); } void read(); };
   const point = (p: Piece | null, x = 0, y = 0, step?: number) => { const t = p && probe(p, look(), x, y, step); if (look().hot !== (p?.id ?? null)) tell({ hot: p?.id ?? null }); EYE.asked = p ? p.id : ""; EYE.askedAt = t ? t.i : -1; setTip(t ? { ...t, p: p! } : null); };
-  const move = (e: React.PointerEvent) => { EYE.x = (e.clientX / window.innerWidth) * 2 - 1; EYE.y = 1 - (e.clientY / window.innerHeight) * 2; if (!inside) return; const u = under(e.clientX, e.clientY, pieces); point(u?.p ?? null, u?.x, u?.y); e.currentTarget.toggleAttribute("data-over", !!u || onCounter(e.clientX, e.clientY)); };
-  const press = (e: React.MouseEvent) => { if (!inside) return; const u = under(e.clientX, e.clientY, pieces); if (u) open(u.p.id); else if (onCounter(e.clientX, e.clientY)) open("ledger"); else if (d.open) back(); };
+  const move = (e: React.PointerEvent) => { EYE.x = (e.clientX / window.innerWidth) * 2 - 1; EYE.y = 1 - (e.clientY / window.innerHeight) * 2; if (!inside) return; const man = !d.open && onBanker(e.clientX, e.clientY), u = man ? null : under(e.clientX, e.clientY, pieces); EYE.banker = man; point(u?.p ?? null, u?.x, u?.y); e.currentTarget.toggleAttribute("data-over", man || !!u || onCounter(e.clientX, e.clientY)); };
+  const press = (e: React.MouseEvent) => { if (!inside) return; if (!d.open && onBanker(e.clientX, e.clientY)) { ASKED.push({ deed: "coin" }); return; } const u = under(e.clientX, e.clientY, pieces); if (u) open(u.p.id); else if (onCounter(e.clientX, e.clientY)) open("ledger"); else if (d.open) back(); };
   const keys = (p: Piece) => (e: React.KeyboardEvent) => { const by = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0; if (!by) return; e.preventDefault(); point(p, 0, 0, tip?.p.id === p.id ? Math.max(0, tip.i + by) : by > 0 ? 0 : 1e6); };
   const place = tip && onPage(tip.p, tip.x, tip.y), piece = pieces.find((p) => p.id === d.open), title = d.open === "ledger" ? "The ledger" : piece?.name ?? "";
   if (way === "shut") return null;
   return (
     <Covered.Provider value={d.covered}>
       <section ref={box} className={css.room} aria-label="The vault" tabIndex={-1} data-inside={inside}>
-        <div className={css.wall} onPointerMove={move} onPointerLeave={() => point(null)} onClick={press} aria-hidden data-wall />
+        <div className={css.wall} onPointerMove={move} onPointerLeave={() => { EYE.banker = false; point(null); }} onClick={press} aria-hidden data-wall />
         {inside && <>
-          <nav aria-label="On the wall" className={css.keys} inert={!!d.open}>{pieces.map((p) => <button key={p.id} type="button" data-piece={p.id} onFocus={(e) => e.currentTarget.matches(":focus-visible") && point(p, 0, 0, probe(p, d, 0, 0, 1e6) ? 1e6 : undefined)} onBlur={() => point(null)} onKeyDown={keys(p)} onClick={() => open(p.id)}>{p.kind === "plaque" && p.symbol ? `${p.symbol}, one stock` : p.name}</button>)}<button type="button" data-piece="ledger" onClick={() => open("ledger")}>The ledger: accounts and settings</button></nav>
+          <nav aria-label="On the wall" className={css.keys} inert={!!d.open}>{pieces.map((p) => <button key={p.id} type="button" data-piece={p.id} onFocus={(e) => e.currentTarget.matches(":focus-visible") && point(p, 0, 0, probe(p, d, 0, 0, 1e6) ? 1e6 : undefined)} onBlur={() => point(null)} onKeyDown={keys(p)} onClick={() => open(p.id)}>{p.kind === "plaque" && p.symbol ? `${p.symbol}, one stock` : p.name}</button>)}<button type="button" data-piece="ledger" onClick={() => open("ledger")}>The ledger: accounts and settings</button><button type="button" onClick={() => ASKED.push({ deed: "coin" })}>The banker: toss a coin</button></nav>
           {tip && place && !d.open && <div className={css.tip} role="status" style={{ ...(place.x > window.innerWidth / 2 ? { right: window.innerWidth - place.x + 16 } : { left: place.x + 16 }), top: Math.max(12, Math.min(window.innerHeight - 170, place.y - 60)) }}><span>{tip.title}</span>{tip.lines.map((l) => <p key={l.name}><i style={{ background: l.color ?? "transparent" }} /><b>{l.value}</b>{l.name}</p>)}</div>}
           {tip && place && !d.open && tip.p.kind !== "holdings" && tip.p.kind !== "flow" && <i className={css.mark} style={{ left: place.x, top: place.y }} />}
           {d.open && <article className={`${slate.slate} ${css.page}`} key={d.open} aria-label={title}>
@@ -75,7 +78,7 @@ export default function Room({ way, onLeave, onFlat }: { way: Way; onLeave: () =
           </article>}
           <div className={css.does}>{reading && <span role="status">Reading your accounts…</span>}<label><input type="checkbox" role="switch" checked={d.covered} onChange={(e) => { setTip(null); tell({ covered: e.target.checked }); }} />Hide amounts</label>
             {!d.open && <button type="button" onClick={() => open("ledger")}>Accounts and settings</button>}{d.settings?.ready && !!d.money?.connections.length && <button type="button" onClick={again} disabled={reading}>Update now</button>}<button type="button" onClick={leave}>Leave and lock</button></div>
-          <p role="status" className={css.said} data-shown={!!d.said}>{d.said}</p></>}
+          <p role="status" className={css.said} data-shown={!!d.said} data-beside={!!d.open}>{d.said}</p></>}
       </section>
     </Covered.Provider>
   );

@@ -8,11 +8,11 @@ export interface Prop { group: THREE.Group; tick: (job: number, poke: number, t:
 type Make = () => Prop;
 const TOP = 0.8, span = (x: number, a: number, b: number) => Math.min(1, Math.max(0, (x - a) / (b - a)));
 /** Real things get a little of the firelight, as the rest of the furniture does. */
-function stuff(color: string, rough: number, metal = 0, shine = 0.6) { const m = new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal }); mirrors(m, shine); m.userData.lit = m.color.clone().multiplyScalar(metal ? 0.10 : 0.16); return m; }
-const warm = (list: THREE.MeshStandardMaterial[]) => { const f = fireMean(); for (const m of list) { m.emissive.copy(m.userData.lit); m.emissiveIntensity = f; m.envMapIntensity = m.userData.mirror * f; } };
-const box = (w: number, h: number, d: number, x = 0, y = 0, z = 0, rz = 0) => new THREE.BoxGeometry(w, h, d).rotateZ(rz).translate(x, y, z);
-const pole = (r0: number, r1: number, h: number, x: number, y: number, z: number, n = 20) => new THREE.CylinderGeometry(r1, r0, h, n).translate(x, y, z);
-const join = (all: THREE.BufferGeometry[]) => mergeGeometries(all.map((g) => (g.index ? g.toNonIndexed() : g)))!;
+export function stuff(color: string, rough: number, metal = 0, shine = 0.6) { const m = new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal }); mirrors(m, shine); m.userData.lit = m.color.clone().multiplyScalar(metal ? 0.10 : 0.16); return m; }
+export const warm = (list: THREE.MeshStandardMaterial[]) => { const f = fireMean(); for (const m of list) { m.emissive.copy(m.userData.lit); m.emissiveIntensity = f; m.envMapIntensity = m.userData.mirror * f; } };
+export const box = (w: number, h: number, d: number, x = 0, y = 0, z = 0, rz = 0) => new THREE.BoxGeometry(w, h, d).rotateZ(rz).translate(x, y, z);
+export const pole = (r0: number, r1: number, h: number, x: number, y: number, z: number, n = 20) => new THREE.CylinderGeometry(r1, r0, h, n).translate(x, y, z);
+export const join = (all: THREE.BufferGeometry[]) => mergeGeometries(all.map((g) => (g.index ? g.toNonIndexed() : g)))!;
 const group = (...o: THREE.Object3D[]) => { const g = new THREE.Group(); g.add(...o); g.traverse((c) => { if ((c as THREE.Mesh).isMesh) c.castShadow = !((c as THREE.Mesh).material as THREE.Material).transparent; }); return g; };
 const glow = (fragmentShader: string, uniforms: Record<string, THREE.IUniform>, more: THREE.ShaderMaterialParameters = {}) => new THREE.ShaderMaterial({ uniforms, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, vertexShader: "varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }", fragmentShader, ...more });
 

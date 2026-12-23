@@ -102,6 +102,10 @@ export function blaze(seconds: number) {
 export const clink = (delay = 0) => [[2140, 0.05, 0.5], [3370, 0.028, 0.36], [5120, 0.012, 0.2]].forEach(([f, g, d]) => tone(f, f, g, d, delay, 0.002));
 /** Light gathering. */
 export const shimmer = () => [523, 659, 784, 1047, 1319].forEach((f, i) => tone(f, f * 1.004, 0.022, 1.1, i * 0.09, 0.05));
+/** A coin struck by a thumb, or set down on others. */
+export const ping = (loud = 1) => [[2640, 0.05, 0.9], [4120, 0.026, 0.6], [6350, 0.012, 0.35]].forEach(([f, g, d]) => tone(f, f * 0.998, g * loud, d * (0.35 + 0.65 * loud), 0, 0.002));
+/** A ring of keys, shaken. */
+export const jingle = () => [0, 0.07, 0.13, 0.24, 0.31, 0.42].forEach((d, i) => { const f = [3150, 4200, 3620, 4750, 3300, 3900][i]; tone(f, f * 0.996, 0.016, 0.22, d, 0.002); tone(f * 1.51, f * 1.5, 0.007, 0.14, d + 0.01, 0.002); });
 /** Keys. */
 export const tick = (delay = 0) => tone(1500, 900, 0.022, 0.03, delay, 0.001);
 /** Two short notes, as an old radio gives between messages. */

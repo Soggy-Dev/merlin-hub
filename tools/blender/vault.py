@@ -134,23 +134,23 @@ for side in (-1, 1):
         for j in range(7): x, y, z = on(d, R - .035, .78 + j * .44); box("safe", (.07, .37, .4), (x, y, z), STEEL, math.radians(d), .012); x, y, z = on(d, R - .085, .78 + j * .44); box("knob", (.03, .05, .05), (x, y, z), GOLD, math.radians(d), .01)
 
 # ---------- the counter ----------
-BX, BY = 14.45, CY  # where the banker stands
+BX, BY = 14.45, CY  # where the banker stands; its top is as high as the table in the hall, .80
 span = math.radians(66); a0, a1 = math.pi - span, math.pi + span
 def desk(name, outline, m, n=48, **k): return lathe(name, outline, m, (BX, BY, 0), n, a0, a1, **k)
-desk("front", [(1.24, .1), (1.28, .1), (1.28, .98), (1.24, .98)], OAK, bevel=.006); desk("foot", [(1.2, 0), (1.34, 0), (1.34, .1), (1.3, .13), (1.2, .13)], IRON); desk("back", [(.8, .08), (.84, .08), (.84, .98), (.8, .98)], OAK)
-desk("top", [(.72, .98), (1.36, .98), (1.39, 1.0), (1.39, 1.03), (1.36, 1.05), (.72, 1.05), (.7, 1.03), (.7, 1.0)], OAK); desk("felt", [(.8, 1.047), (1.22, 1.047), (1.22, 1.053), (.8, 1.053)], FELT)
-desk("rail", [(1.385, 1.0), (1.405, 1.005), (1.405, 1.025), (1.385, 1.03)], GOLD); desk("line", [(1.225, 1.05), (1.24, 1.05), (1.24, 1.056), (1.225, 1.056)], GOLD); desk("line", [(1.28, .84), (1.292, .84), (1.292, .87), (1.28, .87)], GOLD); desk("line", [(1.28, .2), (1.292, .2), (1.292, .23), (1.28, .23)], GOLD)
+desk("front", [(1.24, .1), (1.28, .1), (1.28, .73), (1.24, .73)], OAK, bevel=.006); desk("foot", [(1.2, 0), (1.34, 0), (1.34, .1), (1.3, .13), (1.2, .13)], IRON); desk("back", [(.8, .08), (.84, .08), (.84, .73), (.8, .73)], OAK)
+desk("top", [(.72, .73), (1.36, .73), (1.39, .75), (1.39, .78), (1.36, .80), (.72, .80), (.7, .78), (.7, .75)], OAK); desk("felt", [(.8, .797), (1.22, .797), (1.22, .803), (.8, .803)], FELT)
+desk("rail", [(1.385, .75), (1.405, .755), (1.405, .775), (1.385, .78)], GOLD); desk("line", [(1.225, .80), (1.24, .80), (1.24, .806), (1.225, .806)], GOLD); desk("line", [(1.28, .62), (1.292, .62), (1.292, .645), (1.28, .645)], GOLD); desk("line", [(1.28, .2), (1.292, .2), (1.292, .23), (1.28, .23)], GOLD)
 for e in (a0, a1):
-    for r in (1.02,): box("end", (.62, .06, .96), (BX + r * math.cos(e), BY + r * math.sin(e), .5), OAK, e, .008)
+    for r in (1.02,): box("end", (.62, .06, .71), (BX + r * math.cos(e), BY + r * math.sin(e), .375), OAK, e, .008)
 for i in range(9):  # iron straps and a gold stud on every panel
-    a = a0 + (a1 - a0) * i / 8; box("strap", (.03, .05, .74), (BX + 1.29 * math.cos(a), BY + 1.29 * math.sin(a), .54), IRON, a, .006)
+    a = a0 + (a1 - a0) * i / 8; box("strap", (.03, .05, .52), (BX + 1.29 * math.cos(a), BY + 1.29 * math.sin(a), .42), IRON, a, .006)
     if i < 8:
-        a += (a1 - a0) / 16; o = pole("stud", [(.001, 0), (.055, 0), (.05, .02), (.02, .035), (.001, .036)], GOLD, (0, 0, 0), 20); o.matrix_world = __import__("mathutils").Matrix.Translation((BX + 1.28 * math.cos(a), BY + 1.28 * math.sin(a), .54)) @ Vector((math.cos(a), math.sin(a), 0)).to_track_quat("Z", "Y").to_matrix().to_4x4()
+        a += (a1 - a0) / 16; o = pole("stud", [(.001, 0), (.055, 0), (.05, .02), (.02, .035), (.001, .036)], GOLD, (0, 0, 0), 20); o.matrix_world = __import__("mathutils").Matrix.Translation((BX + 1.28 * math.cos(a), BY + 1.28 * math.sin(a), .425)) @ Vector((math.cos(a), math.sin(a), 0)).to_track_quat("Z", "Y").to_matrix().to_4x4()
 for s in (-1, 1):  # two brass lamps at its ends
     a = math.pi + s * math.radians(57); x, y = BX + 1.08 * math.cos(a), BY + 1.08 * math.sin(a)
-    pole("lampfoot", [(.001, 1.05), (.09, 1.05), (.085, 1.075), (.03, 1.09), (.014, 1.11), (.014, 1.36), (.02, 1.38), (.001, 1.385)], GOLD, (x, y, 0), 24)
-    pole("bulb", [(.001, 1.375), (.03, 1.385), (.045, 1.42), (.03, 1.455), (.001, 1.465)], WARM, (x, y, 0), 16)
-    pole("shade", [(.14, 1.385), (.05, 1.5), (.02, 1.52), (.001, 1.525), (.001, 1.515), (.045, 1.49), (.134, 1.385)], STEEL, (x, y, 0), 32)
+    pole("lampfoot", [(.001, 0.800), (.09, 0.800), (.085, 0.825), (.03, 0.840), (.014, 0.860), (.014, 1.110), (.02, 1.130), (.001, 1.135)], GOLD, (x, y, 0), 24)
+    pole("bulb", [(.001, 1.125), (.03, 1.135), (.045, 1.170), (.03, 1.205), (.001, 1.215)], WARM, (x, y, 0), 16)
+    pole("shade", [(.14, 1.135), (.05, 1.250), (.02, 1.270), (.001, 1.275), (.001, 1.265), (.045, 1.240), (.134, 1.135)], STEEL, (x, y, 0), 32)
 
 # ---------- treasure at the feet of the side walls ----------
 def bar(x, y, z, turn):
@@ -203,7 +203,7 @@ def light(kind, at, watts, color, **k):
 light("AREA", (CX, CY, Z0 + rise - .3), 560, (.34, .58, 1), shape="DISK", size=1.7).data.spread = math.radians(120)
 for d in (35.2, -35.2, 68.6, -68.6, 133, -133): light("POINT", on(d, R - .5, 5.1), 26, (.36, .62, 1), shadow_soft_size=.1)
 for i in range(16): light("POINT", on(i * 22.5, R - .16, WALL_H + .48), 9, (1, .66, .28), shadow_soft_size=.08)  # a hidden warm rim behind the cornice
-for s in (-1, 1): a = math.pi + s * math.radians(57); light("POINT", (BX + 1.08 * math.cos(a), BY + 1.08 * math.sin(a), 1.4), 13, (1, .58, .24), shadow_soft_size=.05)
+for s in (-1, 1): a = math.pi + s * math.radians(57); light("POINT", (BX + 1.08 * math.cos(a), BY + 1.08 * math.sin(a), 1.15), 13, (1, .58, .24), shadow_soft_size=.05)
 light("POINT", (BX - .5, BY, 3.4), 34, (1, .66, .36), shadow_soft_size=.5)
 light("AREA", (CX - R + .4, CY, 4.6), 46, (.5, .66, 1), shape="DISK", size=2.4).rotation_euler = (0, math.radians(-68), 0)
 w = bpy.data.worlds.new("w"); sc.world = w; w.use_nodes = True; w.node_tree.nodes["Background"].inputs[0].default_value = (.004, .006, .01, 1)

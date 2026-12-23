@@ -34,7 +34,7 @@ export interface AgentInfo {
 }
 
 let looks: Promise<Record<string, Look>> | null = null;
-const fetchLooks = () => (looks ??= fetch("/hall/characters").then((r) => (r.ok ? r.json() : {}) as Promise<Record<string, Look>>).catch((): Record<string, Look> => ({})));
+export const fetchLooks = () => (looks ??= fetch("/hall/characters").then((r) => (r.ok ? r.json() : {}) as Promise<Record<string, Look>>).catch((): Record<string, Look> => ({})));
 /** The character of someone who is not on the list of agents (Gemma), or null while it is being looked up. */
 export function useLook(name: string): Look | null {
   const [look, setLook] = useState<Look | null>(null);
