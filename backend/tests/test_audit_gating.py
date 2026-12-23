@@ -169,6 +169,30 @@ class ChainTests(unittest.TestCase):
         (_, model), _, _ = self.call([FakeAPIError(404, "model not found")], [GOOD_REPLY])
         self.assertEqual(model.name, "fb-text")
 
+    def test_only_helium_and_then_hydrogen(self):
+        self.assertEqual(quota.FALLBACK_MODELS if not os.getenv("GEMINI_FALLBACK_MODELS") else ["gemini-4-hydrogen"], ["gemini-4-hydrogen"])
+        with mock.patch.object(quota, "FALLBACK_MODELS", ["gemini-4-hydrogen"]):
+            chain = [m.name for m in quota.build_chain("gemini-helium", True, "gemma4:e2b")]
+        self.assertEqual(chain, ["gemini-helium", "gemini-4-hydrogen"])
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        for name in ("docker-compose.yml", ".env.example", "backend/quota.py"):
+            path = os.path.join(root, name)
+            if os.path.exists(path):  # inside the container only the backend is there
+                with open(path, encoding="utf8") as f:
+                    text = f.read()
+                for gone in ("gemini-3.1-flash-lite", "gemma-4-26b-it", "gemma-4-31b-it"):
+                    self.assertNotIn(gone, text, name)
+
+    def test_every_error_is_kept_in_the_providers_words(self):
+        busy = FakeAPIError(503, "x")
+        busy.body = [{"error": {"code": 503, "message": "This model is currently experiencing high demand. key AIzaSyA-1_b"}}]
+        slow = openai.APITimeoutError(request=httpx.Request("POST", "https://example.com"))
+        with self.assertRaises(quota.QuotaDeferred) as got:
+            self.call([busy], [slow])
+        self.assertIn("primary: HTTP 503: This model is currently experiencing high demand. key [key]. fb-text: no answer within 120 seconds", got.exception.reason)
+        self.assertEqual(quota.problem(FakeAPIError(404, "x")), "HTTP 404")
+        self.assertEqual(quota.problem(ValueError("private text")), "ValueError")
+
     def test_other_errors_still_raise(self):
         with self.assertRaises(FakeAPIError):
             self.call([FakeAPIError(401, "bad key")], [GOOD_REPLY])
@@ -285,6 +309,33 @@ class ProcessSubmissionTests(unittest.TestCase):
         self.assertEqual(rec["audit_status"], "AUDIT_DEFERRED")
         self.assertEqual(rec["discrepancies"], [])
         self.assertNotIn("DISCREPANCY_FOUND", str(rec["audit_status"]))
+
+    def audit(self, *script):
+        client, calls = fake_client(script)
+        triage_fail = mock.patch.object(auditor.ollama_client.chat.completions, "create", side_effect=Exception("no ollama"))
+        with mock.patch.object(auditor, "gemini_client", client), mock.patch.object(auditor, "GEMINI_MODEL", "gemini-helium"), mock.patch.object(
+            quota, "FALLBACK_MODELS", ["gemini-4-hydrogen"]
+        ), triage_fail:
+            return self.submit(force=True), [c["model"] for c in calls.calls]
+
+    def test_the_entry_says_which_model_did_it(self):
+        rec, asked = self.audit(GOOD_REPLY)
+        self.assertEqual((asked, rec["audit_model"], rec["audit_tries"]), (["gemini-helium"], "gemini-helium", []))
+
+    def test_hydrogen_takes_over_at_heliums_limit(self):
+        rec, asked = self.audit(FakeAPIError(429, "quota", {"retry-after": "600"}), GOOD_REPLY)
+        self.assertEqual((asked, rec["audit_status"], rec["audit_model"]), (["gemini-helium", "gemini-4-hydrogen"], "VERIFIED", "gemini-4-hydrogen"))
+        self.assertEqual(rec["audit_tries"], [{"model": "gemini-helium", "problem": "HTTP 429"}])
+
+    def test_both_out_is_deferred_and_nothing_else_is_asked(self):
+        rec, asked = self.audit(FakeAPIError(429, "quota", {"retry-after": "600"}), FakeAPIError(503, "busy"), GOOD_REPLY)
+        self.assertEqual((asked, rec["audit_status"], rec["audit_model"]), (["gemini-helium", "gemini-4-hydrogen"], "AUDIT_DEFERRED", ""))
+        self.assertEqual([t["problem"] for t in rec["audit_tries"]], ["HTTP 429", "HTTP 503"])
+
+    def test_an_older_entry_still_names_its_fallback(self):
+        self.assertEqual(db.noted_model("Fine. (Audited by fallback model gemini-x-1. primary is resting.)"), "gemini-x-1")
+        self.assertEqual(db.noted_model("Fine. (Audited by fallback model gemini-x-1.)"), "gemini-x-1")
+        self.assertEqual(db.noted_model("Fine."), "")
 
     def test_other_provider_failure_is_unverified_not_discrepancy(self):
         client, _ = fake_client([FakeAPIError(401, "API key not valid")])

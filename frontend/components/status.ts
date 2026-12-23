@@ -55,3 +55,12 @@ const STYLES: Record<string, StatusStyle> = {
 export function statusStyle(status: string): StatusStyle {
   return STYLES[status] ?? { ...STYLES.UNVERIFIED, label: status };
 }
+
+/** "gemini-4-hydrogen" reads as Gemini 4 Hydrogen; other names stay as they are. */
+export const modelName = (id: string) => (id.startsWith("gemini-") ? id.split("-").map((w) => w[0].toUpperCase() + w.slice(1)).join(" ") : id);
+/** Who audited an entry, and what each model that didn't answer said, one line each. Empty when no audit was tried. */
+export function auditedBy(e: { audit_status: string; audit_model?: string; audit_tries?: { model: string; problem: string }[] }): string[] {
+  const done = !["AUDIT_DEFERRED", "AUDIT_SKIPPED", "PENDING"].includes(e.audit_status), tries = e.audit_tries ?? [];
+  const who = e.audit_model ? `Audited by ${modelName(e.audit_model)}.` : done ? (tries.length ? "No model finished this audit." : "Which model audited this wasn’t kept at the time.") : tries.length ? "No model could audit it yet." : "";
+  return [who, ...tries.map((t) => `${modelName(t.model)} didn’t answer: ${t.problem.replace(/[.…]?$/, (x) => x || ".")}`)].filter(Boolean);
+}

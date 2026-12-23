@@ -26,6 +26,12 @@ Base = declarative_base()
 UNAUDITED_STATUSES = ("AUDIT_DEFERRED", "AUDIT_SKIPPED", "PENDING")
 
 
+def noted_model(summary: Optional[str]) -> str:
+    """Audits from before the model was kept say it in their summary when a fallback did them."""
+    found = re.search(r"\(Audited by fallback model ([\w.:/-]+?)\.?[ )]", summary or "")
+    return found[1] if found else ""
+
+
 class SubmissionRow(Base):
     __tablename__ = "submissions"
 
@@ -39,6 +45,8 @@ class SubmissionRow(Base):
     triage_warning = Column(Text, default="")  # set when the local model failed and keywords were used instead
     source_notice = Column(Text, default="")  # why everything in this entry is unverified, e.g. its agent reads posts on X
     audit_status = Column(String(32), default="PENDING")  # VERIFIED, MISMATCH_DETECTED, DISCREPANCY_FOUND, PENDING
+    audit_model = Column(String(128), nullable=False, default="", server_default="")  # which model did the audit; empty: none yet, or from before this was kept
+    audit_tries_json = Column(Text, default="[]")  # the models that were asked and did not answer, each with its error
     executive_summary = Column(Text, default="")
     metrics_json = Column(Text, default="[]")
     discrepancies_json = Column(Text, default="[]")
@@ -89,6 +97,8 @@ class SubmissionRow(Base):
             "triage_warning": self.triage_warning or "",
             "source_notice": self.source_notice or "",
             "audit_status": self.audit_status,
+            "audit_model": self.audit_model or noted_model(self.executive_summary),
+            "audit_tries": json.loads(self.audit_tries_json or "[]"),
             "executive_summary": self.executive_summary,
             "metrics": json.loads(self.metrics_json or "[]"),
             "discrepancies": json.loads(self.discrepancies_json or "[]"),
@@ -232,6 +242,8 @@ def init_db():
             ("deleted_at", "TIMESTAMPTZ"),
             ("on_board", "BOOLEAN NOT NULL DEFAULT FALSE"),
             ("doubts_json", "TEXT DEFAULT '[]'"),
+            ("audit_model", "VARCHAR(128) NOT NULL DEFAULT ''"),
+            ("audit_tries_json", "TEXT DEFAULT '[]'"),
         ):
             conn.execute(text(f"ALTER TABLE submissions ADD COLUMN IF NOT EXISTS {column} {kind}"))
         conn.execute(text("ALTER TABLE submissions ADD COLUMN IF NOT EXISTS artifacts_json TEXT DEFAULT '[]'"))
@@ -421,6 +433,7 @@ def save_submission(data: Dict[str, Any]) -> Dict[str, Any]:
         row.local_visual_notes = data.get("local_visual_notes", "")
         row.triage_warning = data.get("triage_warning", "")
         before, row.audit_status = row.audit_status, data.get("audit_status", "PENDING")
+        row.audit_model, row.audit_tries_json = data.get("audit_model", ""), json.dumps(data.get("audit_tries", []))
         row.executive_summary = data.get("executive_summary", "")
         row.metrics_json = json.dumps(data.get("metrics", []))
         row.discrepancies_json = json.dumps(data.get("discrepancies", []))

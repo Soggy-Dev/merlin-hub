@@ -23,7 +23,7 @@ import type { Reply } from "@/components/reply";
 import { sizeOf, type LargeFile } from "@/components/hall/entry";
 import { topicName, useTopics } from "@/components/topics";
 import CouncilStage from "@/components/CouncilStage";
-import { statusStyle } from "@/components/status";
+import { auditedBy, statusStyle } from "@/components/status";
 import Undo, { type Note } from "@/components/Undo";
 
 const SECRET_KEY = "merlin-ingest-secret"; // kept in this browser only, for uploads
@@ -41,6 +41,8 @@ interface Submission {
   triage_warning?: string;
   source_notice?: string;
   audit_status: string;
+  audit_model?: string;
+  audit_tries?: { model: string; problem: string }[];
   executive_summary: string;
   metrics: { label: string; value: number; unit?: string }[];
   discrepancies: string[];
@@ -682,6 +684,7 @@ export default function MerlinDashboard() {
                 {active.source_notice && <p className="mb-2 text-sm text-amber-300"><strong>Unverified source.</strong> {active.source_notice}</p>}
                 {active.triage_warning && <p className="mb-2 text-sm text-amber-300">{active.triage_warning}</p>}
                 <p className="text-sm leading-relaxed text-slate-200 whitespace-pre-wrap">{active.executive_summary}</p>
+                {auditedBy(active).map((line) => <p key={line} className="mt-2 text-xs text-slate-400">{line}</p>)}
               </div>
 
               {/* Discrepancies & cross-checks */}

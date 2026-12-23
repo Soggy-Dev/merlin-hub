@@ -48,7 +48,7 @@ ollama_client = AsyncOpenAI(base_url=OLLAMA_BASE_URL, api_key="ollama-local")
 # max_retries=0: the SDK would otherwise silently re-send 429s. Retries are decided in _call_audit_chain,
 # which respects Retry-After, per-model daily caps and the fallback chain.
 gemini_client = (
-    AsyncOpenAI(base_url=GEMINI_BASE_URL, api_key=GEMINI_API_KEY, max_retries=0, timeout=120)
+    AsyncOpenAI(base_url=GEMINI_BASE_URL, api_key=GEMINI_API_KEY, max_retries=0, timeout=quota.TIMEOUT_SECONDS)
     if GEMINI_API_KEY and not GEMINI_API_KEY.startswith("AIza-your-")
     else None
 )
@@ -263,12 +263,14 @@ def read_discrepancies(raw: Any) -> Tuple[List[str], List[Dict[str, Any]]]:
 
 
 async def _call_audit_chain(
-    chain: List[quota.ModelChoice], system: str, payload_json: str, images: List[Dict[str, Any]], sub_id: str
+    chain: List[quota.ModelChoice], system: str, payload_json: str, images: List[Dict[str, Any]], sub_id: str, tries: Optional[List[Dict[str, str]]] = None
 ) -> Tuple[Any, quota.ModelChoice]:
     """
     Tries each model once its quota allows. A 429 never loops: at most AUDIT_429_RETRIES_PER_MODEL short waits,
     then the model goes into cooldown and the next fallback is used. Raises QuotaDeferred when none can run.
+    `tries` collects what each model that did not answer said.
     """
+    tries = [] if tries is None else tries
     for model in chain:
         if model not in quota.budget.usable([model]):
             continue
@@ -292,6 +294,7 @@ async def _call_audit_chain(
                 return resp, model
             except Exception as exc:
                 quota.budget.record_failure(model, day)
+                said = quota.problem(exc)
                 if quota.is_quota_error(exc):
                     wait = quota.retry_after_seconds(exc)
                     if quota.is_daily_quota(exc):
@@ -303,19 +306,24 @@ async def _call_audit_chain(
                         continue
                     else:
                         quota.budget.cooldown(model.name, wait or quota.DEFAULT_COOLDOWN_SECONDS)
-                    print(f"[auditor] {sub_id}: {model.name} quota exhausted (HTTP 429); trying next model", flush=True)
+                    print(f"[auditor] {sub_id}: {model.name} out of quota ({said})", flush=True)
+                    tries.append({"model": model.name, "problem": said})
                     break
                 if quota.is_model_unavailable(exc):
                     quota.budget.cooldown(model.name, quota.seconds_until_daily_reset())
-                    print(f"[auditor] {sub_id}: {model.name} was not found by the provider (check the model ID); trying next model", flush=True)
+                    print(f"[auditor] {sub_id}: {model.name} was not found by the provider, check the model ID ({said})", flush=True)
+                    tries.append({"model": model.name, "problem": said})
                     break
                 if quota.is_transient_provider_error(exc):
                     quota.budget.cooldown(model.name, 60)
-                    print(f"[auditor] {sub_id}: {model.name} temporarily unavailable; trying next model", flush=True)
+                    print(f"[auditor] {sub_id}: {model.name} unavailable ({said})", flush=True)
+                    tries.append({"model": model.name, "problem": said})
                     break
+                tries.append({"model": model.name, "problem": said})
                 raise
-    raise quota.QuotaDeferred(quota.budget.why_not(chain).rstrip(".") or "no model could be used", quota.budget.next_available_in(chain))
-
+    tried = {t["model"] for t in tries}
+    reasons = [f"{t['model']}: {t['problem'].rstrip('.')}." for t in tries] + [quota.budget.why_not([m for m in chain if m.name not in tried])]
+    raise quota.QuotaDeferred(" ".join(filter(None, reasons)).rstrip(".") or "no model could be used", quota.budget.next_available_in(chain))
 
 
 async def process_submission(
@@ -520,8 +528,10 @@ async def process_submission(
         audit_payload["worked_out_by_code"] = details.worked_out(unpacked["details"])
 
     deferred_reason: Optional[str] = None
+    audit_model, tries = "", []  # who did it, and who was asked before that
     try:
-        resp, used_model = await _call_audit_chain(chain, audit_system, json.dumps(audit_payload, indent=2), images, sub_id)
+        resp, used_model = await _call_audit_chain(chain, audit_system, json.dumps(audit_payload, indent=2), images, sub_id, tries)
+        audit_model = used_model.name
         try:
             parsed = _extract_json(resp.choices[0].message.content or "")
         except ValueError as exc:  # includes json.JSONDecodeError
@@ -533,8 +543,6 @@ async def process_submission(
             if partial:
                 parsed["executive_summary"] += f" Partial reply: {partial}"
         parsed.setdefault("executive_summary", "")
-        if used_model.name != chain[0].name:
-            parsed["executive_summary"] += f" (Audited by fallback model {used_model.name}. {quota.budget.why_not(chain)}".rstrip() + ")"
     except quota.QuotaDeferred as exc:
         deferred_reason = exc.reason
         minutes = int((exc.retry_after_seconds or 0) // 60) + 1
@@ -578,6 +586,8 @@ async def process_submission(
             "local_visual_notes": visual_notes,
             "triage_warning": warning,
             "audit_status": status,
+            "audit_model": audit_model,
+            "audit_tries": tries,
             "executive_summary": parsed.get("executive_summary", ""),
             "metrics": parsed.get("metrics", reported_metrics),
             "discrepancies": discrepancies,

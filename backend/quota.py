@@ -26,8 +26,8 @@ def env_flag(name: str, default: bool = False) -> bool:
     return raw.strip().lower() in ("1", "true", "yes", "on")
 
 
-def _csv(name: str) -> List[str]:
-    return [p.strip() for p in os.getenv(name, "").split(",") if p.strip()]
+def _csv(name: str, default: str = "") -> List[str]:
+    return [p.strip() for p in os.getenv(name, default).split(",") if p.strip()]
 
 
 def _caps(raw: str) -> Dict[str, int]:
@@ -43,13 +43,14 @@ def _caps(raw: str) -> Dict[str, int]:
 # Master switch. Off by default: ingested work is saved as AUDIT_DEFERRED and no LLM is called until
 # you turn this on or press "Run audit" on a single submission.
 AUTO_AUDIT_ENABLED = env_flag("MERLIN_AUTO_AUDIT", False)
-# Tried in order after GEMINI_MODEL when the previous one is out of quota. Check the exact model IDs
-# against your Gemini API model list before relying on them.
-FALLBACK_MODELS = _csv("GEMINI_FALLBACK_MODELS")
+# Tried in order after GEMINI_MODEL when that one is out of quota or refuses. When all are out, the audit is put off; nothing else is
+# tried. Check the exact model IDs against your Gemini API model list before relying on them.
+FALLBACK_MODELS = _csv("GEMINI_FALLBACK_MODELS", "gemini-4-hydrogen")
+TIMEOUT_SECONDS = 120  # how long one request may take
 # Models allowed to receive image attachments. Everything else gets a text-only prompt.
 VISION_MODELS = set(_csv("GEMINI_VISION_MODELS"))
 # "model=requests_per_day" pairs, counted from midnight to midnight Pacific time, when Google resets its own count.
-DAILY_CAPS = _caps(os.getenv("MODEL_DAILY_CAPS", "gemini-helium=20,gemini-3.1-flash-lite=20,gemma-4-26b-it=20,gemma-4-31b-it=20"))
+DAILY_CAPS = _caps(os.getenv("MODEL_DAILY_CAPS", "gemini-helium=20,gemini-4-hydrogen=20"))
 # For a Gemini model that is not in the list, so none is ever without a cap.
 DEFAULT_DAILY_CAP = int(os.getenv("MODEL_DAILY_CAP_DEFAULT", "20"))
 # One short wait-and-retry on a per-minute 429; anything longer moves on to the next model.
@@ -100,6 +101,21 @@ def is_transient_provider_error(exc: BaseException) -> bool:
 def is_model_unavailable(exc: BaseException) -> bool:
     """Unknown/retired model ID (404): skip this model for the day instead of failing the audit."""
     return _status_code(exc) == 404
+
+
+def problem(exc: BaseException) -> str:
+    """What went wrong with a request, in the provider's own words where it gave any. Shown on the entry, so never with a key in it."""
+    if isinstance(exc, (openai.APITimeoutError, httpx.TimeoutException, TimeoutError)):
+        return f"no answer within {TIMEOUT_SECONDS} seconds"
+    if isinstance(exc, (openai.APIConnectionError, httpx.TransportError, ConnectionError)):
+        return "the connection failed"
+    body, code = getattr(exc, "body", None), _status_code(exc)
+    body = body[0] if isinstance(body, list) and body else body
+    inner = body.get("error", body) if isinstance(body, dict) else {}
+    said = " ".join(str((inner.get("message") if isinstance(inner, dict) else "") or "").split())
+    said = re.sub(r"AIza[\w-]+", "[key]", said)
+    said = said if len(said) <= 200 else said[:199].rsplit(" ", 1)[0] + "…"
+    return ": ".join(filter(None, [f"HTTP {code}" if code else type(exc).__name__, said]))
 
 
 def is_daily_quota(exc: BaseException) -> bool:

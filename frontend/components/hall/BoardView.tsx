@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { nameIn, type AgentInfo } from "../agents";
 import { startAudit } from "../audit";
 import { appOf, copy, useReply } from "../reply";
+import { auditedBy } from "../status";
 import { topicName, type Topic } from "../topics";
 import { BOARDS, boardFor, onGreat, slateOn, waits, type BoardId } from "./board";
 import { AskLine, BriefPage, useBriefing } from "./Briefing";
@@ -120,6 +121,7 @@ function EntryPage({ entry, who, still, onAudit, auditing, trouble, reply }: { e
         <h3>Can you trust it?</h3>
         <p>{!v.audited ? `Not checked yet, so these are ${who}’s own words and numbers.` : wrong ? `The audit made ${count(wrong, "remark", "remarks")}.` : v.tone === "amber" ? "The audit could not confirm it." : "The audit found nothing wrong."}{cfd && !entry.worked_out?.cfd?.validated && " The simulation has no real test to compare with."}</p>
         {entry.source_notice && <p><strong>Unverified source.</strong> {entry.source_notice}</p>}{entry.triage_warning && <p>{entry.triage_warning}</p>}
+        {auditedBy(entry).map((line) => <p key={line} className={css.note}>{line}</p>)}
         {onAudit && <p><button type="button" className={css.main} onClick={onAudit} disabled={auditing}>{auditing ? "Auditing…" : "Run audit"}</button></p>}
         {trouble && <p role="alert"><strong>{trouble}</strong></p>}
       </section>
