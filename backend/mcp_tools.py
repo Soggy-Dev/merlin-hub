@@ -6,6 +6,7 @@ and Plotly chart JSON are never inlined.
 import re
 from typing import Any, Dict, List
 
+import big_files
 import topics
 from artifacts import path_for
 from db import ack_handoff, ack_reply, get_latest_handoff, get_submission, list_submissions, pending_replies
@@ -89,6 +90,32 @@ REPLY_TOOLS: List[Dict[str, Any]] = [
 REPLY_TOOL_NAMES = {t["name"] for t in REPLY_TOOLS}
 
 
+# For agents that may submit: files that do not fit in submit_to_merlin.
+UPLOAD_TOOL = _tool(
+    "request_upload",
+    f"Get a one-time link to attach one large file (up to {big_files.MAX_BYTES / big_files.GB:g} GB) to an entry you submitted. Use it for files that do not fit in "
+    f"submit_to_merlin: submit the entry first, then call this with its ID. Allowed: {', '.join(big_files.EXTS)}. The answer says how to send the file, in chunks "
+    f"of at most {big_files.CHUNK_BYTES // big_files.MB} MB. Large files are stored and listed, not audited or unpacked.",
+    {
+        "submission_id": {"type": "string", "description": "The ID that submit_to_merlin returned"},
+        "file_name": {"type": "string", "description": "File name, e.g. 'wing_v4.step'"},
+        "size_bytes": {"type": "integer", "minimum": 1, "maximum": big_files.MAX_BYTES, "description": "Exact size of the file in bytes"},
+        "sha256": {"type": "string", "description": "SHA-256 of the whole file, 64 hex characters"},
+    },
+    ["submission_id", "file_name", "size_bytes", "sha256"],
+    False,
+)
+UPLOAD_TOOL["annotations"]["idempotentHint"] = False  # every call opens another link
+
+
+def call_upload_tool(args: Dict[str, Any], agent: str, host: str) -> Dict[str, Any]:
+    """`agent` and `host` come from the gateway, never from the arguments."""
+    try:
+        return big_files.request(args, agent, host)
+    except big_files.Refused as exc:
+        raise ToolError(str(exc))
+
+
 def call_reply_tool(name: str, args: Dict[str, Any], agent: str) -> Dict[str, Any]:
     """`agent` comes from the login that was used, never from the arguments."""
     if name == "get_pending_replies":
@@ -134,6 +161,7 @@ def _detail(item: Dict[str, Any]) -> Dict[str, Any]:
         files=item["files"],
         has_chart=bool(item["plotly_chart"]),  # chart JSON is omitted
         artifacts=item["artifacts"],
+        large_files=big_files.attached([item["id"]]).get(item["id"], []),
         details=item.get("details", {}),
         worked_out=item.get("worked_out", {}),
     )

@@ -81,7 +81,7 @@ export function useLive(ready: boolean, agents: AgentInfo[] | null) {
     };
     const on = (e: Evt) => {
       const id = e.submission_id;
-      if (e.stage === "INGESTED" || e.stage === "RATED" || e.stage.startsWith("AUDIT_") || e.stage.startsWith("REPLY_")) setNews((n) => n + 1);
+      if (e.stage === "INGESTED" || e.stage === "RATED" || e.stage.startsWith("AUDIT_") || e.stage.startsWith("REPLY_") || e.stage === "FILE_ATTACHED") setNews((n) => n + 1);
       if (e.stage === "INGESTED") {
         known.set(id, { title: e.payload?.title ?? "an entry", agent: e.agent });
         const by = agents.find((a) => a.id === e.agent), raven = !!by?.raven && !!seat(e.agent), waiting = live.current.letters.length;

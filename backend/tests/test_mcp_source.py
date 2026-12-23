@@ -59,7 +59,8 @@ class SourceTests(unittest.TestCase):
     def test_tools_match_the_access_level(self):
         read = {t["name"] for t in main.mcp_tools.READ_TOOLS}
         mail = {t["name"] for t in main.mcp_tools.REPLY_TOOLS}
-        for agent, expected in (("FULLY", read | mail | {"submit_to_merlin"}), ("READER", read | mail), ("SENDER", mail | {"submit_to_merlin"}), ("LOCAL", set()), ("SOMEONE", set()), (None, set())):
+        sends = {"submit_to_merlin", "request_upload"}
+        for agent, expected in (("FULLY", read | mail | sends), ("READER", read | mail), ("SENDER", mail | sends), ("LOCAL", set()), ("SOMEONE", set()), (None, set())):
             tools = self.call(agent, "tools/list")["result"]["tools"]
             self.assertEqual({t["name"] for t in tools}, expected, agent)
             self.assertEqual("error" not in self.submit(agent), "submit_to_merlin" in expected, agent)

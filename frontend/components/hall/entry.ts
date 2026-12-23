@@ -14,11 +14,14 @@ export interface WorkedOut {
   equations?: { value: number | null; agrees: boolean | null }[];
   cfd?: { finest: number | null; mesh_change_percent: number | null; mass_imbalance_percent: number | null; from_hand_percent: number | null; from_test_percent: number | null; validated: boolean };
 }
+/** A file that came in chunks (backend/big_files.py). It is kept with the entry and never audited. */
+export interface LargeFile { id: string; name: string; size_bytes: number }
+export const sizeOf = (bytes: number) => { const [n, unit] = bytes >= 1024 ** 3 ? [bytes / 1024 ** 3, "GB"] : bytes >= 1024 ** 2 ? [bytes / 1024 ** 2, "MB"] : [Math.max(1, bytes / 1024), "KB"]; return `${n < 10 ? Math.round(n * 10) / 10 : Math.round(n)} ${unit}`; };
 export interface Entry {
   rating: Rating | ""; rated_by: string; short_title: string; preview: string; asks: string; why: string; details: Details; worked_out: WorkedOut; on_board: boolean; doubts: { assumption: string; intentional: boolean }[];
   id: string; created_at: string | null; source_agent: string; domain: string; title: string; summary: string; audit_status: string; executive_summary: string;
   metrics: Metric[]; discrepancies: string[]; trends: string[]; next_steps: string[]; python_verification_output: string; plotly_chart: unknown; files: string[];
-  reply?: Reply | null; triage_warning?: string; source_notice?: string; archived: boolean; is_test: boolean; is_baseline: boolean;
+  large_files?: LargeFile[]; reply?: Reply | null; triage_warning?: string; source_notice?: string; archived: boolean; is_test: boolean; is_baseline: boolean;
 }
 
 export type Tone = "green" | "red" | "amber" | "grey";

@@ -5,7 +5,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy import Boolean, Column, DateTime, Integer, String, Text, create_engine, text
+from sqlalchemy import BigInteger, Boolean, Column, DateTime, Integer, String, Text, create_engine, text
 from sqlalchemy.orm import declarative_base, sessionmaker
 
 import agents
@@ -188,6 +188,26 @@ class ReplyRow(Base):
             "approved_at": self.approved_at.isoformat(),
             "picked_up_at": self.picked_up_at.isoformat() if self.picked_up_at else None,
         }
+
+
+class UploadRow(Base):
+    """One large file on its way to an entry, and once its status is "done" the record of it there. See big_files.py."""
+
+    __tablename__ = "uploads"
+
+    id = Column(String(32), primary_key=True)
+    token_hash = Column(String(64), nullable=False, unique=True)  # the link itself is never stored
+    submission_id = Column(String(32), nullable=False, index=True)
+    agent = Column(String(32), nullable=False)
+    name = Column(String(128), nullable=False)
+    size_bytes = Column(BigInteger, nullable=False)  # size and hash as announced
+    sha256 = Column(String(64), nullable=False)
+    received = Column(BigInteger, nullable=False, default=0)  # up to the last good chunk
+    status = Column(String(8), nullable=False, index=True)  # open, done, failed or expired
+    created_at = Column(DateTime(timezone=True), nullable=False)
+    last_at = Column(DateTime(timezone=True), nullable=False)  # when something last arrived
+    uri = Column(Text)
+    error = Column(Text)
 
 
 def init_db():
@@ -548,6 +568,7 @@ def delete_submission(sub_id: str) -> None:
     db = SessionLocal()
     try:
         db.query(ReplyRow).filter(ReplyRow.submission_id == sub_id).delete()
+        db.query(UploadRow).filter(UploadRow.submission_id == sub_id).delete()  # an unfinished file goes with the next clean-up
         db.query(SubmissionRow).filter(SubmissionRow.id == sub_id).delete()
         db.commit()
     finally:

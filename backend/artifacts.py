@@ -17,6 +17,7 @@ HANDOFF_ROOT = os.path.abspath(os.getenv("HANDOFF_ROOT", "/app/handoffs"))
 SCRIPT_EXTS = (".py", ".ipynb", ".m", ".jl", ".sh", ".ps1", ".bat", ".js", ".ts", ".scad", ".fcmacro", ".jou", ".scm", ".wbjn", ".c", ".cpp")
 CAD_EXTS = (".step", ".stp", ".iges", ".igs", ".stl", ".x_t", ".x_b", ".sldprt", ".sldasm", ".3mf", ".obj", ".brep", ".f3d")
 
+LARGE = "large"  # the folder inside an entry's own that holds what came in chunks, see big_files.py
 MAX_ZIP_MEMBERS = 5000
 MAX_ZIP_BYTES = 8 * 1024**3
 
@@ -78,6 +79,8 @@ def scan_upload_folder(sub_id: str) -> List[Dict[str, Any]]:
     root = os.path.join(UPLOAD_ROOT, sub_id)
     out = []
     for folder, _, names in os.walk(root):
+        if folder == os.path.join(root, LARGE):  # listed on their own
+            continue
         for stored in sorted(names):
             path = os.path.join(folder, stored)
             # top-level uploads are stored as <6 hex>_<original name>

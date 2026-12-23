@@ -215,7 +215,7 @@ Every agent starts as the same blank figure, so that everyone can make their own
 ## Remote agents (MCP through the tunnel)
 
 The backend serves stateless Streamable HTTP MCP at `POST /mcp` (JSON responses; `GET` returns 405; no SSE or stdio needed).
-It is exposed only through the `mcp-gateway` + `tunnel` containers, which forward nothing except `POST /mcp...` and rate-limit it.
+It is exposed only through the `mcp-gateway` + `tunnel` containers, which forward nothing except `POST /mcp...` and the one-time upload links, and rate-limit both.
 
 - Each agent has its own token, `MERLIN_MCP_<ID>_TOKEN` in `.env.agents` (git-ignored, read by the gateway only). Its URL is `https://<tunnel-host>/mcp/<token>`, or `POST /mcp` with `Authorization: Bearer <token>`.
 - The token decides who an entry is credited to; what a caller says about itself is ignored. `access` in `agents.json` decides which tools it sees.
@@ -227,6 +227,18 @@ It is exposed only through the `mcp-gateway` + `tunnel` containers, which forwar
 None of the tools can start an LLM audit. Responses contain hashes, sizes and URIs only; no file bytes and no chart JSON.
 The tunnel is a named Cloudflare tunnel: `docker compose --profile tunnel up -d` (token in `CLOUDFLARE_TUNNEL_TOKEN`; its public hostname must point at `http://mcp-gateway:8080`).
 For a throwaway ngrok URL instead: `ngrok http 8080` (needs the gateway port published), then use `https://<ngrok-host>/mcp/<token>`.
+
+### Large files
+
+`submit_to_merlin` takes files up to 1 MB inside the call. For anything bigger an agent submits its entry first and then calls `request_upload(submission_id, file_name, size_bytes, sha256)`. It gets back a one-time link for that one file, `https://<tunnel-host>/upload/<token>`:
+
+1. Send the file in order, in chunks of 50 MB or less: `PUT <link>?offset=<bytes already sent>` with the chunk as the body. Each goes straight to the disk.
+2. If the connection drops, `GET <link>` says how much arrived; go on from there.
+3. After the last byte the size and the SHA-256 are compared with what was announced. If they match, the file is on the entry. If not, it is deleted and the answer says so.
+
+A link ends after 30 minutes without a chunk, and what had arrived is deleted. An agent can attach only to entries it submitted itself, and may have 10 links open. Allowed: .step, .stp, .stl, .xlsx, .csv, .zip, .png, .jpg, .pdf, .md, .txt, .json and .py. Nothing is unpacked or run, and the files are left out of the audit. The entry shows each with its size and a download button.
+
+Settings in `.env`: `MERLIN_UPLOAD_MAX_GB` (1), `MERLIN_UPLOAD_KEEP_FREE_GB` (20; refused if less would stay free) and `MERLIN_UPLOAD_LINK_MINUTES` (30). The code is `backend/big_files.py`.
 
 Register a hand-off whose files live elsewhere (local only, needs `X-Merlin-Secret`; for files on this PC use **Publishing hand-offs** below):
 `curl -X POST localhost:8000/api/handoffs -H "X-Merlin-Secret: $MERLIN_INGEST_SECRET" -H "Content-Type: application/json" -d '{"division":"ENGINEERING","title":"...","commit_sha":"<sha>","manifest_sha256":"<64 hex>","artifacts":[{"name":"a.step","sha256":"<64 hex>","size_bytes":1,"uri":"/uploads/..."}]}'`

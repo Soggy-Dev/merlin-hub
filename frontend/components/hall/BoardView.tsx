@@ -8,7 +8,7 @@ import { topicName, type Topic } from "../topics";
 import { BOARDS, boardFor, onGreat, slateOn, waits, type BoardId } from "./board";
 import { AskLine, BriefPage, useBriefing } from "./Briefing";
 import Chart from "./Chart";
-import { ago, isHeavy, RATINGS, stepsOf, toneOf, type Entry, type Rating, type Series, type WorkedOut } from "./entry";
+import { ago, isHeavy, RATINGS, sizeOf, stepsOf, toneOf, type Entry, type Rating, type Series, type WorkedOut } from "./entry";
 import { chartOf, pretty } from "./figure";
 import { Badge } from "./OrbView";
 import { sketchFigure, sketchSeries } from "./sketch";
@@ -125,6 +125,7 @@ function EntryPage({ entry, who, still, onAudit, auditing, trouble, reply }: { e
       </section>
       {big.length > 0 && <section><h3>Figures</h3><dl className={css.figures}>{big.map((m, i) => <div key={i}><dd>{typeof m.value === "number" ? amount(m.value, m.unit) : `${m.value} ${m.unit ?? ""}`}</dd><dt>{m.label}</dt></div>)}</dl></section>}
       {figure && <section className={css.whole}><h3>{figure.title || "Chart"}</h3><Chart className={css.chart} still={still} label={figure.describe} draw={(pen, box, ink, size) => sketchFigure(pen, figure.panels, box, ink, size)} /></section>}
+      {!!entry.large_files?.length && <section className={css.whole}><h3>Large files</h3><ul className={css.large}>{entry.large_files.map((f) => <li key={f.id}><span>{f.name}<small>{sizeOf(f.size_bytes)}, not audited</small></span><a className={css.main} href={`${API_URL}/api/uploads/${f.id}/file`} aria-label={`Download ${f.name}, ${sizeOf(f.size_bytes)}`}>Download</a></li>)}</ul></section>}
       <Simulation entry={entry} /><Trends entry={entry} still={still} /><Calculations entry={entry} />
       {!big.length && nums.length > 0 && <section><h3>Figures</h3><dl className={css.rows}>{nums.map((m, i) => <div key={i}><dt>{m.label}</dt><dd>{typeof m.value === "number" ? amount(m.value, m.unit) : `${m.value} ${m.unit ?? ""}`}</dd></div>)}</dl></section>}
       {wrong > 0 && <Fold name={`What the audit remarked (${wrong})`}><ul className={css.wrong}>{entry.discrepancies.map((d, i) => { const q = entry.doubts?.[i]; return <li key={i} data-tone={q?.intentional ? "amber" : "red"}><Badge tone={q?.intentional ? "amber" : "red"} /><div><p>{sentence(d)}</p>{q?.assumption && <p className={css.note}>This assumes: {sentence(q.assumption)}</p>}{q?.intentional && <p className={css.note}>It could be meant this way. Check this.</p>}</div></li>; })}</ul></Fold>}

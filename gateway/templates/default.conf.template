@@ -1,5 +1,5 @@
-# Public entry point behind the tunnel. Only POST /mcp/<token>, or POST /mcp with "Authorization: Bearer <token>", is
-# forwarded; every other path is 404. start.sh writes agents.map (token -> agent ID) from .env.agents.
+# Public entry point behind the tunnel. Forwarded are only POST /mcp/<token>, POST /mcp with "Authorization: Bearer <token>",
+# and the one-time links for large files, /upload/<token>; every other path is 404. start.sh writes agents.map (token -> agent ID) from .env.agents.
 # X-Merlin-Mcp-Agent is set here from the token that was used, overriding anything a client sends. What that agent may do is
 # decided by the backend from agents.json, and an ID that isn't listed there may do nothing.
 # X-Merlin-Secret is also set here: the backend refuses /mcp without it, so only callers with a token get in.
@@ -18,6 +18,10 @@ map $uri $mcp_key {
 map $mcp_key $mcp_agent {
     default "";
     include /etc/nginx/agents.map;
+}
+map $uri $upload_key {
+    default "";
+    "~^/upload/(?<one_file>[A-Za-z0-9_-]{43})$" $one_file;
 }
 map "$uri:$mcp_agent" $mcp_refused {
     default "";
@@ -45,8 +49,27 @@ server {
         proxy_set_header Authorization "";
         proxy_set_header X-Merlin-Secret "${MERLIN_INGEST_SECRET}";
         proxy_set_header X-Merlin-Mcp-Agent $mcp_agent;
+        proxy_set_header X-Merlin-Public-Host $http_host;   # where the links for large files must point
         proxy_read_timeout 60s;
         proxy_pass $backend/mcp;
+    }
+
+    # A chunk of a large file (backend/big_files.py). It is passed on while it arrives, and its token goes in a header so that no log holds it.
+    location ~ ^/upload/ {
+        if ($upload_key = "") { return 404; }
+        if ($request_method !~ ^(GET|PUT|POST)$) { return 405; }
+        limit_req zone=mcp_rl burst=20 nodelay;
+        client_max_body_size 50m;
+        client_body_timeout 30s;
+        set $backend http://backend:8000;
+        proxy_request_buffering off;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Authorization "";
+        proxy_set_header X-Merlin-Secret "${MERLIN_INGEST_SECRET}";
+        proxy_set_header X-Merlin-Upload $upload_key;
+        proxy_read_timeout 120s;                            # the last chunk waits for the check of the whole file
+        proxy_pass $backend/upload$is_args$args;
     }
 
     location / { return 404; }

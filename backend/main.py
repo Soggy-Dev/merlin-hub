@@ -13,11 +13,13 @@ from urllib.parse import urlparse
 
 from fastapi import FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError
+from starlette.requests import ClientDisconnect
 
 import agents
+import big_files
 import details
 import light
 import handoffs
@@ -167,7 +169,9 @@ async def lifespan(app: FastAPI):
     retry_task = asyncio.create_task(deferred_retry_loop(broadcast_event))  # no-op unless MERLIN_AUTO_AUDIT is on
     sort_task = asyncio.create_task(sort_later_loop())
     trash_task = asyncio.create_task(_empty_trash_loop())
+    uploads_task = asyncio.create_task(big_files.sweep_loop())
     yield
+    uploads_task.cancel()
     trash_task.cancel()
     inbox_task.cancel()
     github_task.cancel()
@@ -329,8 +333,9 @@ async def api_light(on: bool = True):
 
 def _with_replies(items: List[dict]) -> List[dict]:
     """For our own pages only. The entries that agents read never carry another agent's mail."""
-    found = newest_replies([i["id"] for i in items])
-    return [{**i, "reply": found.get(i["id"])} for i in items]
+    ids = [i["id"] for i in items]
+    found, large = newest_replies(ids), big_files.attached(ids)
+    return [{**i, "reply": found.get(i["id"]), "large_files": large.get(i["id"], [])} for i in items]
 
 
 @app.get("/api/submissions")
@@ -346,6 +351,34 @@ async def api_get_submission(sub_id: str):
     if not item:
         raise HTTPException(status_code=404, detail="Submission not found")
     return _with_replies([item])[0]
+
+
+@app.get("/api/uploads/{upload_id}/file")
+async def api_download_large_file(upload_id: str):
+    """Always saved, never shown: a file from an agent is not opened in the browser."""
+    found = await asyncio.to_thread(big_files.file_of, upload_id)
+    if not found:
+        raise HTTPException(status_code=404, detail="File not found")
+    return FileResponse(found["path"], filename=found["name"], media_type="application/octet-stream", headers={"X-Content-Type-Options": "nosniff"})
+
+
+@app.api_route("/upload", methods=["GET", "PUT", "POST"], include_in_schema=False)
+async def upload_chunk(request: Request, offset: int = Query(0, ge=0), x_merlin_upload: str = Header(default=""), x_merlin_secret: Optional[str] = Header(default=None)):
+    """One chunk of a large file, or with GET how far it is. The gateway takes the token out of the link and puts it in X-Merlin-Upload."""
+    _require_secret(x_merlin_secret)
+    try:
+        if request.method == "GET":
+            return await asyncio.to_thread(big_files.status, x_merlin_upload)
+        done = await big_files.receive(x_merlin_upload, offset, request.stream())
+    except big_files.Refused as exc:
+        return JSONResponse({"error": str(exc), **exc.more}, status_code=exc.code)
+    except ClientDisconnect:
+        return Response(status_code=400)  # nobody is there to read it
+    agent = done.pop("agent", "")
+    if done["status"] == "done":
+        message = f"{agent} attached {done['file_name']}."
+        await broadcast_event({"submission_id": done["submission_id"], "agent": agent, "domain": "ALL", "stage": "FILE_ATTACHED", "message": message, "payload": {}})
+    return done
 
 
 class ReplyRequest(BaseModel):
@@ -699,7 +732,7 @@ MCP_SUBMIT_TOOL = {
         "Push a finished engineering or business deliverable to M.E.R.L.I.N. "
         "for mathematical verification, consensus checking, trend tracking, and charting. "
         "Attach the raw scripts behind the work in 'files'; an entry without files stores text only. "
-        "STEP and other large files cannot be sent here: they are published from the handoffs/<revision>/<run_id>/ folder."
+        "STEP and other large files do not fit here: submit the entry first, then call request_upload with its ID."
     ),
     "inputSchema": {
         "type": "object",
@@ -864,6 +897,7 @@ async def mcp_endpoint(request: Request, x_merlin_secret: Optional[str] = Header
     print(f"[mcp] {agent} {method} {str(params.get('name', ''))[:40]!r}", flush=True)
     if method == "tools/list":
         tools = ([_submit_tool_for(agent)] if may_submit else []) + (list(mcp_tools.READ_TOOLS) if may_read else [])
+        tools += [mcp_tools.UPLOAD_TOOL] if may_submit else []
         tools += list(mcp_tools.REPLY_TOOLS) if may_read or may_submit else []
         return _mcp_result(msg_id, {"tools": tools})
     if method == "tools/call":
@@ -872,9 +906,13 @@ async def mcp_endpoint(request: Request, x_merlin_secret: Optional[str] = Header
         if not isinstance(args, dict):
             return _mcp_error(msg_id, -32602, "Invalid arguments")
         mine = name in mcp_tools.REPLY_TOOL_NAMES and (may_read or may_submit)
-        if mine or (name in mcp_tools.READ_TOOL_NAMES and may_read):
+        sends = name == "request_upload" and may_submit
+        if mine or sends or (name in mcp_tools.READ_TOOL_NAMES and may_read):
             try:
-                data = await (_reply_tool(name, args, agent) if mine else asyncio.to_thread(mcp_tools.call_read_tool, name, args))
+                if sends:
+                    data = await asyncio.to_thread(mcp_tools.call_upload_tool, args, agent, request.headers.get("x-merlin-public-host", ""))
+                else:
+                    data = await (_reply_tool(name, args, agent) if mine else asyncio.to_thread(mcp_tools.call_read_tool, name, args))
             except mcp_tools.ToolError as exc:
                 return _mcp_tool_text(msg_id, str(exc), True)
             return _mcp_result(

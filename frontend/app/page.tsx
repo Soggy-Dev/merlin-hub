@@ -20,6 +20,7 @@ import { nextTry } from "@/components/again";
 import { startAudit } from "@/components/audit";
 import ReplyPanel from "@/components/ReplyPanel";
 import type { Reply } from "@/components/reply";
+import { sizeOf, type LargeFile } from "@/components/hall/entry";
 import { topicName, useTopics } from "@/components/topics";
 import CouncilStage from "@/components/CouncilStage";
 import { statusStyle } from "@/components/status";
@@ -49,6 +50,7 @@ interface Submission {
   plotly_chart?: { data: any[]; layout?: Record<string, any> } | null;
   images: { id: string; filename: string; url: string; uploaded_by: string }[];
   files: string[];
+  large_files?: LargeFile[];
   archived: boolean;
   is_test: boolean;
   is_baseline: boolean;
@@ -144,7 +146,7 @@ export default function MerlinDashboard() {
         if (evt.stage === "AUDIT_COMPLETE") {
           refreshSubmissions(true);
           refreshAuditInfo();
-        } else if (["AUDIT_DEFERRED", "AUDIT_SKIPPED", "SORTED", "RATED", "REPLY_APPROVED", "REPLY_PICKED_UP"].includes(evt.stage)) {
+        } else if (["AUDIT_DEFERRED", "AUDIT_SKIPPED", "SORTED", "RATED", "REPLY_APPROVED", "REPLY_PICKED_UP", "FILE_ATTACHED"].includes(evt.stage)) {
           refreshSubmissions(); // keep the current selection
           refreshAuditInfo();
         }
@@ -732,6 +734,20 @@ export default function MerlinDashboard() {
                   </div>
                 )}
               </div>
+
+              {!!active.large_files?.length && (
+                <div className="bg-[#0b0907] border border-slate-800 rounded-xl p-4">
+                  <h3 className="text-xs uppercase tracking-wider text-slate-400 mb-2">Large Files ({active.large_files.length})</h3>
+                  <ul className="space-y-2 text-sm text-slate-300">
+                    {active.large_files.map((f) => (
+                      <li key={f.id} className="flex items-center justify-between gap-3">
+                        <span className="min-w-0 break-words">{f.name} <span className="text-slate-400">({sizeOf(f.size_bytes)}, not audited)</span></span>
+                        <a href={`${API_URL}/api/uploads/${f.id}/file`} aria-label={`Download ${f.name}`} className="shrink-0 rounded-lg border border-slate-700 px-3 py-1.5 text-cyan-300 hover:border-cyan-400">Download</a>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
 
               {/* Unpacked Visuals */}
               {active.images && active.images.length > 0 && (
