@@ -62,3 +62,28 @@ test("the banker speaks of names and days, never of an amount", () => {
   for (const list of [errands(with_({ bills: [bill()] }), 3), keys, errands(with_({}), 2)]) for (const e of list) assert.doesNotMatch(e.said, /\$|91[.,]?40|9140|NaN|undefined|null|not available/); for (let h = 0; h < 24; h++) assert.match(greeting(h), /^Good (morning|afternoon|evening)\./);
 });
 test("the banker can be asked from the keyboard, and forgets it all when the room closes", async () => { await enter(); store.ASKED.length = 0; await press("The banker: toss a coin"); assert.deepEqual(store.ASKED, [{ deed: "coin" }]); await act(async () => box.querySelector('[data-piece="worth"]').click()); await settle(); assert.deepEqual(store.ASKED.at(-1), { deed: "point", piece: "worth" }); await act(async () => root.unmount()); root = null; assert.equal(store.ASKED.length, 0); });
+
+/* ---------- the banner, and words that have no room ---------- */
+const penOf = (wide = 0.46) => { const g = { font: "", fillText() {}, measureText: (t) => ({ width: t.length * wide * +/([\d.]+)px/.exec(g.font)[1] }), beginPath() {}, moveTo() {}, lineTo() {}, closePath() {}, fill() {}, stroke() {}, fillRect() {} }; return new P.Pen(g, { title: "a", text: "b" }); };
+test("the banner is an endless loop: every stock once, no gap between them, not over the end either", () => {
+  const d = wall(data), { long, spots } = P.strip(d, penOf(), 0.34, false), want = P.movers(d); assert.equal(spots.length, want.length); assert.ok(spots.length > 5); assert.equal(spots[0].from, 0); assert.ok(Math.abs(spots.at(-1).to - long) < 1e-9);
+  spots.slice(1).forEach((s, i) => assert.equal(s.from, spots[i].to)); const drawn = P.strip(d, penOf(), 0.34, true); assert.ok(Math.abs(drawn.long - long) < 1e-9);
+  const was = spots.map((s) => s.symbol).reverse(); assert.deepEqual(P.movers(d, was).map((r) => r.symbol), was); // a new price never moves a stock to another place
+});
+test("the banner shows the last prices when the market gave none for today", () => { const d = wall(data); d.stocks = structuredClone(d.stocks); d.stocks.rows.forEach((r) => { r.today_percent = r.today = null; }); assert.ok(P.strip(d, penOf(), 0.34, false).spots.length > 5); d.stocks.rows = []; assert.deepEqual(P.strip(d, penOf(), 0.34, false).spots, []); });
+test("the pointer reads the stock that is under it, wherever the banner stands", () => {
+  const d = wall(data), p = P.layout(d).find((q) => q.kind === "movers"); Object.assign(P.BELT, { ...P.strip(d, penOf(), 0.34, false), goal: null });
+  for (const at of [0, 1.7, P.BELT.long - 0.2]) for (const x of [0.02, 2.5, p.w - 0.02]) { P.BELT.at = at; const t = P.probe(p, d, x, 0.1), pos = (at + x) % P.BELT.long, s = P.BELT.spots.find((q) => pos >= q.from && pos < q.to); assert.equal(t.title, d.stocks.rows.find((r) => r.symbol === s.symbol).name); assert.ok(t.x > 0 && t.x < p.w); }
+  assert.ok(P.probe(p, d, 0, 0, 2).lines.some((l) => l.name === "Today")); assert.ok(P.BELT.goal != null); d.covered = true; assert.doesNotMatch(P.probe(p, d, 1, 0.1).lines.find((l) => l.name === "Yours are worth").value, /\d/); Object.assign(P.BELT, { long: 1, at: 0, goal: null, spots: [] });
+});
+test("panes and balances never show half a word or half a figure without a way to read it", () => {
+  const d = wall(data); d.money = structuredClone(d.money); d.money.accounts[0].called = "Demo Community Federal Credit Union Everyday Checking"; const cut = [], pen = penOf(0.5), put = pen.put.bind(pen); let on = "";
+  pen.put = (t, x, y, size, how = {}) => { if (how.most && pen.wide(t, size * 0.84, how.title, how.bold) > how.most + 0.002) cut.push([on, t]); return put(t, x, y, size, how); };
+  for (const p of P.layout(d)) if (p.kind !== "movers") { on = p.kind; P.write(p, d, pen); }
+  assert.deepEqual(cut.filter(([k]) => k === "holdings"), []); for (const [k] of cut) assert.ok(["balances", "bills", "alerts"].includes(k) || k === "plaque", k);
+  const b = P.layout(d).find((p) => p.kind === "balances"), t = P.probe(b, d, 0.5, 0.31); assert.equal(t.title, d.money.accounts[0].called); assert.equal(P.probe(b, d, 0.5, 0.06), null);
+  const g = P.layout(d).find((p) => p.kind === "holdings"), all = P.panes(g, d), o = all.findIndex((q) => /others$/.test(q.name)), names = P.probe(g, d, 0, 0, o); assert.match(names.title, /^\d+ others$/); for (const r of all[o].of.slice(0, 8)) assert.ok(names.lines.some((l) => l.name.includes(r.symbol || r.name)));
+});
+test("a few tiny holdings together still have room for their words", () => {
+  for (const share of [[45, 30, 12, 8, 2, 1.5, 1, 0.5], [70, 20, 4, 3, 2, 1], [38, 25, 22, 6, 4, 3, 1, 1], [96, 1, 1, 1, 1]]) { const d = wall(data); d.stocks = structuredClone(d.stocks); d.stocks.rows = share.map((s, i) => ({ ...d.stocks.rows[i % 9], symbol: `DM${i}`, value: s * 1000, share: s })); const p = P.layout(d).find((q) => q.kind === "holdings"), said = [], pen = penOf(0.5), put = pen.put.bind(pen); pen.put = (t, x, y, size, how = {}) => { if (how.most) assert.ok(pen.wide(t, size * 0.84, how.title, how.bold) <= how.most + 0.002, `${share}: “${t}”`); said.push(t); return put(t, x, y, size, how); }; P.write(p, d, pen); assert.ok(!said.join().includes("…")); assert.equal(P.panes(p, d).flatMap((q) => q.of).length, share.length); }
+});

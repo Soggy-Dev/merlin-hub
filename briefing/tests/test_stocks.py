@@ -307,6 +307,14 @@ class Telling(Case):
         self.quote("AAA", 150.0, 100.0, at=time.time() - 3 * 86400)
         self.assertEqual([a["kind"] for a in stocks.alerts(self.money, self.p, stocks.ALERTS)], ["weight"])
 
+    def test_a_broad_fund_is_not_one_stock(self):
+        self.paper("VTI", kind="etf", shares="10", cost=1, value=60000)
+        self.paper("AAA", shares="10", cost=1, value=40000)
+        weighed = lambda: [a["symbol"] for a in stocks.alerts(self.money, self.p, stocks.ALERTS) if a["kind"].startswith("weight")]
+        self.assertEqual(weighed(), ["AAA"])
+        for kind, name, broad in (("fund", "Vanguard Total Stock Market ETF", True), ("stock", "Vanguard Total Stock Market Index Fund ETF", True), ("stock", "SPDR S&P 500 ETF Trust", True), ("stock", "Unusual Machines Inc", False), ("fund", "Demo 2X Long AAA Daily ETF", False), ("fund", None, True), ("stock", None, False), ("stock", "Demo Trust Bank Corp", False), ("crypto", "Demo Coin", False)):
+            self.assertEqual(stocks.spread_out(kind, name), broad, name)
+
 
 class Page(unittest.TestCase):
     def test_watching_and_rules(self):

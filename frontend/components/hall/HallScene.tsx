@@ -204,9 +204,13 @@ const nobody = () => null, unseen = { current: new THREE.Vector3() };
 
 function Setup() {
   const { gl, scene } = useThree();
+  useEveryFrame(({ camera }) => { // for close-ups while testing: from, at, and how wide
+    if (process.env.NODE_ENV === "production") return; const eye = (window as unknown as { __see?: number[] }).__see, cam = camera as THREE.PerspectiveCamera; if (!eye || SAFE.inside) return;
+    cam.clearViewOffset(); cam.position.set(eye[0], eye[1], eye[2]); cam.lookAt(eye[3], eye[4], eye[5]); cam.fov = eye[6]; cam.updateProjectionMatrix(); cam.updateMatrixWorld();
+  }, -0.45);
   useEffect(() => {
     gl.debug.checkShaderErrors = process.env.NODE_ENV !== "production"; // asking would wait for each shader in turn
-    if (process.env.NODE_ENV !== "production") (window as unknown as { __gl?: THREE.WebGLRenderer }).__gl = gl; // a test counts what is on the graphics chip
+    if (process.env.NODE_ENV !== "production") Object.assign(window, { __gl: gl, __scene: scene }); // a test counts what is on the graphics chip
     gl.shadowMap.autoUpdate = false; // nothing that casts a shadow moves far
     gl.shadowMap.needsUpdate = true;
     const again = () => location.reload(); // the graphics chip was switched or restarted, and everything on it is gone

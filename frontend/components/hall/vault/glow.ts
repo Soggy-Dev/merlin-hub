@@ -56,7 +56,7 @@ export const PANE_FRAG = /* glsl */ `varying vec4 vPane; varying vec4 vTint; uni
 export const TICKER_VERT = /* glsl */ `varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }`;
 export const TICKER_FRAG = /* glsl */ `varying vec2 vUv; uniform sampler2D uText; uniform float uOff; uniform float uWide; uniform float uHotK; ${NOISE}
   void main(){ float y=vUv.y, rim=min(y,1.0-y); vec3 c=mix(vec3(0.055,0.042,0.026),vec3(0.11,0.082,0.045),n2(vec2(vUv.x*300.0,y*5.0))); c+=vec3(0.95,0.62,0.22)*(smoothstep(0.10,0.03,rim)*0.55+0.05*uHotK); c*=0.8+0.35*smoothstep(0.0,1.0,y);
-    float u=vUv.x*uWide+uOff; vec4 t=u<0.0?vec4(0.0):texture2D(uText,vec2(fract(u),y)); float side=smoothstep(0.0,0.02,vUv.x)*smoothstep(1.0,0.98,vUv.x); c=mix(c,t.rgb,t.a*side); gl_FragColor=vec4(c,1.0); }`;
+    vec4 t=texture2D(uText,vec2(vUv.x*uWide+uOff,y)); /* the picture repeats by itself: no seam, because its ends are empty */ float side=smoothstep(0.0,0.02,vUv.x)*smoothstep(1.0,0.98,vUv.x); c=mix(c,t.rgb,t.a*side); gl_FragColor=vec4(c,1.0); }`;
 /** Slow dust in the light that falls from the dome. */
 export const MOTE_VERT = /* glsl */ `attribute vec4 aMore; uniform float uTime; uniform float uPx; varying float vA; void main(){ vec3 p=position; p.y=mod(p.y-uTime*(0.03+0.05*aMore.x),8.0); p.x+=0.18*sin(uTime*0.21+aMore.y*6.28); p.z+=0.18*cos(uTime*0.17+aMore.z*6.28); vec4 m=modelViewMatrix*vec4(p,1.0); vA=(0.25+0.75*aMore.w)*smoothstep(0.5,2.0,-m.z); gl_PointSize=uPx*(0.004+0.006*aMore.x)/-m.z; gl_Position=projectionMatrix*m; }`;
 export const MOTE_FRAG = /* glsl */ `varying float vA; void main(){ float d=length(gl_PointCoord-0.5); gl_FragColor=vec4(vec3(0.55,0.72,1.0)*smoothstep(0.5,0.0,d)*vA*0.32,0.0); }`;

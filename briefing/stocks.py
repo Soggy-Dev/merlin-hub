@@ -37,6 +37,15 @@ CREATE TABLE IF NOT EXISTS alerts (id TEXT PRIMARY KEY, symbol TEXT, kind TEXT, 
 """
 
 
+BUNDLED = re.compile(r"\b(ETFs?|index|funds?|total (?:stock )?market|S&P 500|trust series)\b", re.I)
+GEARED = re.compile(r"\b([1-9](?:\.\d+)?x|leveraged|ultra\w*|inverse|bull|bear|short|daily|single[- ]stock)\b", re.I)
+
+
+def spread_out(kind: str, name: Optional[str]) -> bool:
+    """Many companies in one paper, like VTI: a large share of it is not the risk of one company. Funds that multiply a move, or follow one stock, are not meant."""
+    return (kind == "fund" or bool(BUNDLED.search(name or ""))) and not GEARED.search(name or "")
+
+
 class Pause(Exception):
     """The free plan is used up for now, or the service asks for a rest."""
 
@@ -494,7 +503,7 @@ def alerts(money: Shelf, p: Prices, rules: Dict[str, Any]) -> List[Dict[str, Any
     for id_, part in split.items():  # each is weighed on its own
         weigh: Dict[str, float] = defaultdict(float)
         for r in holdings(money, p, part["accounts"])["rows"]:
-            if r["kind"] != "cash" and r["share"]:
+            if r["kind"] != "cash" and r["share"] and not spread_out(r["kind"], r["name"]):
                 weigh[r["symbol"] or r["name"]] += r["share"]
         for s, w in weigh.items():
             if rules["weight"] and w > rules["weight"]:

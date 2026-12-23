@@ -63,6 +63,7 @@ export function panes(p: Piece, d: Wall): Pane[] {
     const rest = all.slice(single), group = [...all.slice(0, single).map((r) => [r]), ...(rest.length ? [rest] : [])], worth = (g: Holding[]) => g.reduce((n, r) => n + r.value!, 0);
     const order = group.map((g, i) => ({ g, i })).sort((a, b) => worth(b.g) - worth(a.g)), at = squarify(order.map((o) => worth(o.g)), GLASS.x, GLASS.y, w, h);
     if (single > 1 && order.some((o, i) => o.g.length === 1 && (at[i].w < 0.52 || at[i].h < 0.3))) continue; // too small to be read: it goes into the others
+    if (single > 1 && rest.length && order.some((o, i) => o.g === rest && (at[i].w < 0.52 || at[i].h < 0.3)) && worth([all[single - 1]]) < 0.08 * worth(all)) continue; // and the others need room for their own words
     return order.map(({ g }, i) => { const lone = g.length === 1 ? g[0] : null, sure = g.filter((r) => r.cost != null && r.gain != null), cost = sure.reduce((n, r) => n + r.cost!, 0), shares = g.every((r) => r.share != null) ? g.reduce((n, r) => n + r.share!, 0) : null; return { ...at[i], of: g, name: lone ? lone.symbol && lone.kind !== "cash" ? lone.symbol : lone.name : `${g.length} others`, share: shares, cash: g.every((r) => r.kind === "cash"), gain: lone ? lone.gain_percent : cost ? (sure.reduce((n, r) => n + r.gain!, 0) / cost) * 100 : null }; });
   }
   return [];
@@ -70,7 +71,15 @@ export function panes(p: Piece, d: Wall): Pane[] {
 const mix = (a: number[], b: number[], k: number) => a.map((v, i) => Math.round(v + (b[i] - v) * k));
 /** Grey in the middle, green upwards and red downwards; the same percentage always has the same colour. */
 export const tint = (gain: number | null) => (gain == null ? [86, 92, 102] : mix([92, 94, 96], gain < 0 ? [213, 83, 60] : [31, 157, 116], Math.min(1, Math.abs(gain) / FULL) ** 0.6));
-export const movers = (d: Wall) => dealt(d).filter((r) => r.today_percent != null).sort((a, b) => Math.abs(b.today_percent!) - Math.abs(a.today_percent!));
+/** The largest moves first. While the banner runs, `was` keeps every stock where it already is, so a new price never makes it jump. Without a price for today: the last ones known. */
+export function movers(d: Wall, was: string[] = []) {
+  const all = dealt(d), now = all.filter((r) => r.today_percent != null), its = (now.length ? now : all.filter((r) => r.price != null)).sort((a, b) => Math.abs(b.today_percent ?? 0) - Math.abs(a.today_percent ?? 0)), at = (r: Holding) => { const i = was.indexOf(r.symbol); return i < 0 ? was.length : i; };
+  return its.sort((a, b) => at(a) - at(b));
+}
+/** Where the banner stands: one loop of it is `long` metres, `at` is what its left edge shows. `goal` is where the keyboard wants it. */
+export interface Belt { long: number; at: number; goal: number | null; spots: { symbol: string; from: number; to: number }[] }
+export const BELT: Belt = { long: 1, at: 0, goal: null, spots: [] };
+const round = (v: number, n: number) => ((v % n) + n) % n;
 
 /* ---------- lettering ---------- */
 type G = Pick<CanvasRenderingContext2D, "fillText" | "measureText" | "beginPath" | "moveTo" | "lineTo" | "closePath" | "fill" | "stroke" | "fillRect"> & { font: string; fillStyle: string | CanvasGradient | CanvasPattern; strokeStyle: string | CanvasGradient | CanvasPattern; lineWidth: number; textAlign: CanvasTextAlign };
@@ -87,18 +96,35 @@ export class Pen {
     g.textAlign = how.right ? "right" : how.mid ? "center" : "left"; g.fillStyle = "rgba(0,0,0,0.85)"; g.fillText(t, x * 100 + 0.5, y * 100 + 0.7); g.fillStyle = how.color ?? INK.text; g.fillText(t, x * 100, y * 100); return w;
   }
   rule(x: number, y: number, w: number, color = "rgba(214,190,130,0.22)", thick = 0.006) { this.g.fillStyle = color; this.g.fillRect(x * 100, y * 100, w * 100, thick * 100); }
+  /** The longest of these wordings that has room, or nothing: a figure is never cut in the middle. */
+  fits(wordings: string[], room: number, size: number, bold = false) { return wordings.find((t) => this.wide(t, size, false, bold) * 0.84 <= room) ?? ""; }
   /** Up or down, never by colour alone. Returns the room it took. */
   arrow(v: number, x: number, y: number, size: number) { if (!v) return 0; const { g } = this, w = size * 0.62, up = v > 0; g.fillStyle = up ? INK.up : INK.down; g.beginPath(); const a = y - (up ? 0.02 : size * 0.6), b = y - (up ? size * 0.6 : 0.02); g.moveTo(x * 100, a * 100); g.lineTo((x + w) * 100, a * 100); g.lineTo((x + w / 2) * 100, b * 100); g.closePath(); g.fill(); return w + 0.03; }
 }
 const short = (cents: number) => { const v = Math.abs(cents) / 100, s = cents < 0 ? "−" : ""; return v >= 1e6 ? `${s}$${+(v / 1e6).toFixed(2)}M` : v >= 1000 ? `${s}$${+(v / 1000).toFixed(2)}k` : `${s}$${Math.round(v)}`; };
 export const SPAN = "3 months";
 const COMING = "Reading…";
+/** The usual short forms, for names that would not fit. The pointer still reads the full name. */
+export const brief = (t: string) => t.replace(/\bFederal Credit Union\b/gi, "FCU").replace(/\bCredit Union\b/gi, "CU").replace(/\bNational Association\b/gi, "N.A.").replace(/\bChecking\b/g, "Chk.").replace(/\bSavings\b/g, "Sav.");
+export interface Line { name: string; value: string; note?: string }
+/** The rows of a list on the wall, as they are read in full. */
+export function linesOf(p: Piece, d: Wall): Line[] {
+  const say = (v: number | null | undefined, how?: Parameters<typeof money>[2]) => money(v, d.covered, how), m = d.money, k = d.stocks;
+  if (p.kind === "balances") return (m?.accounts ?? []).filter((a) => !a.gone).map((a) => ({ name: a.called ?? `${a.bank} ${a.name}`, value: say(a.current, { currency: a.currency }), note: ["credit", "loan"].includes(a.type) ? "owed" : undefined }));
+  if (p.kind === "bills") return (m?.bills ?? []).map((b) => ({ name: b.name, value: say(b.amount), note: b.overdue ? "overdue" : `${b.sure ? "" : "around "}${b.day ? dayName(b.day) : "day not known"}` }));
+  if (p.kind === "alerts") return [...(k?.alerts ?? []).map((a) => a.text), ...(m?.connections ?? []).filter((b) => b.repair).map((b) => `${b.bank} needs you to sign in again.`), ...(m?.bills ?? []).filter((b) => b.overdue).map((b) => `${b.name} is overdue.`), ...(m?.unclear ? [waitsFor(m.unclear).split(" counted")[0].replace(/ aren’t$/, " need your word.").replace(/ isn’t$/, " needs your word.")] : [])].map((name) => ({ name, value: "" }));
+  return [];
+}
+/** How the rows of a list stand: the first at `from`, `step` apart, and how many have room (the last one then says how many more there are). */
+export const rowsIn = (p: Piece) => { const step = p.kind === "alerts" ? 0.14 : 0.128; return { step, from: p.kind === "alerts" ? 0.345 : 0.32, most: Math.floor((p.h - 0.2) / step) }; };
 
 /** Every word on a piece, in metres from its upper left corner. */
 export function write(p: Piece, d: Wall, pen: Pen) {
   const c = d.covered, say = (v: number | null | undefined, how?: Parameters<typeof money>[2]) => money(v, c, how), m = d.money, k = d.stocks, x = 0.1, end = p.w - 0.1, side = 0.108, wait = (what: unknown, why?: string) => { if (what) return false; pen.put(why ? "Couldn’t be read. Open it to try again." : COMING, x, Math.min(0.44, p.h - 0.05), side, { color: INK.soft, most: p.w - 0.2 }); return true; };
   const title = (t = p.name, size = 0.108) => pen.put(t, x, 0.185, size, { title: true, color: INK.gold, most: p.w - 0.2 });
-  const row = (y: number, name: string, value: string, note?: string, move?: number) => { const w = pen.put(value, end, y, side, { right: true }), a = move ? pen.arrow(move, end - w - 0.11, y, side) : 0; pen.put(note ? `${name}, ${note}` : name, x, y, side, { color: INK.soft, most: p.w - 0.3 - w - a }); };
+  const row = (y: number, name: string, value: string, note?: string, move?: number, all = side) => { const w = pen.put(value, end, y, side, { right: true }), a = move ? pen.arrow(move, end - w - 0.11, y, side) : 0, room = p.w - 0.3 - w - a, of = (t: string) => (note ? `${t}, ${note}` : t); pen.put(pen.fits([of(name), of(brief(name))], room, all / 0.84) || of(brief(name)), x, y, all, { color: INK.soft, most: room }); };
+  /** The names of a list are all of one size: as large as the longest of them allows. */
+  const same = (its: Line[]) => { let size = side; for (const l of its) { const room = p.w - 0.3 - pen.wide(l.value, side), of = [l.name, brief(l.name)].map((t) => (l.note ? `${t}, ${l.note}` : t)), wide = pen.wide(pen.fits(of, room, side) || of[1], side); if (wide > room) size = Math.min(size, Math.max(side * 0.84, (side * room) / wide - 0.0005)); } return size; };
   if (p.kind === "portfolio") {
     pen.put(k?.parts && k.parts.length > 1 ? k.parts.find((q) => q.id === (k.part ?? "regular"))?.name ?? "Portfolio" : "Portfolio", 0.16, 0.24, 0.15, { title: true, color: INK.gold });
     if (wait(k, d.why?.stocks)) return;
@@ -131,12 +157,12 @@ export function write(p: Piece, d: Wall, pen: Pen) {
     all.forEach((a, i) => { if (i % 3 === 0 && i < all.length - 1 && q.X(i) + 0.12 < from) pen.put(monthName(a.month), q.X(i), p.h - 0.045, side, { mid: true, color: INK.soft }); });
   } else if (p.kind === "balances") {
     title(); if (wait(m, d.why?.money)) return;
-    const its = m!.accounts.filter((a) => !a.gone), n = Math.floor((p.h - 0.2) / 0.128), over = its.length > n; if (!its.length) pen.put("No accounts yet.", x, 0.36, side, { color: INK.soft });
-    its.slice(0, over ? n - 1 : n).forEach((a, i) => row(0.32 + i * 0.128, a.called ?? `${a.bank} ${a.name}`, say(a.current, { currency: a.currency }), ["credit", "loan"].includes(a.type) ? "owed" : undefined)); if (over) pen.put(`and ${its.length - n + 1} more`, x, 0.32 + (n - 1) * 0.128, side, { color: INK.soft });
+    const its = linesOf(p, d), n = rowsIn(p).most, over = its.length > n; if (!its.length) pen.put("No accounts yet.", x, 0.36, side, { color: INK.soft });
+    const seen = its.slice(0, over ? n - 1 : n), size = same(seen); seen.forEach((a, i) => row(0.32 + i * 0.128, a.name, a.value, a.note, 0, size)); if (over) pen.put(`and ${its.length - n + 1} more`, x, 0.32 + (n - 1) * 0.128, side, { color: INK.soft });
   } else if (p.kind === "bills") {
     title("Bills, next 30 days"); if (wait(m, d.why?.money)) return;
-    const n = Math.floor((p.h - 0.2) / 0.128), its = m!.bills, over = its.length > n; if (!its.length) pen.put("None found.", x, 0.335, side, { color: INK.soft });
-    its.slice(0, over ? n - 1 : n).forEach((b, i) => row(0.32 + i * 0.128, b.name, say(b.amount), b.overdue ? "overdue" : `${b.sure ? "" : "around "}${b.day ? dayName(b.day) : "day not known"}`)); if (over) pen.put(`and ${its.length - n + 1} more`, x, 0.32 + (n - 1) * 0.128, side, { color: INK.soft });
+    const n = rowsIn(p).most, its = linesOf(p, d), over = its.length > n; if (!its.length) pen.put("None found.", x, 0.335, side, { color: INK.soft });
+    const seen = its.slice(0, over ? n - 1 : n), size = same(seen); seen.forEach((b, i) => row(0.32 + i * 0.128, b.name, b.value, b.note, 0, size)); if (over) pen.put(`and ${its.length - n + 1} more`, x, 0.32 + (n - 1) * 0.128, side, { color: INK.soft });
   } else if (p.kind === "subs") {
     title(); if (wait(m, d.why?.money)) return;
     const its = m!.subscriptions; pen.put(its.length ? `${its.length} that repeat, a month` : "None found yet.", x, 0.31, side, { color: INK.soft }); if (its.length) pen.put(say(m!.subscriptions_monthly), end, 0.31, side, { right: true });
@@ -145,9 +171,10 @@ export function write(p: Piece, d: Wall, pen: Pen) {
     for (const q of all) {
       if (q.w < 0.24 || q.h < 0.17) continue; // the pointer reads it
       const big = Math.min(0.2, q.w / 5, q.h / 2.6), size = Math.max(0.108, big), mx = q.x + 0.05, room = q.w - 0.09; let y = q.y + size + 0.02;
-      pen.put(q.name, mx, y, size, { bold: true, color: "#ffffff", most: room }); y += 0.125; const share = q.share == null ? "" : percent(q.share, false), g = q.cash ? "" : q.gain == null ? "Not provided" : percent(q.gain);
-      if (y < q.y + q.h - 0.02 && g) { const a = q.gain && !q.cash ? pen.arrow(q.gain, mx, y, 0.1) : 0; pen.put(g, mx + a, y, 0.108, { color: "#ffffff", most: room - a }); y += 0.125; }
-      if (y < q.y + q.h - 0.02 && share) pen.put(q.w > 0.62 ? `${share} of all` : share, mx, y, 0.108, { color: "#ffffff", most: room });
+      pen.put(pen.fits(q.of.length > 1 ? [q.name, `${q.of.length} more`, `+${q.of.length}`] : [q.name], room, size, true) || q.name, mx, y, size, { bold: true, color: "#ffffff", most: room }); y += 0.125;
+      const least = (v: number, sign?: boolean) => [percent(v, sign), percent(v, sign).replace(/\.\d%/, "%")], a = q.gain && !q.cash ? 0.092 : 0, g = q.cash ? "" : q.gain == null ? pen.fits(["Not provided", "no cost"], room, 0.108) : pen.fits(least(q.gain), room - a, 0.108), share = q.share == null ? "" : pen.fits([`${percent(q.share, false)} of all`, ...least(q.share, false)], room, 0.108); // what has no room is left to the pointer, never cut
+      if (y < q.y + q.h - 0.02 && g) { if (a) pen.arrow(q.gain!, mx, y, 0.1); pen.put(g, mx + a, y, 0.108, { color: "#ffffff", most: room - a }); y += 0.125; }
+      if (y < q.y + q.h - 0.02 && share) pen.put(share, mx, y, 0.108, { color: "#ffffff", most: room });
     }
     const y = p.h - 0.2, a = x + 0.47, b = end - 0.47; for (let i = 0; i < 40; i++) pen.rule(a + ((b - a) * i) / 40, y, (b - a) / 40 + 0.001, `rgb(${tint(((i + 0.5) / 20 - 1) * FULL).join(",")})`, 0.08);
     pen.put(`−${FULL}%`, x, y + 0.075, side, { color: INK.soft }); pen.put(`+${FULL}%`, end, y + 0.075, side, { right: true, color: INK.soft }); pen.put("since you bought it; grey is not provided", p.w / 2, p.h - 0.02, 0.1, { mid: true, color: INK.soft });
@@ -155,17 +182,21 @@ export function write(p: Piece, d: Wall, pen: Pen) {
     title(); if (wait(k, d.why?.stocks)) return;
     row(0.345, "Since you bought", say(k!.gain, { sign: true }), k!.cost && k!.gain != null ? percent((k!.gain / k!.cost) * 100) : undefined, k!.gain ?? 0); row(0.485, "Today", say(k!.today, { sign: true }), k!.today == null ? undefined : percent(k!.today_percent), k!.today ?? 0); row(0.625, "On sales", say(k!.realized.gain, { sign: true }), k!.realized.unknown ? "as far as known" : undefined, k!.realized.gain ?? 0); if (p.h > 0.78) row(0.765, "Dividends, one year", say(k!.dividends.year));
   } else if (p.kind === "alerts") {
-    title(); const says = [...(k?.alerts ?? []).map((a) => a.text), ...(m?.connections ?? []).filter((b) => b.repair).map((b) => `${b.bank} needs you to sign in again.`), ...(m?.bills ?? []).filter((b) => b.overdue).map((b) => `${b.name} is overdue.`), ...(m?.unclear ? [waitsFor(m.unclear).split(" counted")[0].replace(/ aren’t$/, " need your word.").replace(/ isn’t$/, " needs your word.")] : [])];
+    title(); const says = linesOf(p, d).map((l) => l.name);
     if (!says.length) { if (!wait(k ?? m, d.why?.stocks)) pen.put("Nothing crossed your lines today.", x, 0.345, side, { color: INK.soft }); return; }
-    const n = Math.floor((p.h - 0.2) / 0.14), over = says.length > n; says.slice(0, over ? n - 1 : n).forEach((t, i) => { pen.put("◆", x, 0.345 + i * 0.14, 0.07, { color: INK.gold }); pen.put(t, x + 0.12, 0.345 + i * 0.14, side, { most: p.w - 0.32 }); }); if (over) pen.put(`and ${says.length - n + 1} more`, x + 0.12, 0.345 + (n - 1) * 0.14, side, { color: INK.soft });
+    const n = rowsIn(p).most, over = says.length > n; says.slice(0, over ? n - 1 : n).forEach((t, i) => { pen.put("◆", x, 0.345 + i * 0.14, 0.07, { color: INK.gold }); pen.put(t, x + 0.12, 0.345 + i * 0.14, side, { most: p.w - 0.32 }); }); if (over) pen.put(`and ${says.length - n + 1} more`, x + 0.12, 0.345 + (n - 1) * 0.14, side, { color: INK.soft });
   }
 }
-/** The brass ticker: one long strip. Returns how long it came out. */
-export function strip(d: Wall, pen: Pen, h: number, draw: boolean) {
-  const its = movers(d); let x = 0.12; const y = h * 0.69, put = (t: string, bold?: boolean, color?: string) => { x += draw ? pen.put(t, x, y, 0.17, { bold, color }) : pen.wide(t, 0.17, false, bold); };
-  if (!its.length) { put(d.stocks ? (dealt(d).length ? "No live prices right now, so nothing moved that I know of." : "No stocks yet.") : COMING, false, INK.soft); return x + 0.1; }
-  for (const r of its) { put(r.symbol, true, INK.gold); x += 0.08; x += draw ? pen.arrow(r.today_percent!, x, y, 0.15) : r.today_percent ? 0.15 * 0.62 + 0.03 : 0; put(percent(r.today_percent)); x += 0.3; }
-  return x;
+/** The brass banner: one round of it, as an endless loop. Every stock has the same space before and after it, over the end as well. Returns how long the round is and where each stock stands in it. */
+export function strip(d: Wall, pen: Pen, h: number, draw: boolean, was: string[] = []): Pick<Belt, "long" | "spots"> {
+  const its = movers(d, was), y = h * 0.69, SPACE = 0.44, spots: Belt["spots"] = []; let x = 0; const put = (t: string, bold?: boolean, color?: string) => { x += draw ? pen.put(t, x, y, 0.17, { bold, color }) : pen.wide(t, 0.17, false, bold); };
+  if (!its.length) { x = 0.12; put(d.stocks ? (dealt(d).length ? "No price came through for any stock." : "No stocks yet.") : COMING, false, INK.soft); return { long: x + 0.1, spots }; } // words stand still
+  for (const r of its) {
+    const from = x; x += SPACE / 2; put(r.symbol, true, INK.gold); x += 0.08;
+    if (r.today_percent == null) put(price(r.price), false, INK.soft); else { x += draw ? pen.arrow(r.today_percent, x, y, 0.15) : r.today_percent ? 0.15 * 0.62 + 0.03 : 0; put(percent(r.today_percent)); }
+    x += SPACE / 2; if (draw) pen.put("◆", x, y - 0.035, 0.06, { mid: true, color: "#a9812f" }); spots.push({ symbol: r.symbol, from, to: x }); // the mark of the last one lies half over the end
+  }
+  if (draw) pen.put("◆", 0, y - 0.035, 0.06, { mid: true, color: "#a9812f" }); return { long: x, spots };
 }
 
 /* ---------- what the pointer reads ---------- */
@@ -177,6 +208,16 @@ export function probe(p: Piece, d: Wall, x: number, y: number, step?: number): T
   if (p.kind === "worth") { const q = worthPlot(p, d); if (!q || !inside(q)) return null; const b = d.money!.by_day, i = near(q, b.length); return { i, x: q.X(i), y: q.Y(b[i].net), title: dayName(b[i].day), lines: [{ name: "Net worth", value: say(b[i].net), color: INK.gold }] }; }
   if (p.kind === "flow") { const q = flowPlot(p, d); if (!q || !inside(q)) return null; const b = monthsOf(d), i = step != null ? Math.max(0, Math.min(b.length - 1, step)) : Math.max(0, Math.min(b.length - 1, Math.floor((x - q.left) / q.wide))), a = b[i]; return { i, x: q.X(i), y: q.Y(Math.max(0, a.money_in, a.net_spent)), title: `${monthName(a.month, true)}${a.partial ? ", so far" : ""}`, lines: [{ name: "In", value: say(a.money_in), color: INK.in }, { name: "Spent", value: say(a.net_spent), color: INK.out }, { name: "Kept", value: say(a.kept) }] }; }
   if (p.kind === "plaque" && p.symbol) { const q = trendPlot(p, d); if (!q || !inside(q)) return null; const t = d.trends[p.symbol]!, i = near(q, t.price.length); return { i, x: q.X(i), y: q.Y(t.price[i]), title: dayName(t.days[i]), lines: [{ name: p.symbol, value: price(t.price[i]), color: INK.gold }] }; }
-  if (p.kind === "holdings") { const all = panes(p, d), i = step != null ? Math.max(0, Math.min(all.length - 1, step)) : all.findIndex((q) => x >= q.x && x < q.x + q.w && y >= q.y && y < q.y + q.h), q = all[i]; if (!q) return null; const one = q.of.length === 1 ? q.of[0] : null; return { i, x: q.x + q.w / 2, y: q.y + 0.04, title: one ? one.name : q.of.slice(0, 4).map((r) => r.symbol || r.name).join(", ") + (q.of.length > 4 ? "…" : ""), lines: [{ name: "Value", value: say(q.of.reduce((n, r) => n + r.value!, 0)) }, { name: "Share", value: q.share == null ? GONE : percent(q.share, false) }, ...(q.cash ? [] : [{ name: one || q.of.every((r) => r.gain != null) ? "Since bought" : `Since bought, for the ${q.of.filter((r) => r.gain != null).length} of ${q.of.length} whose cost is known`, value: q.gain == null ? "Not provided" : percent(q.gain) }]), ...(one?.today_percent != null ? [{ name: "Today", value: percent(one.today_percent) }] : [])] }; }
+  if (p.kind === "movers") {
+    const all = BELT.spots; if (!all.length) return null; const pos = round(BELT.at + x, BELT.long), i = step != null ? Math.max(0, Math.min(all.length - 1, step)) : Math.max(0, all.findIndex((s) => pos >= s.from && pos < s.to)), s = all[i], mid = (s.from + s.to) / 2, own = (d.stocks?.rows ?? []).filter((r) => r.symbol === s.symbol), r = own[0]; if (!r) return null;
+    if (step != null) BELT.goal = round(mid - p.w / 2, BELT.long); const sum = (of: (r: Holding) => number | null) => (own.every((q) => of(q) != null) ? own.reduce((n, q) => n + of(q)!, 0) : null), cost = sum((q) => q.cost), gain = sum((q) => q.gain), share = sum((q) => q.share);
+    return { i, x: step != null ? p.w / 2 : Math.max(0.1, Math.min(p.w - 0.1, x + mid - pos)), y: 0.75, title: r.name, lines: [{ name: r.live ? "Price" : "Last price", value: r.price == null ? GONE : price(r.price), color: INK.gold }, { name: "Today", value: r.today_percent == null ? "no price for today" : percent(r.today_percent), color: r.today_percent ? (r.today_percent > 0 ? INK.up : INK.down) : undefined }, { name: "Yours are worth", value: say(sum((q) => q.value)) }, { name: "Share of all", value: share == null ? GONE : percent(share, false) }, { name: "Since bought", value: cost && gain != null ? percent((gain / cost) * 100) : "Not provided" }] };
+  }
+  if (["balances", "bills", "alerts"].includes(p.kind)) { // the row in full, whatever the wall had room for
+    const all = linesOf(p, d), { from, step: by, most } = rowsIn(p), over = all.length > most, shown = over ? most - 1 : all.length, i = step != null ? Math.max(0, Math.min(all.length - 1, step)) : Math.floor((y - from + by * 0.75) / by); if (i < 0 || !all.length || (step == null && i > shown - (over ? 0 : 1))) return null;
+    const more = i >= shown && over, its = more ? all.slice(shown) : [all[i]], at = { i, x: Math.min(p.w - 0.1, step != null ? p.w / 2 : Math.max(0.1, x)), y: from + Math.min(i, shown) * by };
+    return p.kind === "alerts" ? { ...at, title: its[0].name, lines: its.slice(1, 9).map((l) => ({ name: l.name, value: "" })) } : { ...at, title: more ? `${its.length} more` : its[0].name, lines: its.slice(0, 9).map((l) => ({ name: more ? l.name : l.note ?? (p.kind === "balances" ? "balance" : ""), value: l.value })) };
+  }
+  if (p.kind === "holdings") { const all = panes(p, d), i = step != null ? Math.max(0, Math.min(all.length - 1, step)) : all.findIndex((q) => x >= q.x && x < q.x + q.w && y >= q.y && y < q.y + q.h), q = all[i]; if (!q) return null; const one = q.of.length === 1 ? q.of[0] : null; return { i, x: q.x + q.w / 2, y: q.y + 0.04, title: one ? one.name : q.name, lines: [{ name: "Value", value: say(q.of.reduce((n, r) => n + r.value!, 0)) }, { name: "Share", value: q.share == null ? GONE : percent(q.share, false) }, ...(q.cash ? [] : [{ name: one || q.of.every((r) => r.gain != null) ? "Since bought" : `Since bought, for the ${q.of.filter((r) => r.gain != null).length} of ${q.of.length} whose cost is known`, value: q.gain == null ? "Not provided" : percent(q.gain) }]), ...(one?.today_percent != null ? [{ name: "Today", value: percent(one.today_percent) }] : []), ...(one ? [] : q.of.slice(0, 8).map((r) => ({ name: r.symbol && r.kind !== "cash" ? `${r.symbol}, ${r.name}` : r.name, value: r.share == null ? GONE : percent(r.share, false) }))), ...(q.of.length > 8 ? [{ name: `and ${q.of.length - 8} more`, value: "" }] : [])] }; }
   return null;
 }

@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { CRYSTAL_FRAG, CRYSTAL_VERT, GLASS_VERT, MOLTEN_FRAG, MOLTEN_VERT, PANE_FRAG, SLAB_FRAG, SLAB_VERT, TICKER_FRAG, TICKER_VERT } from "../glow";
 import { ROOM } from "../safe";
-import { flowPlot, layout, linePlot, monthsOf, panes, Pen, strip, tint, trendPlot, worthPlot, write, type Fonts, type Piece, type Wall } from "./pieces";
+import { BELT, flowPlot, layout, linePlot, monthsOf, panes, Pen, strip, tint, trendPlot, worthPlot, write, type Fonts, type Piece, type Wall } from "./pieces";
 
 /** From the wall's own measures (along, up, off the wall) to the room. */
 export const onWall = (s: number, y: number, off = 0, to = new THREE.Vector3()) => { const a = s / ROOM.r, r = ROOM.r - off; return to.set(ROOM.x + r * Math.cos(a), y, ROOM.z + r * Math.sin(a)); };
@@ -17,6 +17,8 @@ const bar = (s: number, y: number, w: number, h: number, from: number, to: numbe
 const shader = (vertexShader: string, fragmentShader: string, uniforms: Record<string, THREE.IUniform>, more: THREE.ShaderMaterialParameters = {}) => { const m = new THREE.ShaderMaterial({ vertexShader, fragmentShader, toneMapped: false, ...more }); m.uniforms = uniforms; return m; };
 /** Sharp enough for a big screen, and no sharper: the sides are nearer to the viewer than the middle. */
 const FINE = { near: 440, far: 340 }, STRIP = 256;
+/** How fast the banner goes, in metres a second: about half a minute from one end to the other. */
+const SLOW = 0.17;
 
 /** The wall of charts. Built from what is known, painted again when that changes, and gone without a trace. */
 export class Hanging {
@@ -28,7 +30,7 @@ export class Hanging {
     gold: new THREE.MeshStandardMaterial({ color: "#e8c874", metalness: 0.95, roughness: 0.3, emissive: "#6b4a14", emissiveIntensity: 0.45 }),
   };
   private ink = new Map<string, { mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>; canvas: HTMLCanvasElement }>(); private magic: Partial<Record<"molten" | "crystal" | "glass", THREE.Mesh>> = {}; private fixed: THREE.Mesh[] = []; private text: { canvas: HTMLCanvasElement; long: number } | null = null;
-  private born = { draw: 0, grow: 0, light: 0, run: 0 }; private roll = 0; private key = ""; private data: Wall | null = null; private wanted: { id: string; i: number } | null = null;
+  private born = { draw: 0, grow: 0, light: 0 }; private pace = 0; private key = ""; private data: Wall | null = null; private wanted: { id: string; i: number } | null = null;
   constructor(private fonts: Fonts, private still: boolean, private aniso: number) {}
 
   /** Paints everything at once, before the next picture of the room is drawn. */
@@ -55,9 +57,11 @@ export class Hanging {
   private drop(m: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>) { this.group.remove(m); m.geometry.dispose(); const c = m.material.map!.image as HTMLCanvasElement; m.material.map!.dispose(); m.material.dispose(); c.width = c.height = 0; }
   private paint(p: Piece, d: Wall) { const { mesh, canvas } = this.ink.get(p.id)!, g = canvas.getContext("2d")!; g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, canvas.width, canvas.height); g.setTransform(canvas.width / (p.w * 100), 0, 0, canvas.height / (p.h * 100), 0, 0); write(p, d, new Pen(g, this.fonts)); mesh.material.map!.needsUpdate = true; }
   private runes(d: Wall) {
-    const p = this.pieces.find((q) => q.kind === "movers")!, canvas = this.text?.canvas ?? document.createElement("canvas"), g = canvas.getContext("2d")!, long = Math.min(24, Math.max(p.w, strip(d, new Pen(g, this.fonts), p.h, false) + 0.4));
+    const p = this.pieces.find((q) => q.kind === "movers")!, canvas = this.text?.canvas ?? document.createElement("canvas"), g = canvas.getContext("2d")!, was = BELT.spots, order = was.map((s) => s.symbol), next = strip(d, new Pen(g, this.fonts), p.h, false, order), long = next.spots.length ? next.long : Math.max(p.w, next.long);
+    // What stands at the left edge stays there, even when a figure before it got longer or a stock came or went.
+    const edge = was.find((s) => BELT.at >= s.from && BELT.at < s.to), same = edge && next.spots.find((s) => s.symbol === edge.symbol); BELT.at = same ? (same.from + ((BELT.at - edge.from) / (edge.to - edge.from)) * (same.to - same.from)) % long : 0; BELT.long = long; BELT.spots = next.spots;
     if (this.text?.long !== long) { this.uni.uText.value?.dispose(); canvas.width = Math.min(8192, Math.round(long * STRIP)); canvas.height = Math.round(p.h * STRIP); const t = new THREE.CanvasTexture(canvas); t.colorSpace = THREE.NoColorSpace; t.wrapS = THREE.RepeatWrapping; t.anisotropy = this.aniso; this.uni.uText.value = t; this.text = { canvas, long }; }
-    g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, canvas.width, canvas.height); g.setTransform(canvas.width / (long * 100), 0, 0, canvas.height / (p.h * 100), 0, 0); strip(d, new Pen(g, this.fonts), p.h, true); this.uni.uText.value!.needsUpdate = true; this.uni.uWide.value = p.w / long;
+    g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, canvas.width, canvas.height); g.setTransform(canvas.width / (long * 100), 0, 0, canvas.height / (p.h * 100), 0, 0); strip(d, new Pen(g, this.fonts), p.h, true, order); this.uni.uText.value!.needsUpdate = true; this.uni.uWide.value = p.w / long;
   }
   private set(k: "molten" | "crystal" | "glass", g: THREE.BufferGeometry | null, order: number) { const was = this.magic[k]; if (was) { this.group.remove(was); was.geometry.dispose(); delete this.magic[k]; } if (g) { const m = new THREE.Mesh(g, this.m[k]); m.renderOrder = order; m.frustumCulled = false; this.group.add(m); this.magic[k] = m; } }
   private charts(d: Wall) {
@@ -97,13 +101,15 @@ export class Hanging {
   }
   /** What the pointer is on, and the mark in it. */
   point(id: string | null, mark: number) { this.uni.uHot.value = id ? this.pieces.findIndex((p) => p.id === id) : this.uni.uHot.value; this.wanted = id ? { id, i: mark } : null; }
-  /** Each chart comes to life once, when it is there and the viewer is; then only the metal glimmers. */
+  /** Each chart comes to life once, when it is there and the viewer is; then only the metal glimmers and the banner goes round. */
   tick(time: number, dt: number, seen: boolean) {
     const u = this.uni, still = this.still, on = (k: keyof typeof this.born, there: unknown, late: number, seconds: number) => { if (!seen || !there) return 0; this.born[k] ||= time + late; return still ? 1 : THREE.MathUtils.clamp((time - this.born[k]) / seconds, 0, 1); };
     u.uTime.value = still ? 0 : time; u.uHotK.value += ((this.wanted ? 1 : 0) - u.uHotK.value) * (still ? 1 : 1 - Math.exp(-dt * 9)); this.col.value = this.wanted?.id === "flow" ? this.wanted.i : -1; this.pane.value = this.wanted?.id === "holdings" ? this.wanted.i : -1;
     const e = on("draw", this.data?.line || (this.data?.stocks && !this.data.stocks.rows.length), 0.15, 2.8); u.uDraw.value = e * e * (3 - 2 * e); u.uGrow.value = on("grow", this.magic.crystal, 0.3, 1.8); u.uLight.value = on("light", this.magic.glass, 0.2, 2);
-    const run = 1 - Math.pow(1 - on("run", this.data?.stocks, 0.3, 4.2), 3), w = u.uWide.value; if (this.wanted?.id === "movers" && !still && this.text && this.text.long > 5.21) this.roll += dt * 0.11 * w; // hovering moves it on
-    u.uOff.value = this.text?.canvas ? -(1 - run) * Math.min(w, 1) + this.roll : 0;
+    // The banner never stops by itself. A stock under the pointer holds it, and the arrow keys bring one to the middle.
+    const held = this.wanted?.id === "movers", goes = BELT.spots.length > 0 && seen && !still && !held; this.pace += ((goes ? SLOW : 0) - this.pace) * (still ? 1 : 1 - Math.exp(-dt * (held ? 16 : 3))); if (!held) BELT.goal = null;
+    if (BELT.goal != null) { let by = (BELT.goal - BELT.at) % BELT.long; if (Math.abs(by) > BELT.long / 2) by -= Math.sign(by) * BELT.long; BELT.at += by * (still ? 1 : 1 - Math.exp(-dt * 9)); } else BELT.at += this.pace * dt;
+    BELT.at = ((BELT.at % BELT.long) + BELT.long) % BELT.long; u.uOff.value = BELT.at / BELT.long;
   }
-  dispose() { for (const { mesh } of this.ink.values()) this.drop(mesh); for (const f of this.fixed) f.geometry.dispose(); for (const m of Object.values(this.magic)) m?.geometry.dispose(); for (const m of Object.values(this.m)) m.dispose(); this.uni.uText.value?.dispose(); this.uni.uText.value = null; if (this.text) this.text.canvas.width = this.text.canvas.height = 0; this.text = null; this.group.clear(); this.data = null; }
+  dispose() { Object.assign(BELT, { long: 1, at: 0, goal: null, spots: [] }); for (const { mesh } of this.ink.values()) this.drop(mesh); for (const f of this.fixed) f.geometry.dispose(); for (const m of Object.values(this.magic)) m?.geometry.dispose(); for (const m of Object.values(this.m)) m.dispose(); this.uni.uText.value?.dispose(); this.uni.uText.value = null; if (this.text) this.text.canvas.width = this.text.canvas.height = 0; this.text = null; this.group.clear(); this.data = null; }
 }
