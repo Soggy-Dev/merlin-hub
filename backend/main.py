@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field, ValidationError
 from starlette.requests import ClientDisconnect
 
 import agents
+import auditor
 import big_files
 import details
 import expert
@@ -27,9 +28,10 @@ import handoffs
 import mcp_tools
 import quota
 import room
+import spend
 import topics
 from artifacts import HANDOFF_ROOT, scan_upload_folder
-from auditor import deferred_retry_loop, process_submission, rebuild_unpacked, sort_later_loop
+from auditor import process_submission, sort_later_loop
 from db import (
     TRASH_DAYS,
     add_reply,
@@ -168,7 +170,7 @@ async def lifespan(app: FastAPI):
     inbox_task = asyncio.create_task(watch_inbox_loop(trigger_ingest))
     github_task = asyncio.create_task(poll_github_repos_loop(trigger_ingest))
     handoff_task = asyncio.create_task(handoffs.watch_handoffs_loop(register_handoff_submission))
-    retry_task = asyncio.create_task(deferred_retry_loop(broadcast_event))  # no-op unless MERLIN_AUTO_AUDIT is on
+    retry_task = asyncio.create_task(auditor.auto_audit_loop(broadcast_event))  # ends at once unless MERLIN_AUTO_AUDIT is on
     sort_task = asyncio.create_task(sort_later_loop())
     trash_task = asyncio.create_task(_empty_trash_loop())
     uploads_task = asyncio.create_task(big_files.sweep_loop())
@@ -454,56 +456,64 @@ async def api_update_submission(sub_id: str, req: FlagsRequest):
     return item
 
 
-AUDITS_IN_FLIGHT: Set[str] = set()
+class AuditRequest(BaseModel):
+    neon: bool = False  # the dearer model, for the entries that matter
+    approve_usd: float = Field(0, ge=0, le=5)  # the owner saw the most it can cost and said yes
 
 
-def _audit_chain() -> List[quota.ModelChoice]:
-    from auditor import GEMINI_MODEL, LOCAL_VISION_MODEL, gemini_client
-
-    return quota.build_chain(GEMINI_MODEL, gemini_client is not None, LOCAL_VISION_MODEL)
+def _free_chain() -> List[quota.ModelChoice]:
+    return quota.build_chain(auditor.GEMINI_MODEL, auditor.gemini_client is not None, auditor.LOCAL_VISION_MODEL)
 
 
-async def _run_manual_audit(item: dict):
-    try:
-        await process_submission(
-            sub_id=item["id"],
-            source_agent=item["source_agent"],
-            title=item["title"],
-            summary=item["summary"],
-            domain_hint=item["domain"],
-            unpacked=rebuild_unpacked(item),
-            reported_metrics=item["metrics"],
-            event_cb=broadcast_event,
-            is_test=item["is_test"],
-            force=True,
-        )
-    finally:
-        AUDITS_IN_FLIGHT.discard(item["id"])
+def _paid_open(best: bool) -> str:
+    """Why nothing can go out on the paid key right now. Empty when something can."""
+    if auditor.paid_client is None:
+        return f"Drone and engineering work only goes to the paid key, and {auditor.PAID_PROBLEM}."
+    spent = spend.spending.spent()
+    if spent >= spend.STOP:
+        return f"The paid audits have used {spend.usd(spent)} of this month's {spend.usd(spend.CAP)}, so they are stopped until next month."
+    chain = quota.paid_chain(best)
+    return "" if quota.budget.usable(chain) else quota.budget.why_not(chain)
 
 
 @app.post("/api/submissions/{sub_id}/audit", status_code=202)
-async def api_run_audit(sub_id: str):
-    """Explicit, per-submission audit. This is the only path that bypasses the test/duplicate/pause gates. The daily caps hold here too."""
+async def api_run_audit(sub_id: str, request: Request, req: Optional[AuditRequest] = None):
+    """Explicit, per-submission audit. This is the only path that bypasses the test/duplicate/pause gates. The daily caps and the month's money hold here too."""
+    req = req or AuditRequest()
+    if (req.neon or req.approve_usd) and (request.headers.get("origin") or "").lower() not in ALLOWED_ORIGINS:
+        raise HTTPException(status_code=403, detail="Only the hall or the dashboard may choose Neon or approve a cost")
     item = get_submission(sub_id)
     if not item:
         raise HTTPException(status_code=404, detail="Submission not found")
     if item["deleted_at"]:
         raise HTTPException(status_code=409, detail="It is in the trash. Restore it first")
-    if sub_id in AUDITS_IN_FLIGHT:
+    if sub_id in auditor.IN_FLIGHT:
         raise HTTPException(status_code=409, detail="An audit is already running for this submission")
-    chain = _audit_chain()
+    route, chain, limits = item["audit_route"], _free_chain(), ""
+    if route == "private":
+        raise HTTPException(status_code=409, detail="This is about your own finances, so it is never sent to Gemini")
+    if req.neon and route != "drone":
+        raise HTTPException(status_code=409, detail="Neon is only for drone and engineering work")
     try:
-        usable, limits = quota.budget.usable(chain), quota.budget.limits(chain)
-        if not usable:  # the entry keeps what it says now
-            wait = quota.budget.next_available_in(chain)
-            again = datetime.now(timezone.utc) + timedelta(seconds=wait)  # after the wait is known, so never a moment too early
-            raise HTTPException(status_code=429, detail={"message": quota.budget.why_not(chain), "again_at": again.isoformat()})
+        closed = _paid_open(req.neon)
+        if route == "drone":  # the entry keeps what it says now
+            if closed:
+                again = quota.next_daily_reset() if auditor.paid_client is not None and "reached its daily cap" in closed else None
+                raise HTTPException(status_code=429 if again else 409, detail={"message": closed, "again_at": again.isoformat()} if again else closed.rstrip("."))
+        else:  # the local model may still find that it is drone work; then the paid key decides
+            usable, limits = quota.budget.usable(chain), quota.budget.limits(chain)
+            if not usable and closed:
+                wait = quota.budget.next_available_in(chain)
+                again = datetime.now(timezone.utc) + timedelta(seconds=wait)  # after the wait is known, so never a moment too early
+                raise HTTPException(status_code=429, detail={"message": quota.budget.why_not(chain), "again_at": again.isoformat()})
+            limits = f"{limits} This audit uses {usable[0].name}." if limits and usable else ""
     except quota.QuotaDeferred as exc:
         raise HTTPException(status_code=503, detail=f"The audit did not start: {exc.reason}")
-    AUDITS_IN_FLIGHT.add(sub_id)
-    asyncio.create_task(_run_manual_audit(item))
-    notice = f"{limits} This audit uses {usable[0].name}." if limits else ""
-    return {"status": "audit_started", "submission_id": sub_id, "notice": notice, "resets_at": quota.next_daily_reset().isoformat()}
+    except spend.Stopped as exc:
+        raise HTTPException(status_code=503, detail=f"The audit did not start: {exc}")
+    auditor.IN_FLIGHT.add(sub_id)
+    asyncio.create_task(auditor.audit_stored(item, broadcast_event, best=req.neon, approved=round(req.approve_usd * 1e6)))
+    return {"status": "audit_started", "submission_id": sub_id, "notice": limits, "resets_at": quota.next_daily_reset().isoformat()}
 
 
 @app.post("/api/submissions/many")
@@ -599,19 +609,27 @@ async def api_expert(req: ExpertRequest, x_merlin_secret: Optional[str] = Header
 
 @app.get("/api/audit/status")
 async def api_audit_status():
-    """Current audit gating and per-model quota usage (no secrets)."""
-    chain = _audit_chain()
+    """What auto-audit does, how many audits are left today on each key and what the paid key has cost this month. No keys."""
+    free, paid = _free_chain(), [*quota.paid_chain(), *quota.paid_chain(best=True)] if auditor.paid_client is not None else []
     try:
-        models = quota.budget.snapshot(chain)
+        models = quota.budget.snapshot(free + paid)
+        money = spend.spending.summary()
     except quota.QuotaDeferred as exc:
         raise HTTPException(status_code=503, detail=exc.reason)
+    except spend.Stopped as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+    left = lambda rows: sum(max(0, m["daily_cap"] - m["calls_today"]) for m in rows if m["daily_cap"] is not None)  # noqa: E731
+    one = spend.price(quota.PAID_MODEL, 5000, auditor.LONGEST_ANSWER)  # so many still fit in the month if each cost the most
+    fit = 0 if money["stopped"] or not paid else int((spend.CAP - money["spent_usd"] * 1e6) // one)
     return {
         "auto_audit_enabled": quota.AUTO_AUDIT_ENABLED,
-        "gemini_configured": not chain[0].local,
+        "gemini_configured": not free[0].local,
+        "paid": {"ready": bool(paid), "problem": auditor.PAID_PROBLEM, **money},
+        "left_today": {"free": left(m for m in models if not m["paid"]), "paid": min(fit, left(m for m in models if m["paid"] and m["model"] == quota.PAID_MODEL))},
         "models": models,
         "resets_at": quota.next_daily_reset().isoformat(),
-        "vision_models": [m.name for m in chain if m.vision],
-        "audits_in_flight": sorted(AUDITS_IN_FLIGHT),
+        "vision_models": [m.name for m in free if m.vision],
+        "audits_in_flight": sorted(auditor.IN_FLIGHT),
     }
 
 

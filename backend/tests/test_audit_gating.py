@@ -29,10 +29,11 @@ class FakeAPIError(Exception):
         self.response = SimpleNamespace(status_code=status_code, headers=headers or {})
 
 
-GOOD_REPLY = (
-    '{"audit_status": "VERIFIED", "executive_summary": "ok", "metrics": [], "discrepancies": [],'
-    ' "trends": [], "next_steps": [], "python_verification_code": "", "plotly_chart": null}'
+GOOD_REPLY = (  # it goes with the entry of ProcessSubmissionTests: 20 orders of 6 are 120
+    '{"executive_summary": "ok", "checks": [{"what": "Sales", "formula": "20 * 6", "reported": 120}],'
+    ' "claims": [{"claim": "Sales were 120", "confirmed_by": "calculation", "check": 0}], "metrics": [], "discrepancies": [], "next_steps": [], "plotly_chart": null}'
 )
+OTHER_WORK = '{"kinds": ["SHOP"], "own_money": "no"}'  # what the local model says about an entry that may go to the free key
 
 
 class FakeCompletions:
@@ -189,13 +190,18 @@ class ChainTests(unittest.TestCase):
         slow = openai.APITimeoutError(request=httpx.Request("POST", "https://example.com"))
         with self.assertRaises(quota.QuotaDeferred) as got:
             self.call([busy], [slow])
-        self.assertIn("primary: HTTP 503: This model is currently experiencing high demand. key [key]. fb-text: no answer within 120 seconds", got.exception.reason)
+        self.assertIn("primary: HTTP 503: This model is currently experiencing high demand. key [key]. fb-text: no answer within 300 seconds", got.exception.reason)
         self.assertEqual(quota.problem(FakeAPIError(404, "x")), "HTTP 404")
         self.assertEqual(quota.problem(ValueError("private text")), "ValueError")
 
-    def test_other_errors_still_raise(self):
-        with self.assertRaises(FakeAPIError):
-            self.call([FakeAPIError(401, "bad key")], [GOOD_REPLY])
+    def test_a_mistake_of_our_own_still_raises(self):
+        with self.assertRaises(KeyError):
+            self.call([KeyError("x")], [GOOD_REPLY])
+
+    def test_a_refused_key_is_not_asked_twice(self):
+        with self.assertRaises(quota.QuotaDeferred) as got:
+            self.call([FakeAPIError(401, "bad key")], [FakeAPIError(401, "bad key")])
+        self.assertIn("HTTP 401", got.exception.reason)
 
 
 class DiscrepancyTests(unittest.TestCase):
@@ -223,6 +229,7 @@ class ProcessSubmissionTests(unittest.TestCase):
             mock.patch.object(auditor, "save_submission", side_effect=lambda d: (self.saved.append(d), d)[1]),
             mock.patch.object(auditor, "find_duplicate", return_value=None),
             mock.patch.object(auditor, "get_recent_history_for_trends", return_value=[]),
+            mock.patch.object(auditor, "note_audit", return_value=None),
             mock.patch.object(auditor, "rate_entry", mock.AsyncMock()),  # see test_rating.py
             mock.patch.object(auditor.ollama_client.chat.completions, "create", forbidden),
         ]
@@ -232,8 +239,8 @@ class ProcessSubmissionTests(unittest.TestCase):
 
     def submit(self, **kw):
         base = dict(
-            sub_id="s1", source_agent="CLAUDE", title="CFD Run 14", summary="L/D 12.1",
-            domain_hint="ENGINEERING", unpacked={"files": [], "images": []}, reported_metrics=[],
+            sub_id="s1", source_agent="CLAUDE", title="Shop week 14", summary="20 orders of 6 each, so sales were 120.",
+            domain_hint="BUSINESS", unpacked={"files": [], "images": []}, reported_metrics=[],
         )
         base.update(kw)
         return run(auditor.process_submission(**base))
@@ -260,10 +267,11 @@ class ProcessSubmissionTests(unittest.TestCase):
         self.assertIn("orig01", rec["executive_summary"])
         self.assertEqual(self.llm_calls, [])
 
-    def test_paused_auto_audit_defers_without_llm(self):
-        with mock.patch.object(quota, "AUTO_AUDIT_ENABLED", False):
-            rec = self.submit()
-        self.assertEqual(rec["audit_status"], "AUDIT_DEFERRED")
+    def test_nothing_is_audited_when_it_comes_in(self):
+        for on, state in ((False, ""), (True, "waiting")):
+            with mock.patch.object(quota, "AUTO_AUDIT_ENABLED", on):
+                rec = self.submit()
+            self.assertEqual((rec["audit_status"], rec["auto_state"]), ("AUDIT_DEFERRED", state))
         self.assertEqual(self.llm_calls, [])
 
     def sort(self, reply, **kw):
@@ -298,25 +306,16 @@ class ProcessSubmissionTests(unittest.TestCase):
     def test_tests_are_never_sorted_by_the_model(self):
         self.assertEqual(self.sort('{"topic": "SOFTWARE"}', domain_hint=None, is_test=True)[2], [])
 
-    def test_429_everywhere_is_deferred_never_discrepancy(self):
-        err = FakeAPIError(429, "You exceeded your current quota", {"retry-after": "600"})
-        client, _ = fake_client([err, err])
-        triage_fail = mock.patch.object(auditor.ollama_client.chat.completions, "create", side_effect=Exception("no ollama"))
-        with mock.patch.object(quota, "AUTO_AUDIT_ENABLED", True), mock.patch.object(
-            auditor, "gemini_client", client
-        ), mock.patch.object(quota, "FALLBACK_MODELS", ["fb"]), triage_fail:
-            rec = self.submit()
-        self.assertEqual(rec["audit_status"], "AUDIT_DEFERRED")
-        self.assertEqual(rec["discrepancies"], [])
-        self.assertNotIn("DISCREPANCY_FOUND", str(rec["audit_status"]))
-
-    def audit(self, *script):
+    def audit(self, *script, local=OTHER_WORK, **kw):
+        """One audit with scripted Gemini answers on the free key. Returns the entry and the models that were asked."""
         client, calls = fake_client(script)
-        triage_fail = mock.patch.object(auditor.ollama_client.chat.completions, "create", side_effect=Exception("no ollama"))
+        gemma, _ = fake_client([local] * 9)
         with mock.patch.object(auditor, "gemini_client", client), mock.patch.object(auditor, "GEMINI_MODEL", "gemini-helium"), mock.patch.object(
             quota, "FALLBACK_MODELS", ["gemini-4-hydrogen"]
-        ), triage_fail:
-            return self.submit(force=True), [c["model"] for c in calls.calls]
+        ), mock.patch.object(auditor, "ollama_client", gemma), mock.patch.object(auditor, "paid_client", None):
+            rec = self.submit(**{"force": True, **kw})
+        self.sent = calls.calls
+        return rec, [c["model"] for c in calls.calls]
 
     def test_the_entry_says_which_model_did_it(self):
         rec, asked = self.audit(GOOD_REPLY)
@@ -329,7 +328,7 @@ class ProcessSubmissionTests(unittest.TestCase):
 
     def test_both_out_is_deferred_and_nothing_else_is_asked(self):
         rec, asked = self.audit(FakeAPIError(429, "quota", {"retry-after": "600"}), FakeAPIError(503, "busy"), GOOD_REPLY)
-        self.assertEqual((asked, rec["audit_status"], rec["audit_model"]), (["gemini-helium", "gemini-4-hydrogen"], "AUDIT_DEFERRED", ""))
+        self.assertEqual((asked, rec["audit_status"], rec.get("audit_model", "")), (["gemini-helium", "gemini-4-hydrogen"], "AUDIT_DEFERRED", ""))
         self.assertEqual([t["problem"] for t in rec["audit_tries"]], ["HTTP 429", "HTTP 503"])
 
     def test_an_older_entry_still_names_its_fallback(self):
@@ -337,44 +336,31 @@ class ProcessSubmissionTests(unittest.TestCase):
         self.assertEqual(db.noted_model("Fine. (Audited by fallback model gemini-x-1.)"), "gemini-x-1")
         self.assertEqual(db.noted_model("Fine."), "")
 
-    def test_other_provider_failure_is_unverified_not_discrepancy(self):
-        client, _ = fake_client([FakeAPIError(401, "API key not valid")])
-        triage_fail = mock.patch.object(auditor.ollama_client.chat.completions, "create", side_effect=Exception("no ollama"))
-        with mock.patch.object(quota, "AUTO_AUDIT_ENABLED", True), mock.patch.object(
-            auditor, "gemini_client", client
-        ), triage_fail:
-            rec = self.submit()
-        self.assertEqual(rec["audit_status"], "UNVERIFIED")
-        self.assertEqual(rec["discrepancies"], [])
+    def test_a_refused_key_puts_it_off_and_finds_nothing(self):
+        rec, _ = self.audit(FakeAPIError(401, "API key not valid"), FakeAPIError(401, "API key not valid"))
+        self.assertEqual((rec["audit_status"], rec.get("discrepancies", [])), ("AUDIT_DEFERRED", []))
 
-    def test_force_overrides_pause_and_test_gate(self):
-        client, calls = fake_client([GOOD_REPLY])
-        triage_fail = mock.patch.object(auditor.ollama_client.chat.completions, "create", side_effect=Exception("no ollama"))
-        with mock.patch.object(quota, "AUTO_AUDIT_ENABLED", False), mock.patch.object(
-            auditor, "gemini_client", client
-        ), triage_fail:
-            rec = self.submit(is_test=True, force=True)
-        self.assertEqual(rec["audit_status"], "VERIFIED")
-        self.assertEqual(len(calls.calls), 1)
-        self.assertIn("did not respond", rec["triage_warning"])  # the failed local model is on the record, not hidden
+    def test_run_audit_works_while_auto_audit_is_off_and_on_a_test(self):
+        with mock.patch.object(quota, "AUTO_AUDIT_ENABLED", False):
+            rec, asked = self.audit(GOOD_REPLY, is_test=True)
+        self.assertEqual((rec["audit_status"], len(asked)), ("VERIFIED", 1))
 
-    def test_working_local_model_leaves_no_warning(self):
-        client, _ = fake_client([GOOD_REPLY])
-        local, _ = fake_client(['{"domain": "BUSINESS", "visual_notes": ""}'])
-        with mock.patch.object(auditor, "gemini_client", client), mock.patch.object(auditor, "ollama_client", local):
-            rec = self.submit(force=True)
-        self.assertEqual((rec["triage_warning"], rec["audit_status"]), ("", "VERIFIED"))
+    def test_high_thinking_and_only_this_entry(self):
+        with mock.patch.object(auditor, "get_recent_history_for_trends", return_value=[{"title": "SECRET WING", "metrics": []}]):
+            self.audit(GOOD_REPLY)
+        self.assertEqual(self.sent[0]["reasoning_effort"], "high")
+        self.assertNotIn("SECRET WING", str(self.sent))
 
     def test_an_unverified_agent_is_never_marked_verified(self):
-        client, calls = fake_client([GOOD_REPLY])
-        local, _ = fake_client(['{"domain": "ENGINEERING", "visual_notes": ""}'])
-        warned = {"GROK": {"access": "submit", "unverified": "Reads X."}}
-        with mock.patch.object(auditor, "gemini_client", client), mock.patch.object(auditor, "ollama_client", local), mock.patch.dict(
-            auditor.agents.AGENTS, warned
-        ):
-            rec = self.submit(source_agent="GROK", force=True)
+        with mock.patch.dict(auditor.agents.AGENTS, {"GROK": {"access": "submit", "unverified": "Reads X."}}):
+            rec, _ = self.audit(GOOD_REPLY, source_agent="GROK")
         self.assertEqual(rec["audit_status"], "UNVERIFIED")
-        self.assertIn("Reads X.", str(calls.calls))  # the auditor was told
+        self.assertIn("Reads X.", str(self.sent))  # the auditor was told
+
+    def test_a_reply_that_is_cut_off_confirms_nothing(self):
+        for reply in ('{"executive_summary": "All fine', "no json here"):
+            rec, _ = self.audit(reply)
+            self.assertEqual((rec["audit_status"], rec["audit_model"]), ("UNVERIFIED", "gemini-helium"))
 
 
 if __name__ == "__main__":

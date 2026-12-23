@@ -49,7 +49,7 @@ export default function CouncilStage({
             ["#f43f5e", "DISCREPANCY"],
             ["#38bdf8", "DEFERRED"],
             ["#64748b", "SKIPPED"],
-            ["#f59e0b", "UNVERIFIED"],
+            ["#f59e0b", "NOT CONFIRMED"],
           ].map(([c, l]) => (
             <span key={l} className="flex items-center gap-1.5">
               <i className="inline-block h-2 w-2 rotate-45" style={{ background: c }} />

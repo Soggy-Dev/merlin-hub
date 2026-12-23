@@ -1,3 +1,5 @@
+import { dollars } from "./audit";
+
 // One place for how each audit_status looks. A deferred or skipped audit is NOT a finding about the work.
 export interface StatusStyle {
   label: string;
@@ -44,7 +46,7 @@ const STYLES: Record<string, StatusStyle> = {
     needsAudit: true,
   },
   UNVERIFIED: {
-    label: "UNVERIFIED",
+    label: "NOT CONFIRMED",
     text: "text-amber-400",
     chip: "bg-amber-500/15 text-amber-300 border border-amber-500/40",
     dot: "#f59e0b",
@@ -59,8 +61,9 @@ export function statusStyle(status: string): StatusStyle {
 /** "gemini-4-hydrogen" reads as Gemini 4 Hydrogen; other names stay as they are. */
 export const modelName = (id: string) => (id.startsWith("gemini-") ? id.split("-").map((w) => w[0].toUpperCase() + w.slice(1)).join(" ") : id);
 /** Who audited an entry, and what each model that didn't answer said, one line each. Empty when no audit was tried. */
-export function auditedBy(e: { audit_status: string; audit_model?: string; audit_tries?: { model: string; problem: string }[] }): string[] {
+export function auditedBy(e: { audit_status: string; audit_model?: string; audit_light?: boolean; audit_cost_usd?: number; audit_note?: string; audit_tries?: { model: string; problem: string }[] }): string[] {
   const done = !["AUDIT_DEFERRED", "AUDIT_SKIPPED", "PENDING"].includes(e.audit_status), tries = e.audit_tries ?? [];
-  const who = e.audit_model ? `Audited by ${modelName(e.audit_model)}.` : done ? (tries.length ? "No model finished this audit." : "Which model audited this wasn’t kept at the time.") : tries.length ? "No model could audit it yet." : "";
-  return [who, ...tries.map((t) => `${modelName(t.model)} didn’t answer: ${t.problem.replace(/[.…]?$/, (x) => x || ".")}`)].filter(Boolean);
+  const cost = e.audit_cost_usd ? ` on the paid key, for ${dollars(e.audit_cost_usd)}` : "";
+  const who = e.audit_model ? `${e.audit_light ? "Checked by" : "Audited by"} ${modelName(e.audit_model)}${e.audit_light ? ", a lighter model that no longer does audits" : cost}.` : done ? (tries.length ? "No model finished this audit." : "Which model audited this wasn’t kept at the time.") : tries.length ? "No model could audit it yet." : "";
+  return [who, ...tries.map((t) => `${modelName(t.model)} didn’t answer: ${t.problem.replace(/[.…]?$/, (x) => x || ".")}`), e.audit_note ?? ""].filter(Boolean);
 }

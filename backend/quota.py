@@ -46,7 +46,7 @@ AUTO_AUDIT_ENABLED = env_flag("MERLIN_AUTO_AUDIT", False)
 # Tried in order after GEMINI_MODEL when that one is out of quota or refuses. When all are out, the audit is put off; nothing else is
 # tried. Check the exact model IDs against your Gemini API model list before relying on them.
 FALLBACK_MODELS = _csv("GEMINI_FALLBACK_MODELS", "gemini-4-hydrogen")
-TIMEOUT_SECONDS = 120  # how long one request may take
+TIMEOUT_SECONDS = 300  # how long one request may take: with high thinking an answer can need minutes, and a paid one that is given up on may still be billed
 # Models allowed to receive image attachments. Everything else gets a text-only prompt.
 VISION_MODELS = set(_csv("GEMINI_VISION_MODELS"))
 # "model=requests_per_day" pairs, counted from midnight to midnight Pacific time, when Google resets its own count.
@@ -57,9 +57,8 @@ DEFAULT_DAILY_CAP = int(os.getenv("MODEL_DAILY_CAP_DEFAULT", "20"))
 MAX_429_WAIT_SECONDS = float(os.getenv("AUDIT_429_MAX_WAIT_SECONDS", "20"))
 MAX_429_RETRIES_PER_MODEL = int(os.getenv("AUDIT_429_RETRIES_PER_MODEL", "1"))
 DEFAULT_COOLDOWN_SECONDS = float(os.getenv("AUDIT_COOLDOWN_SECONDS", "900"))
-# Background re-audit of AUDIT_DEFERRED rows (only runs while auto-audit is on).
-DEFERRED_RETRY_SECONDS = int(os.getenv("AUDIT_DEFERRED_RETRY_SECONDS", "1800"))
-DEFERRED_MAX_PER_TICK = int(os.getenv("AUDIT_DEFERRED_MAX_PER_TICK", "2"))
+# The only models that run on the paid key: Helium, and Neon when the owner presses its button. Neither is ever swapped for another.
+PAID_MODEL, PAID_BEST = "gemini-helium", "gemini-4-neon"
 
 _PACIFIC = ZoneInfo("America/Los_Angeles")  # with summer time, as Google counts
 
@@ -103,6 +102,14 @@ def is_model_unavailable(exc: BaseException) -> bool:
     return _status_code(exc) == 404
 
 
+def hide_keys(said: str) -> str:
+    """No key may reach a log, an entry or a page, whatever a provider writes back."""
+    for name in ("GEMINI_API_KEY", "GEMINI_PAID_API_KEY"):
+        key = os.getenv(name, "").strip()
+        said = said.replace(key, "[key]") if len(key) > 7 else said
+    return re.sub(r"\bAIza[\w-]+|\bAQ\.[\w-]+", "[key]", said)
+
+
 def problem(exc: BaseException) -> str:
     """What went wrong with a request, in the provider's own words where it gave any. Shown on the entry, so never with a key in it."""
     if isinstance(exc, (openai.APITimeoutError, httpx.TimeoutException, TimeoutError)):
@@ -113,7 +120,7 @@ def problem(exc: BaseException) -> str:
     body = body[0] if isinstance(body, list) and body else body
     inner = body.get("error", body) if isinstance(body, dict) else {}
     said = " ".join(str((inner.get("message") if isinstance(inner, dict) else "") or "").split())
-    said = re.sub(r"AIza[\w-]+", "[key]", said)
+    said = hide_keys(said)
     said = said if len(said) <= 200 else said[:199].rsplit(" ", 1)[0] + "…"
     return ": ".join(filter(None, [f"HTTP {code}" if code else type(exc).__name__, said]))
 
@@ -157,11 +164,21 @@ class ModelChoice:
     name: str
     vision: bool  # may receive image attachments
     local: bool = False  # Ollama: no quota accounting
+    paid: bool = False  # goes out on the paid key, see spend.py
+
+    @property
+    def key(self) -> str:
+        """The name it is counted under: the same model on the two keys has two counts."""
+        return f"paid:{self.name}" if self.paid else self.name
+
+    @property
+    def said(self) -> str:
+        return f"{self.name} on the paid key" if self.paid else self.name
 
 
 def cap_of(model: ModelChoice) -> Optional[int]:
     """Requests per day. Every Gemini model has a cap, also one that is not listed; the local model has none."""
-    return None if model.local else DAILY_CAPS.get(model.name, DEFAULT_DAILY_CAP)
+    return None if model.local else DAILY_CAPS.get(model.key, DEFAULT_DAILY_CAP)
 
 
 class ModelBudget:
@@ -181,14 +198,14 @@ class ModelBudget:
     def take(self, model: ModelChoice) -> Optional[str]:
         """Counts one request, before it is sent. Returns the day it counts for, or None when the cap is reached."""
         day = _pacific_day()
-        return day if self._ask(self._counts.take, day, model.name, cap_of(model)) else None
+        return day if self._ask(self._counts.take, day, model.key, cap_of(model)) else None
 
     def take_named(self, name: str, cap: int) -> bool:
         """Counts one use of a feature that has a daily limit of its own, beside the models' caps."""
         return self._ask(self._counts.take, _pacific_day(), name, cap)
 
     def record_failure(self, model: ModelChoice, day: str) -> None:
-        self._ask(self._counts.failed, day, model.name)
+        self._ask(self._counts.failed, day, model.key)
 
     def _today(self) -> Dict[str, Tuple[int, int]]:
         return self._ask(self._counts.on, _pacific_day())
@@ -202,26 +219,26 @@ class ModelBudget:
     def capped(self, chain: List[ModelChoice]) -> List[ModelChoice]:
         """The models that have used all their requests for today."""
         today = self._today()
-        return [m for m in chain if cap_of(m) is not None and today.get(m.name, (0, 0))[0] >= cap_of(m)]
+        return [m for m in chain if cap_of(m) is not None and today.get(m.key, (0, 0))[0] >= cap_of(m)]
 
     def usable(self, chain: List[ModelChoice]) -> List[ModelChoice]:
         full = self.capped(chain)
-        return [m for m in chain if m not in full and self.cooldown_remaining(m.name) <= 0]
+        return [m for m in chain if m not in full and self.cooldown_remaining(m.key) <= 0]
 
     def next_available_in(self, chain: List[ModelChoice]) -> float:
         """Seconds until at least one of these models can be tried again."""
         full = self.capped(chain)
-        waits = [max(self.cooldown_remaining(m.name), seconds_until_daily_reset() if m in full else 0.0) for m in chain]
+        waits = [max(self.cooldown_remaining(m.key), seconds_until_daily_reset() if m in full else 0.0) for m in chain]
         return min(waits) if waits else 0.0
 
     def limits(self, chain: List[ModelChoice]) -> str:
         """Which daily caps are reached, in plain words. Empty when none is."""
-        return " ".join(f"{m.name} has reached its daily cap of {cap_of(m)}." for m in self.capped(chain))
+        return " ".join(f"{m.said} has reached its daily cap of {cap_of(m)}." for m in self.capped(chain))
 
     def why_not(self, chain: List[ModelChoice]) -> str:
         """Why each model that cannot be used now is out."""
         full, usable = self.capped(chain), self.usable(chain)
-        resting = [f"{m.name} is resting after a refused or failed request." for m in chain if m not in full and m not in usable]
+        resting = [f"{m.said} is resting after a refused or failed request." for m in chain if m not in full and m not in usable]
         return " ".join(filter(None, [self.limits(chain), *resting]))
 
     def snapshot(self, chain: List[ModelChoice]) -> List[dict]:
@@ -229,10 +246,11 @@ class ModelBudget:
         return [
             {
                 "model": m.name,
-                "calls_today": today.get(m.name, (0, 0))[0],
-                "failed_today": today.get(m.name, (0, 0))[1],
+                "paid": m.paid,
+                "calls_today": today.get(m.key, (0, 0))[0],
+                "failed_today": today.get(m.key, (0, 0))[1],
                 "daily_cap": cap_of(m),
-                "cooldown_seconds": round(self.cooldown_remaining(m.name)),
+                "cooldown_seconds": round(self.cooldown_remaining(m.key)),
                 "available": m in usable,
             }
             for m in chain
@@ -240,6 +258,10 @@ class ModelBudget:
 
 
 budget = ModelBudget()
+
+
+def paid_chain(best: bool = False) -> List[ModelChoice]:
+    return [ModelChoice(PAID_BEST if best else PAID_MODEL, vision=True, paid=True)]
 
 
 def build_chain(primary: str, has_gemini_key: bool, local_model: str) -> List[ModelChoice]:

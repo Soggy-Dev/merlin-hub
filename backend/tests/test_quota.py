@@ -70,8 +70,8 @@ class CapTests(unittest.TestCase):
     def test_failures_and_retries_count(self):
         self.assertEqual(self.audit(SOON, SOON, GOOD_REPLY), ["primary", "primary", "second"])
         self.assertEqual(self.used(), {"primary": (2, 2), "second": (1, 0)})
-        with self.assertRaises(FakeAPIError):
-            self.restart(), self.audit(FakeAPIError(401, "bad key"))
+        self.restart()
+        self.assertEqual(self.audit(FakeAPIError(401, "bad key"), GOOD_REPLY), ["primary", "second"])
         self.assertEqual(self.used()["primary"], (3, 3))
 
     def test_a_retry_never_passes_the_cap(self):
@@ -99,16 +99,16 @@ class CapTests(unittest.TestCase):
             self.assertIn("nothing was sent", self.reason)
 
     def press(self):
-        entry = {"id": "e1", "deleted_at": None}
-        with mock.patch.object(main, "get_submission", return_value=entry), mock.patch.object(main, "_audit_chain", return_value=self.chain), mock.patch.object(
-            main, "_run_manual_audit", mock.AsyncMock()
-        ) as started:
+        entry = {"id": "e1", "deleted_at": None, "audit_route": ""}
+        with mock.patch.object(main, "get_submission", return_value=entry), mock.patch.object(main, "_free_chain", return_value=self.chain), mock.patch.object(
+            auditor, "audit_stored", mock.AsyncMock()
+        ) as started, mock.patch.object(auditor, "paid_client", None):
             try:
-                return run(main.api_run_audit("e1")), started.call_count
+                return run(main.api_run_audit("e1", None)), started.call_count
             except HTTPException as exc:
                 return exc, started.call_count
             finally:
-                main.AUDITS_IN_FLIGHT.clear()
+                auditor.IN_FLIGHT.clear()
 
     def test_the_button_says_which_cap_is_reached(self):
         self.assertEqual(self.press()[0]["notice"], "")

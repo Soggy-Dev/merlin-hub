@@ -31,9 +31,9 @@ export interface Live {
 }
 export const now = () => performance.now() / 1000;
 
-interface Evt { submission_id: string; agent: string; stage: string; payload?: { title?: string; topic?: string; audit_status?: string; source_agent?: string } | null }
+interface Evt { submission_id: string; agent: string; stage: string; message?: string; payload?: { title?: string; topic?: string; audit_status?: string; source_agent?: string } | null }
 
-const VERDICT: Record<string, string> = { VERIFIED: "verified", DISCREPANCY_FOUND: "discrepancy found", MISMATCH_DETECTED: "mismatch found", UNVERIFIED: "could not be verified" };
+const VERDICT: Record<string, string> = { VERIFIED: "verified", DISCREPANCY_FOUND: "discrepancy found", MISMATCH_DETECTED: "mismatch found", UNVERIFIED: "not confirmed" };
 
 /** Follows the backend's event feed. Add ?rehearse to the address to watch the animations without a real entry, and &audit=40 for an audit of 40 seconds. */
 export function useLive(ready: boolean, agents: AgentInfo[] | null) {
@@ -49,7 +49,7 @@ export function useLive(ready: boolean, agents: AgentInfo[] | null) {
     const known = new Map<string, { title: string; agent: string }>();
     const came = new Map<string, number>(), filing: ReturnType<typeof setTimeout>[] = [];
     const running = new Map<string, ReturnType<typeof setTimeout>>();
-    let clear: ReturnType<typeof setTimeout> | undefined, retry: ReturnType<typeof setTimeout> | undefined, ws: WebSocket | undefined, gone = false;
+    let stopped = -99, clear: ReturnType<typeof setTimeout> | undefined, retry: ReturnType<typeof setTimeout> | undefined, ws: WebSocket | undefined, gone = false;
     const say = (text: string, seconds?: number) => {
       clearTimeout(clear);
       setStatus(text);
@@ -93,11 +93,14 @@ export function useLive(ready: boolean, agents: AgentInfo[] | null) {
         filing.push(setTimeout(() => { live.current.sorting = true; say(`Gemma is filing \u201c${title}\u201d under ${e.payload?.topic}`, 8); }, wait), setTimeout(() => { if (!running.size) live.current.sorting = false; setNews((n) => n + 1); }, wait + 4500));
       } else if (e.stage === "TRIAGING" || e.stage === "TRIAGED" || e.stage === "AUDITING") {
         void start(id, e.stage === "TRIAGING");
+      } else if (e.stage === "SPEND_STOPPED") {
+        clearTimeout(clear); setStatus(e.message ?? ""); clear = setTimeout(() => setStatus(""), 60_000); // the audit's own end, a moment later, must not hide it
+        stopped = now();
       } else if (e.stage.startsWith("AUDIT_")) {
         if (!finish(id)) return; // filed without an audit: the letter is the whole story
         live.current.burstAt = now();
         const title = known.get(id)?.title ?? "Entry";
-        say(e.stage === "AUDIT_COMPLETE" ? `${title}: ${VERDICT[e.payload?.audit_status ?? ""] ?? "audit finished"}` : `${title}: audit put off until later`, 9);
+        if (now() - stopped > 60) say(e.stage === "AUDIT_COMPLETE" ? `${title}: ${VERDICT[e.payload?.audit_status ?? ""] ?? "audit finished"}` : `${title}: audit put off until later`, 9);
       }
     };
 

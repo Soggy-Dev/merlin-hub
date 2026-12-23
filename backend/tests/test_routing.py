@@ -1,0 +1,396 @@
+"""Which key an entry goes to, what that may cost, what auto-audit picks and what counts as confirmed. Made-up entries and fake answers only: nothing is sent and no real entry is read."""
+import os
+import sys
+import unittest
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+from unittest import mock
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import openai  # noqa: E402
+import httpx  # noqa: E402
+from fastapi import HTTPException  # noqa: E402
+from sqlalchemy import create_engine  # noqa: E402
+from sqlalchemy.orm import sessionmaker  # noqa: E402
+from sqlalchemy.pool import StaticPool  # noqa: E402
+
+import auditor  # noqa: E402
+import checks  # noqa: E402
+import db  # noqa: E402
+import main  # noqa: E402
+import quota  # noqa: E402
+import routing  # noqa: E402
+import spend  # noqa: E402
+from test_audit_gating import GOOD_REPLY, OTHER_WORK, FakeAPIError, counts, run  # noqa: E402
+
+BUSY = FakeAPIError(503, "high demand")
+SLOW = openai.APITimeoutError(request=httpx.Request("POST", "https://example.com"))
+DRONE = dict(title="Wing R9", summary="20 runs of 6 minutes each, so 120 minutes.", domain="ENGINEERING")
+SHOP = dict(title="Shop week 14", summary="20 orders of 6 each, so sales were 120.", domain="BUSINESS")
+
+
+class Api:
+    """Answers in turn and remembers what was asked. Each answer comes with a count of tokens: 2,000 in, 1,000 written, 3,000 thought."""
+
+    def __init__(self, *script):
+        self.script, self.calls = list(script), []
+        self.chat = SimpleNamespace(completions=SimpleNamespace(create=self.create))
+
+    async def create(self, **asked):
+        self.calls.append(asked)
+        outcome = self.script.pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=outcome))], usage=SimpleNamespace(prompt_tokens=2000, completion_tokens=1000, total_tokens=6000))
+
+    models = property(lambda self: [c["model"] for c in self.calls])
+
+
+class Base(unittest.TestCase):
+    """A hub with an empty database in memory."""
+
+    def setUp(self):
+        engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+        db.Base.metadata.create_all(engine)
+        self.free, self.paid, self.gemma, self.events = Api(), Api(), Api(*[OTHER_WORK] * 50), []
+        self.slept = mock.AsyncMock()
+        for what, name, new in (
+            (db, "SessionLocal", sessionmaker(autocommit=False, autoflush=False, bind=engine)), (quota, "budget", quota.ModelBudget(counts())), (spend, "spending", spend.Spending(engine)),
+            (auditor, "gemini_client", self.free), (auditor, "paid_client", self.paid), (auditor, "PAID_PROBLEM", ""), (auditor, "ollama_client", self.gemma), (auditor, "GEMINI_MODEL", "gemini-helium"),
+            (quota, "FALLBACK_MODELS", ["gemini-4-hydrogen"]), (quota, "DAILY_CAPS", {}), (auditor.asyncio, "sleep", self.slept), (auditor, "_rate_new", mock.AsyncMock()), (auditor, "IN_FLIGHT", set()),
+        ):
+            p = mock.patch.object(what, name, new)
+            p.start()
+            self.addCleanup(p.stop)
+        p = mock.patch.dict(os.environ, {"MERLIN_PRIVATE_WORDS": "Testbank, Demo Broker"})
+        p.start()
+        self.addCleanup(p.stop)
+
+    def add(self, sub_id="e1", days_old=0, rating="result", **given):
+        db.save_submission({"id": sub_id, "source_agent": "CLAUDE", "audit_status": "AUDIT_DEFERRED", "context": {}, **given})
+        with db.SessionLocal() as s:
+            s.query(db.SubmissionRow).filter_by(id=sub_id).update({"rating": rating, "rated_by": "gemma", "created_at": datetime.now(timezone.utc) - timedelta(days=days_old)})
+            s.commit()
+        return db.get_submission(sub_id)
+
+    async def told(self, event):
+        self.events.append(event)
+
+    def audit(self, item, **kw):
+        return run(auditor.audit_stored(item, self.told, **kw))
+
+
+class WhichKey(Base):
+    def test_drone_work_goes_to_the_paid_key_only(self):
+        self.paid.script = [GOOD_REPLY]
+        rec = self.audit(self.add(**DRONE))
+        self.assertEqual((self.paid.models, self.free.models, self.gemma.models), (["gemini-helium"], [], []))
+        self.assertEqual((rec["audit_status"], rec["audit_model"], rec["audit_route"]), ("VERIFIED", "gemini-helium", "drone"))
+
+    def test_it_never_falls_back_to_the_free_key(self):
+        for script in ([BUSY, BUSY], [SLOW], [FakeAPIError(429, "x", {"retry-after": "900"})], [FakeAPIError(400, "API key not valid")]):
+            quota.budget = auditor.quota.budget = quota.ModelBudget(counts())
+            self.paid.script = list(script)
+            rec = self.audit(self.add(**DRONE))
+            self.assertEqual((rec["audit_status"], self.free.models), ("AUDIT_DEFERRED", []), script)
+
+    def test_without_a_paid_key_drone_work_waits(self):
+        with mock.patch.object(auditor, "paid_client", None), mock.patch.object(auditor, "PAID_PROBLEM", "there is no paid Gemini key yet"):
+            rec = self.audit(self.add(**DRONE))
+        self.assertEqual((rec["audit_status"], self.free.models, self.paid.models), ("AUDIT_DEFERRED", [], []))
+        self.assertIn("there is no paid Gemini key yet", rec["executive_summary"])
+
+    def test_the_words_are_enough_whatever_the_topic_says(self):
+        for topic, words in (("SOFTWARE", "Fluent mesh script"), ("BUSINESS", "Price of the propellers"), ("SOFTWARE", "web page about the bracket"), ("GENERAL", "it carries 2 kg"), ("GENERAL", "notes for the UAV"), ("RESEARCH", "L/D rose")):
+            self.assertEqual(routing.by_code(topic, words), "drone", words)
+        for words in ("Drag and drop for the menu", "New hoodie prices", "Hover colour of the button"):
+            self.assertEqual(routing.by_code("BUSINESS", words), "", words)
+
+    def test_in_doubt_it_is_drone_work(self):
+        for said in ('{"kinds": ["SHOP", "MACHINE"], "own_money": "no"}', '{"kinds": [], "own_money": "no"}', '{"kinds": ["CAR"], "own_money": "no"}', '{"own_money": "no"}', "hm", Exception("no ollama")):
+            self.gemma.script, self.paid.script = [said] * 2, [GOOD_REPLY]
+            self.paid.calls.clear()
+            self.audit(self.add(**SHOP))
+            self.assertEqual((self.free.models, len(self.paid.models)), ([], 1), said)
+
+    def test_the_local_model_alone_cant_open_the_free_key(self):
+        self.paid.script = [GOOD_REPLY]  # it says the entry is harmless, but no word of it shows another subject
+        self.audit(self.add(title="Week 14", summary="20 pieces of 6 each, so 120.", domain="GENERAL"))
+        self.assertEqual((self.free.models, len(self.paid.models)), ([], 1))
+        for words in ("Vendor quote: 6 units", "Claude wrote the article", "Trim is stable now"):
+            self.assertFalse(routing.other(words), words)
+
+    def test_every_part_of_a_long_entry_must_be_clear(self):
+        self.gemma.script, self.paid.script = [OTHER_WORK] * 2 + ['{"kinds": ["MACHINE"], "own_money": "no"}'] * 2, [GOOD_REPLY]
+        self.audit(self.add(**{**SHOP, "summary": SHOP["summary"] + " more" * 2000}))
+        self.assertEqual((self.free.models, len(self.paid.models)), ([], 1))
+        self.assertEqual(routing.pieces("x" * 40_000), [])  # too long to be sure
+        self.assertEqual(routing.by_answers([]), "drone")
+
+    def test_a_picture_nobody_described_counts_as_drone_work_and_stays_here(self):
+        item = {**self.add(**SHOP), "images": [{"filename": "a.png", "url": "/uploads/a.png"}]}
+        self.gemma.script, self.paid.script = [Exception("no ollama")], [GOOD_REPLY]
+        with mock.patch.object(auditor, "path_for", return_value=__file__):
+            rec = self.audit(item)
+        self.assertEqual((self.free.models, len(self.paid.models)), ([], 1))
+        self.assertNotIn("image_url", str(self.paid.calls))
+        self.assertIn("could not describe", rec["triage_warning"])
+
+    def test_other_work_goes_to_the_free_key_helium_then_hydrogen(self):
+        self.free.script = [FakeAPIError(429, "x", {"retry-after": "900"}), GOOD_REPLY]
+        rec = self.audit(self.add(**SHOP))
+        self.assertEqual((self.free.models, self.paid.models), (["gemini-helium", "gemini-4-hydrogen"], []))
+        self.assertEqual((rec["audit_model"], rec["audit_route"], rec["audit_cost_usd"]), ("gemini-4-hydrogen", "general", 0))
+
+    def test_finances_go_nowhere(self):
+        for words in ("Net worth rose", "Testbank export", "demo broker trades", "Credit card statement for May"):
+            rec = self.audit(self.add(**{**DRONE, "summary": words}))
+            self.assertEqual((rec["audit_status"], rec["audit_route"]), ("AUDIT_SKIPPED", "private"), words)
+        self.gemma.script = ['{"kinds": ["LIFE"], "own_money": "yes"}'] * 2
+        self.assertEqual(self.audit(self.add(**SHOP))["audit_route"], "private")
+        self.assertEqual((self.free.calls, self.paid.calls), ([], []))
+
+    def test_the_words_of_the_files_count_too(self):
+        item = self.add(**{**SHOP, "context": {"text_excerpts": [{"file": "a.txt", "text": "the airfoil"}]}})
+        self.assertEqual(item["audit_route"], "drone")
+
+    def test_neon_only_when_asked_and_never_swapped(self):
+        self.paid.script = [BUSY, BUSY]
+        rec = self.audit(self.add(**DRONE), best=True, approved=1_000_000)
+        self.assertEqual((self.paid.models, rec["audit_status"]), (["gemini-4-neon"] * 2, "AUDIT_DEFERRED"))
+
+    def test_an_earlier_audit_survives_one_that_is_put_off(self):
+        self.paid.script = [GOOD_REPLY, SLOW]
+        item = self.add(**DRONE)
+        self.audit(item)
+        rec = self.audit(item)
+        self.assertEqual((rec["audit_status"], rec["audit_model"]), ("VERIFIED", "gemini-helium"))
+        self.assertIn("no answer within", rec["audit_note"])
+
+
+class Money(Base):
+    def spent(self):
+        return spend.spending.spent()
+
+    def test_thinking_is_paid_for(self):
+        self.paid.script = [GOOD_REPLY]
+        rec = self.audit(self.add(**DRONE))  # 2,000 in at $1.50 and 4,000 out at $7.50 a million
+        self.assertEqual((self.spent(), rec["audit_cost_usd"]), (33_000, 0.033))
+
+    def test_one_retry_and_it_is_counted(self):
+        self.paid.script = [BUSY, GOOD_REPLY]
+        self.audit(self.add(**DRONE))
+        self.assertEqual((len(self.paid.calls), self.spent(), quota.budget.snapshot(quota.paid_chain())[0]["calls_today"]), (2, 33_000, 2))
+        self.paid.script = [BUSY, BUSY, GOOD_REPLY]
+        self.audit(self.add("e2", **DRONE))
+        self.assertEqual((len(self.paid.calls), self.spent()), (4, 33_000))  # never a third time, and what Google refused costs nothing
+
+    def test_a_request_without_an_answer_counts_in_full_and_is_not_sent_again(self):
+        self.paid.script = [SLOW]
+        self.audit(self.add(**DRONE))
+        self.assertEqual(len(self.paid.calls), 1)
+        self.assertGreater(self.spent(), auditor.LONGEST_ANSWER * 7.5)
+
+    def fill(self, micros):
+        row = spend.spending.reserve("x", "gemini-helium", micros)
+        spend.spending.keep(row)
+
+    def test_it_stops_at_four_fifty_and_says_so(self):
+        self.fill(4_480_000)
+        self.paid.script = [GOOD_REPLY]
+        self.audit(self.add(**DRONE))
+        self.assertEqual((self.spent(), [e["stage"] for e in self.events if e["stage"] == "SPEND_STOPPED"]), (4_513_000, ["SPEND_STOPPED"]))
+        rec = self.audit(self.add("e2", **DRONE))
+        self.assertEqual((len(self.paid.calls), rec["audit_status"], self.free.calls), (1, "AUDIT_DEFERRED", []))
+        self.assertIn("I've stopped them", rec["executive_summary"])
+
+    def test_five_dollars_are_never_passed(self):
+        self.fill(4_400_000)
+        spend.spending.reserve("y", "gemini-helium", 90_000)
+        with self.assertRaises(spend.Stopped):
+            spend.spending.reserve("z", "gemini-helium", 511_000)
+        self.fill(510_000)
+        self.assertEqual(self.spent(), spend.CAP)
+
+    def test_a_new_month_starts_at_nothing(self):
+        self.fill(4_600_000)
+        with mock.patch.object(spend, "month", return_value="2099-01"):
+            self.assertEqual(self.spent(), 0)
+        self.assertEqual(spend.month(datetime(2027, 1, 1, 7, tzinfo=timezone.utc)), "2026-12")  # still December in California
+
+    def test_nothing_is_sent_when_the_count_is_unreachable(self):
+        with mock.patch.object(spend.spending, "_do", side_effect=spend.Stopped("could not be read")):
+            rec = self.audit(self.add(**DRONE))
+        self.assertEqual((self.paid.calls, rec["audit_status"]), ([], "AUDIT_DEFERRED"))
+
+    def test_over_25_cents_it_asks_first(self):
+        item = self.add(**DRONE)
+        rec = self.audit(item, best=True)
+        self.assertEqual((self.paid.calls, self.spent()), ([], 0))
+        self.assertGreater(rec["audit_ask_usd"], 0.25)
+        self.assertTrue(rec["audit_ask_neon"])
+        self.paid.script = [GOOD_REPLY]
+        rec = self.audit(item, best=True, approved=round(rec["audit_ask_usd"] * 1e6))
+        self.assertEqual((self.paid.models, rec["audit_status"], rec["audit_ask_usd"]), (["gemini-4-neon"], "VERIFIED", 0))
+        self.assertEqual(rec["audit_cost_usd"], 0.066)
+
+    def test_an_ordinary_audit_on_helium_doesnt_ask(self):
+        self.assertLess(spend.most("gemini-helium", "word 123 " * 2500, 4, auditor.LONGEST_ANSWER), spend.ASK)
+
+    def test_a_model_without_a_known_price_is_never_used(self):
+        with self.assertRaises(spend.Stopped):
+            spend.price("gemini-new", 1, 1)
+
+
+class ByItself(Base):
+    def once(self):
+        return run(auditor.auto_audit_once(self.told))
+
+    def state(self, sub_id="e1"):
+        return db.get_submission(sub_id)["auto_state"]
+
+    def test_only_new_results(self):
+        self.add("result", auto_state="waiting", **SHOP)
+        self.add("older", **SHOP)  # from before auto-audit was on
+        self.add("ancient", days_old=9, auto_state="waiting", **SHOP)
+        self.add("noise", rating="noise", auto_state="waiting", **SHOP)
+        self.add("needs", rating="needs_you", auto_state="waiting", **SHOP)
+        self.add("unrated", rating="", auto_state="waiting", **SHOP)
+        self.add("test", is_test=True, auto_state="waiting", **SHOP)
+        self.add("copy", archived=True, auto_state="waiting", **SHOP)
+        self.add("skipped", auto_state="waiting", **{**SHOP, "audit_status": "AUDIT_SKIPPED"})
+        self.free.script = [GOOD_REPLY] * 9
+        self.assertEqual((self.once(), len(self.free.calls)), (1, 1))
+        self.assertEqual((self.state("result"), self.once()), ("done", 0))
+
+    def test_put_off_gets_one_more_try_after_the_reset(self):
+        self.add(auto_state="waiting", **DRONE)
+        self.paid.script = [SLOW, SLOW, GOOD_REPLY]
+        self.assertEqual((self.once(), self.state(), self.once()), (1, "retry", 0))  # not before the reset
+        later = quota.next_daily_reset() + timedelta(minutes=6)
+        quota.budget._cooldown_until.clear()
+        self.assertEqual([r["id"] for r in db.list_auto(later)], ["e1"])
+        with mock.patch.object(auditor, "list_auto", side_effect=lambda now: db.list_auto(later)):
+            self.assertEqual((self.once(), self.state(), self.once()), (1, "done", 0))
+        self.assertEqual(len(self.paid.calls), 2)
+
+    def test_one_that_needs_an_ok_waits_for_the_owner(self):
+        self.add(auto_state="waiting", **DRONE)
+        with mock.patch.object(spend, "ASK", 1000):
+            self.assertEqual(self.once(), 1)
+        self.assertEqual((self.state(), self.paid.calls), ("done", []))
+        self.assertGreater(db.get_submission("e1")["audit_ask_usd"], 0)
+
+    def test_the_loop_ends_at_once_while_it_is_off(self):
+        with mock.patch.object(quota, "AUTO_AUDIT_ENABLED", False):
+            run(auditor.auto_audit_loop())
+        self.slept.assert_not_called()
+
+
+class Confirmed(unittest.TestCase):
+    ENTRY = "Cl 0.82 and Cd 0.045, so L/D is 18.2. The span is 1,400 mm. Drag fell by 12%."
+
+    def judge(self, said, files="", reported=()):
+        return checks.judge(said, self.ENTRY + files, files, list(reported))
+
+    def status(self, said, files="", reported=(), notice=False, opinion="VERIFIED"):
+        return checks.verdict([], self.judge(said, files, reported), opinion, notice)
+
+    def test_code_does_the_sum(self):
+        right = {"checks": [{"what": "L/D", "formula": "0.82 / 0.045", "reported": 18.2}], "claims": [{"claim": "L/D is 18.2", "confirmed_by": "calculation", "check": 0}]}
+        self.assertEqual(self.status(right), "VERIFIED")
+        self.assertIn("PASS  L/D", self.judge(right)["log"])
+        wrong = {"checks": [{"what": "L/D", "formula": "0.82 * 0.045", "reported": 18.2}]}
+        self.assertEqual(self.status(wrong), "DISCREPANCY_FOUND")
+
+    def test_the_models_word_is_not_enough(self):
+        for claim in ({"claim": "It flies well", "confirmed_by": "nothing"}, {"claim": "x", "confirmed_by": "calculation", "check": 7}, {"claim": "x", "confirmed_by": "file", "quote": "made up quote"}):
+            said = {"claims": [claim]}
+            self.assertEqual((self.status(said), len(self.judge(said)["open"])), ("UNVERIFIED", 1), claim)
+        self.assertEqual(self.status({}), "UNVERIFIED")
+
+    def test_a_number_from_nowhere_confirms_nothing(self):
+        j = self.judge({"checks": [{"what": "L/D", "formula": "777 / 42.7", "reported": 18.2}, {"what": "Range", "formula": "0.82 / 0.045", "reported": 99}]})
+        self.assertEqual((len(j["open"]), j["confirmed"], j["wrong"]), (2, [], []))
+
+    def test_a_quote_from_a_file_does(self):
+        said = {"claims": [{"claim": "Span is 1400", "confirmed_by": "file", "quote": "span: 1400 mm"}]}
+        self.assertEqual(self.status(said, files=" Span: 1400 mm, "), "VERIFIED")
+        self.assertEqual(self.status(said, files=" Span: 1400 mm, ", notice=True), "UNVERIFIED")
+
+    def test_a_figure_the_model_passed_over_stays_open(self):
+        ok = {"claims": [{"claim": "Span", "confirmed_by": "file", "quote": "span: 1400 mm"}]}
+        self.assertEqual(self.judge(ok, " Span: 1400 mm, ", [{"label": "Drag", "value": 12, "unit": "%"}])["open"], ["Drag: 12 %"])
+
+    def test_only_plain_sums(self):
+        for bad in ("__import__('os').system('x')", "().__class__", "9**9**9", "1/0", "'a'*9", "[1][0]", "x", "2 ** 400", "0.82 if 1 else 2"):
+            with self.assertRaises(checks.Unclear, msg=bad):
+                checks.work_out(bad, {9.0, 400.0, 0.82})
+        self.assertAlmostEqual(checks.work_out("sqrt(1400 / pi) * (1 - 0.12)", {1400.0, 12.0}), 18.577, 2)
+
+    def test_charts_figures_and_summary_keep_to_the_entry(self):
+        had = checks.numbers(self.ENTRY)
+        self.assertIsNone(checks.honest_chart({"data": [{"y": [18.2, 55.5]}]}, had))
+        self.assertIsNotNone(checks.honest_chart({"data": [{"y": [18.2, 1400]}]}, had))
+        self.assertEqual([m["label"] for m in checks.only_known([{"label": "a", "value": 18.2}, {"label": "b", "value": 55.5}], had)], ["a"])
+        self.assertEqual(checks.stray("L/D is 18.2, about 1,402 mm and 55.5 more", had), ["55.5"])
+
+    def test_the_comparison_with_the_baseline_is_made_here(self):
+        rows = checks.compared([{"label": "L/D", "value": 18.2, "unit": ""}], [{"role": "baseline", "title": "R8", "metrics": [{"label": "l/d", "value": 14}]}])
+        self.assertEqual(rows, ["L/D: 18.2, was 14 (+30.0%) in the baseline, R8."])
+
+
+class Button(Base):
+    def press(self, origin="http://localhost:3000", **given):
+        started = mock.AsyncMock()
+        with mock.patch.object(auditor, "audit_stored", started), mock.patch.object(main, "get_submission", side_effect=db.get_submission), mock.patch.object(main, "ALLOWED_ORIGINS", {"http://localhost:3000"}):
+            try:
+                return run(main.api_run_audit("e1", SimpleNamespace(headers={"origin": origin} if origin else {}), main.AuditRequest(**given))), started
+            except HTTPException as exc:
+                return exc.status_code, started
+
+    def test_neon_and_an_ok_only_from_our_own_pages(self):
+        self.add(**DRONE)
+        for given in ({"neon": True}, {"approve_usd": 0.4}):
+            self.assertEqual(self.press(origin=None, **given)[0], 403)
+        self.assertEqual(self.press(neon=True, approve_usd=0.4)[1].call_args.kwargs, {"best": True, "approved": 400_000})
+
+    def test_neon_isnt_for_other_work_and_finances_never_start(self):
+        self.add(**SHOP)
+        self.assertEqual(self.press(neon=True)[0], 409)
+        self.add(**{**DRONE, "summary": "my portfolio"})
+        self.assertEqual(self.press()[0], 409)
+
+    def test_status_shows_money_and_what_is_left_and_no_key(self):
+        spend.spending.keep(spend.spending.reserve("x", "gemini-helium", 1_200_000))
+        s = run(main.api_audit_status())
+        self.assertEqual((s["paid"]["spent_usd"], s["paid"]["cap_usd"], s["paid"]["stopped"], s["left_today"]), (1.2, 5.0, False, {"free": 40, "paid": 20}))
+        spend.spending.keep(spend.spending.reserve("x", "gemini-helium", 3_400_000))
+        s = run(main.api_audit_status())
+        self.assertEqual((s["paid"]["stopped"], s["left_today"]["paid"], self.press.__self__.add(**DRONE)["audit_route"]), (True, 0, "drone"))
+        self.assertEqual(self.press()[0], 409)
+
+    def test_a_light_check_is_marked_until_a_better_one_is_done(self):
+        item = self.add(**{**DRONE, "audit_status": "VERIFIED", "executive_summary": "ok", "audit_model": "gemini-3.1-flash-lite"})
+        self.assertTrue(item["audit_light"])
+        self.paid.script = [GOOD_REPLY]
+        self.assertFalse(self.audit(item)["audit_light"])
+
+
+class Keys(unittest.TestCase):
+    def test_no_key_reaches_a_message(self):
+        with mock.patch.dict(os.environ, {"GEMINI_PAID_API_KEY": "zz-secret-123", "GEMINI_API_KEY": "yy-other-456"}):
+            said = quota.hide_keys("bad key zz-secret-123, yy-other-456, AIzaSyAbc-1_d and AQ.Ab8-x_y.")
+        self.assertEqual(said, "bad key [key], [key], [key] and [key].")
+
+    def test_the_settings_template_has_none(self):
+        path = os.path.join(os.path.dirname(__file__), "..", "..", ".env.example")
+        if os.path.exists(path):
+            with open(path, encoding="utf8") as f:
+                rows = [r.strip() for r in f if r.startswith(("GEMINI_API_KEY", "GEMINI_PAID_API_KEY", "MERLIN_PRIVATE_WORDS"))]
+            self.assertEqual(rows, ["GEMINI_API_KEY=", "GEMINI_PAID_API_KEY=", "MERLIN_PRIVATE_WORDS="])
+
+
+if __name__ == "__main__":
+    unittest.main()

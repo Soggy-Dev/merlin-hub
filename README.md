@@ -1,6 +1,6 @@
 # M.E.R.L.I.N. — Multi-agent Executive Reasoning, Logistics & Intelligence Network
 
-A locally hosted, open-source (**$0/month**) executive auditing, trend-tracking, and intelligence platform built around a collaborative frontier-model environment where independent AI models analyze problems, submit finished work, and have their numbers mathematically audited and cross-checked before decisions reach you.
+A locally hosted, open-source (**free, with an optional paid key capped at $5 a month**) executive auditing, trend-tracking, and intelligence platform built around a collaborative frontier-model environment where independent AI models analyze problems, submit finished work, and have their numbers mathematically audited and cross-checked before decisions reach you.
 
 ---
 
@@ -13,8 +13,8 @@ A locally hosted, open-source (**$0/month**) executive auditing, trend-tracking,
   Local inbox/ Folder Watcher ──────┘        ▼
                                      1. Unpack ZIPs & parse CSVs (Pandas)
                                      2. Local Vision Triage (Ollama Gemma 4 on GPU — $0)
-                                     3. M.E.R.L.I.N. Executive Auditor (Gemini Free Tier — $0)
-                                        • Re-runs math in Python sandbox
+                                     3. M.E.R.L.I.N. Executive Auditor (Gemini)
+                                        • Recalculates every number in code
                                         • Cross-checks the agents' consensus & conflicts
                                         • Tracks multi-run trends in PostgreSQL
                                         • Renders interactive Plotly.js charts
@@ -29,7 +29,7 @@ A locally hosted, open-source (**$0/month**) executive auditing, trend-tracking,
    ```powershell
    powershell -ExecutionPolicy Bypass -File .\setup_windows.ps1
    ```
-3. *(Optional)* Paste your free **Gemini API key** from [aistudio.google.com](https://aistudio.google.com) into `.env` (or leave blank to run 100% locally on Ollama Gemma 4).
+3. *(Optional)* Paste your free **Gemini API key** from [aistudio.google.com](https://aistudio.google.com) into `.env` (or leave blank to run 100% locally on Ollama Gemma 4). Engineering work needs a second, paid key there: see [Audit gating](#audit-gating-and-quota-handling).
 4. Open **[http://localhost:3000](http://localhost:3000)**.
 
 ---
@@ -74,17 +74,25 @@ MIT Licensed. See [CONTRIBUTING.md](CONTRIBUTING.md) to help expand parsers, con
 - Browsers: only the pages in `MERLIN_ALLOWED_ORIGINS` (default: ports 3000 and 3100 on localhost) may call the API. Every other website is refused, including one that points its own name at 127.0.0.1.
 - Adding an entry needs `X-Merlin-Secret: <MERLIN_INGEST_SECRET>`. The scripts here read it from `.env`; the dashboard asks for it on the first upload and keeps it in that browser. Files dropped in `inbox/` or `handoffs/` need no secret, only access to those folders.
 - Reading, archiving, tagging and auditing from this computer need no secret.
-- If the local model fails during an audit, the entry says so and shows that its topic was picked by keywords.
+- If the local model can't describe an entry's pictures during an audit, the entry says so and the pictures aren't sent.
 - The 3D hall runs from its desktop icon (see below), with `npm run hall` in `frontend/` (http://localhost:3100/hall) or at http://localhost:3000/hall.
 
 ## Audit gating and quota handling
 
-- `MERLIN_AUTO_AUDIT` (default `false`): while off, new submissions are stored as `AUDIT_DEFERRED` and **not audited**. Only the local model sorts them by topic, at no cost. Use **Run audit** on one entry, or set it to `true`.
-- Test/smoke entries (`is_test: true`, or a `[TEST]` / `[SMOKE]` / "smoke test" title) and duplicate re-submissions are stored as `AUDIT_SKIPPED` and never audited automatically. Duplicates are archived.
-- HTTP 429 / `RESOURCE_EXHAUSTED` and provider 5xx outages become `AUDIT_DEFERRED`, never `DISCREPANCY_FOUND`. At most one short Retry-After wait per model, then the next model in `GEMINI_FALLBACK_MODELS` is tried: Gemini Helium first, then Gemini 4 Hydrogen, and nothing after that. Each entry shows which model audited it, and what a model that did not answer said. `MODEL_DAILY_CAPS` stops a model before its daily limit (default: 20 requests for each of the two models). Failed requests and retries count too. The count is kept in the database, so a restart does not reset it, and it starts again at midnight Pacific time, when Google resets its own.
-- Fallback models get text-only prompts; images stay stored as artifacts and are listed by name/URL.
-- Audit context is the active baseline (**Set as baseline**) plus the immediately preceding run, not the full history.
-- `GET /api/audit/status` shows gating and per-model usage. `POST /api/submissions/{id}/audit` runs one audit on demand, within the same caps: it says when a cap is reached and which model is used instead, and starts nothing (HTTP 429) when none is left.
+**Which key an entry goes to** (`backend/routing.py`). Google may use what is sent on a free key to improve its products, so:
+
+| Entry | Key | Models |
+|---|---|---|
+| Engineering, the drone, or anything that can't be told apart from it | paid (`GEMINI_PAID_API_KEY`) | Gemini Helium; Gemini 4 Neon with **Audit with Neon** |
+| Surely something else: it has a clear word of another subject, no engineering word or unit, and the local model sees nothing technical | free (`GEMINI_API_KEY`) | Gemini Helium, then Gemini 4 Hydrogen |
+| Your own finances (words such as "net worth", and the names in `MERLIN_PRIVATE_WORDS`) | none | never audited |
+
+- Neither key stands in for the other. When the models of a key are out, busy or fail, the entry becomes `AUDIT_DEFERRED`; an audit it already had stays. No paid key means drone work waits.
+- **Spending** (`backend/spend.py`): at most $5 a month on the paid key, and no new paid audit from $4.50 on. Before a request goes out, the most it can cost is set aside; then the real tokens are counted, with what the model thought. An audit that could cost more than 25 cents asks first. A request Google refuses is sent once more at most; one without an answer isn't repeated and counts in full. If prices change, change `PRICES` there.
+- **Auto-audit** (`MERLIN_AUTO_AUDIT`, default `false`): audits new entries once they are rated Result. Tests, duplicates, noise, archived entries and everything from before it was switched on are left alone. What is put off gets one more try after the daily reset (midnight Pacific time).
+- **What counts as verified** (`backend/checks.py`): the model gets this one entry and its files, never other entries. It names the calculation behind each number; the hub does the sum with numbers that stand in the entry. Statements need such a sum or a literal quote from a file. Everything else is listed as "Not confirmed", and then the entry isn't Verified. Changes since the baseline and the run before are worked out here too.
+- `MODEL_DAILY_CAPS` stops a model before its daily limit (default: 20 requests each, also on the paid key). Failed requests and retries count, and a restart doesn't reset the count.
+- `GET /api/audit/status` shows the month's cost and what is left today. `POST /api/submissions/{id}/audit` runs one audit; only the hall and the dashboard may choose Neon or approve a cost.
 - Backend tests: `docker compose exec backend python -m unittest discover -s tests -v`
 
 ## Desktop icon (Windows)

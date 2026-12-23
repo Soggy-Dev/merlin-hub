@@ -2,14 +2,14 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { nameIn, type AgentInfo } from "../agents";
-import { startAudit } from "../audit";
+import { auditInfo, dollars, moneyLine, startAudit, type AuditInfo, type AuditWish } from "../audit";
 import { appOf, copy, useReply } from "../reply";
 import { auditedBy } from "../status";
 import { topicName, type Topic } from "../topics";
 import { BOARDS, boardFor, onGreat, slateOn, waits, type BoardId } from "./board";
 import { AskLine, BriefPage, useBriefing } from "./Briefing";
 import Chart from "./Chart";
-import { ago, isHeavy, RATINGS, sizeOf, stepsOf, toneOf, type Entry, type Rating, type Series, type WorkedOut } from "./entry";
+import { ago, canAudit, isHeavy, RATINGS, sizeOf, stepsOf, toneOf, type Entry, type Rating, type Series, type WorkedOut } from "./entry";
 import { chartOf, pretty } from "./figure";
 import { Badge } from "./OrbView";
 import { sketchFigure, sketchSeries } from "./sketch";
@@ -105,9 +105,16 @@ function Simulation({ entry }: { entry: Entry }) {
 const Fold = ({ name, children }: { name: string; children: React.ReactNode }) => <details className={css.fold}><summary>{name}</summary><div>{children}</div></details>;
 const count = (n: number, one: string, many: string) => `${n === 1 ? "one" : n} ${n === 1 ? one : many}`;
 
+/** What the audits cost this month and how many are left today. Read again whenever `after` changes. */
+function AuditMoney({ after }: { after: unknown }) {
+  const [info, setInfo] = useState<AuditInfo | null>(null);
+  useEffect(() => { let gone = false; void auditInfo().then((i) => { if (!gone) setInfo(i); }); return () => { gone = true; }; }, [after]);
+  return info && <small className={css.money} data-stopped={info.paid.stopped}>{moneyLine(info)}</small>;
+}
+
 /** One entry in the order it is needed: what it is, what the owner must do, its numbers. The words it came with are folded away underneath. */
-function EntryPage({ entry, who, still, onAudit, auditing, trouble, reply }: { entry: Entry; who: string; still: boolean; onAudit: (() => void) | null; auditing: boolean; trouble: string; reply: React.ReactNode }) {
-  const v = toneOf(entry), steps = stepsOf(entry), figure = useMemo(() => chartOf(entry), [entry]), nums = entry.metrics.filter((m) => m.label), big = nums.length <= 6 ? nums : [], sure = entry.details?.confidence, cfd = entry.details?.cfd, wrong = entry.discrepancies.length, mine = waits(entry);
+function EntryPage({ entry, who, still, onAudit, auditing, trouble, reply }: { entry: Entry; who: string; still: boolean; onAudit: ((wish?: AuditWish) => void) | null; auditing: boolean; trouble: string; reply: React.ReactNode }) {
+  const v = toneOf(entry), steps = stepsOf(entry), figure = useMemo(() => chartOf(entry), [entry]), nums = entry.metrics.filter((m) => m.label), big = nums.length <= 6 ? nums : [], sure = entry.details?.confidence, open = entry.unconfirmed ?? [], ask = entry.audit_ask_usd ?? 0, neon = entry.audit_route === "drone", cfd = entry.details?.cfd, wrong = entry.discrepancies.length, mine = waits(entry);
   return (
     <>
       <section data-lead><h3>In short</h3><p className={css.short}>{entry.preview || sentence(entry.short_title || entry.title)}</p></section>
@@ -119,10 +126,13 @@ function EntryPage({ entry, who, still, onAudit, auditing, trouble, reply }: { e
       {reply}
       <section>
         <h3>Can you trust it?</h3>
-        <p>{!v.audited ? `Not checked yet, so these are ${who}’s own words and numbers.` : wrong ? `The audit made ${count(wrong, "remark", "remarks")}.` : v.tone === "amber" ? "The audit could not confirm it." : "The audit found nothing wrong."}{cfd && !entry.worked_out?.cfd?.validated && " The simulation has no real test to compare with."}</p>
+        <p>{!v.audited ? `Not checked yet, so these are ${who}’s own words and numbers.` : wrong ? `The audit made ${count(wrong, "remark", "remarks")}.` : entry.audit_light ? "Only a light check so far. It found nothing wrong, but it is no proof." : v.tone === "amber" ? "The audit found nothing wrong, but could not confirm everything." : "The audit recalculated its numbers and confirmed it."}{cfd && !entry.worked_out?.cfd?.validated && " The simulation has no real test to compare with."}</p>
         {entry.source_notice && <p><strong>Unverified source.</strong> {entry.source_notice}</p>}{entry.triage_warning && <p>{entry.triage_warning}</p>}
         {auditedBy(entry).map((line) => <p key={line} className={css.note}>{line}</p>)}
-        {onAudit && <p><button type="button" className={css.main} onClick={onAudit} disabled={auditing}>{auditing ? "Auditing…" : "Run audit"}</button></p>}
+        {open.length > 0 && <><p><strong>Not confirmed:</strong></p><ul>{open.slice(0, 6).map((o, i) => <li key={i}>{sentence(o)}</li>)}</ul>{open.length > 6 && <p className={css.note}>And {open.length - 6} more.</p>}</>}
+        {entry.audit_route === "private" && !v.audited && <p className={css.note}>This is about your own finances, so it never goes to Gemini.</p>}
+        {onAudit && ask > 0 && !auditing && <p role="alert"><strong>This audit could cost up to {dollars(ask)}.</strong> <button type="button" className={css.main} onClick={() => onAudit({ neon: entry.audit_ask_neon, approve_usd: ask })}>Run it anyway</button></p>}
+        {onAudit && <div className={css.audit}><button type="button" className={css.main} onClick={() => onAudit()} disabled={auditing}>{auditing ? "Auditing…" : "Run audit"}</button>{neon && !auditing && <button type="button" onClick={() => onAudit({ neon: true })}>Audit with Neon</button>}<AuditMoney after={auditing} /></div>}
         {trouble && <p role="alert"><strong>{trouble}</strong></p>}
       </section>
       {big.length > 0 && <section><h3>Figures</h3><dl className={css.figures}>{big.map((m, i) => <div key={i}><dd>{typeof m.value === "number" ? amount(m.value, m.unit) : `${m.value} ${m.unit ?? ""}`}</dd><dt>{m.label}</dt></div>)}</dl></section>}
@@ -229,7 +239,7 @@ export default function BoardView({ open, there, records, all, agents, topics, s
         if (!(await (await fetch(`${API_URL}/api/audit/status`)).json()).audits_in_flight.includes(run.id)) {
           const e = (await (await fetch(`${API_URL}/api/submissions/${run.id}`)).json()) as Entry;
           if (gone) return;
-          setRun(toneOf(e).audited ? null : { id: run.id, why: e.executive_summary || "The audit was put off." }); onChanged(); return;
+          setRun(e.audit_ask_usd || (toneOf(e).audited && !e.audit_note) ? null : { id: run.id, why: e.audit_note || e.executive_summary || "The audit was put off." }); onChanged(); return;
         }
       } catch { /* the hub may be restarting; ask again */ }
       if (!gone) timer = setTimeout(ask, 1500);
@@ -237,8 +247,8 @@ export default function BoardView({ open, there, records, all, agents, topics, s
     timer = setTimeout(ask, 1200);
     return () => { gone = true; clearTimeout(timer); };
   }, [run, onChanged]);
-  const audit = async () => {
-    const { started, say } = await startAudit(id!);
+  const audit = async (wish?: AuditWish) => {
+    const { started, say } = await startAudit(id!, wish);
     setRun({ id: id!, why: started ? "" : say }); if (started) setSaid(say);
   };
   const mark = async (body: Partial<Pick<Entry, "is_baseline" | "on_board">>, done: string) => {
@@ -272,8 +282,8 @@ export default function BoardView({ open, there, records, all, agents, topics, s
               <button type="button" onClick={() => onAway(entry, "archive")}>Archive</button></More>
             <button type="button" className={css.burn} onClick={() => onAway(entry, "trash")}>Delete</button><span role="status">{said || trouble}</span>
           </div>) : brief ? <><AskLine onAsk={news.ask} busy={!!news.said?.busy} /><div className={css.does}><button type="button" onClick={() => onOpen({ board: "needs", entry: null })}>What needs you</button></div></>
-          : open.board !== "great" ? <div className={css.does}>{open.board === "needs" && <button type="button" onClick={() => onOpen({ board: "needs", entry: null, brief: true })}>Morning brief</button>}<button type="button" onClick={() => onOpen({ board: "great", entry: null })}>Go to the Great Board</button></div> : null}>
-          {entry ? <EntryPage entry={entry} who={who} still={still} onAudit={!v!.audited || entry.audit_status === "UNVERIFIED" ? audit : null} auditing={running} trouble={run?.id === id ? run?.why ?? "" : ""} reply={app ? <ReplyPart entry={entry} who={who} app={app} mail={mail} /> : null} />
+          : open.board !== "great" ? <div className={css.does}>{open.board === "needs" && <button type="button" onClick={() => onOpen({ board: "needs", entry: null, brief: true })}>Morning brief</button>}<button type="button" onClick={() => onOpen({ board: "great", entry: null })}>Go to the Great Board</button><AuditMoney after={records} /></div> : <div className={css.does}><AuditMoney after={records} /></div>}>
+          {entry ? <EntryPage entry={entry} who={who} still={still} onAudit={canAudit(entry) ? audit : null} auditing={running} trouble={run?.id === id ? run?.why ?? "" : ""} reply={app ? <ReplyPart entry={entry} who={who} app={app} mail={mail} /> : null} />
             : id ? <p className={css.none}>{all ? "This entry is no longer here." : "Can’t reach the hub, so this entry can’t be shown."}</p>
             : brief ? <BriefPage {...news} onEntry={(e) => onOpen({ board: "needs", entry: e, listed: true, brief: true })} />
             : <ListPage board={open.board} records={records} agents={agents} onOpen={(e) => onOpen({ board: open.board, entry: e, listed: true })} />}

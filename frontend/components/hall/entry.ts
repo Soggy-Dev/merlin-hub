@@ -20,6 +20,7 @@ export const sizeOf = (bytes: number) => { const [n, unit] = bytes >= 1024 ** 3 
 export interface Entry {
   rating: Rating | ""; rated_by: string; short_title: string; preview: string; asks: string; why: string; details: Details; worked_out: WorkedOut; on_board: boolean; doubts: { assumption: string; intentional: boolean }[];
   id: string; created_at: string | null; source_agent: string; domain: string; title: string; summary: string; audit_status: string; audit_model?: string; audit_tries?: { model: string; problem: string }[]; executive_summary: string;
+  audit_light?: boolean; audit_route?: "" | "private" | "drone" | "general"; audit_note?: string; audit_ask_usd?: number; audit_ask_neon?: boolean; audit_cost_usd?: number; unconfirmed?: string[];
   metrics: Metric[]; discrepancies: string[]; trends: string[]; next_steps: string[]; python_verification_output: string; plotly_chart: unknown; files: string[];
   large_files?: LargeFile[]; reply?: Reply | null; triage_warning?: string; source_notice?: string; archived: boolean; is_test: boolean; is_baseline: boolean;
 }
@@ -30,14 +31,17 @@ export const verdictOf = (status: string): { say: string; tone: Tone; audited: b
   status === "VERIFIED" ? { say: "Verified", tone: "green", audited: true }
   : status === "DISCREPANCY_FOUND" ? { say: "Discrepancy found", tone: "red", audited: true }
   : status === "MISMATCH_DETECTED" ? { say: "Mismatch found", tone: "red", audited: true }
-  : status === "UNVERIFIED" ? { say: "Could not be verified", tone: "amber", audited: true }
+  : status === "UNVERIFIED" ? { say: "Not confirmed", tone: "amber", audited: true }
   : NOT_YET;
 
 /** The verdict as the owner should read it: a mismatch that may well be meant that way asks for a look, it does not accuse. */
-export function toneOf(e: Pick<Entry, "audit_status" | "doubts">): { say: string; tone: Tone; audited: boolean } {
+export function toneOf(e: Pick<Entry, "audit_status" | "doubts" | "audit_light">): { say: string; tone: Tone; audited: boolean } {
   const v = verdictOf(e.audit_status);
+  if (e.audit_light && v.tone === "green") return { say: "Light check only", tone: "amber", audited: true };
   return v.tone === "red" && e.doubts?.length > 0 && e.doubts.every((d) => d.intentional) ? { say: "Check this", tone: "amber", audited: true } : v;
 }
+/** Can it be audited (again)? What one good audit has settled needs no other, and private finances never go out. */
+export const canAudit = (e: Entry) => e.audit_route !== "private" && (!verdictOf(e.audit_status).audited || e.audit_status === "UNVERIFIED" || !!e.audit_light);
 /** What the owner should do, in the auditor's or the sender's own words; nothing is made up here. */
 export function stepsOf(e: Entry): string[] {
   if (verdictOf(e.audit_status).audited && e.next_steps.length) return e.next_steps;

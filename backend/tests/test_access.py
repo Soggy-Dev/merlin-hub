@@ -12,7 +12,6 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from fastapi.testclient import TestClient  # noqa: E402
 from starlette.websockets import WebSocketDisconnect  # noqa: E402
 
-import auditor  # noqa: E402
 import main  # noqa: E402
 
 SECRET = "test-secret-for-this-file-only"
@@ -88,12 +87,6 @@ class AccessTests(unittest.TestCase):
     def test_no_secret_configured_means_nothing_can_be_added(self):
         with mock.patch.object(main, "INGEST_SECRET", ""):
             self.assertEqual(self.client.post("/api/ingest", data={"title": "t"}).status_code, 503)
-
-    def test_warning_text(self):
-        text = auditor.triage_warning("did not respond", "keywords", 2)
-        self.assertIn("chosen by keywords", text)
-        self.assertIn("2 images were not described", text)
-        self.assertNotIn("keywords", auditor.triage_warning("did not respond", "sender", 0))
 
 
 if __name__ == "__main__":

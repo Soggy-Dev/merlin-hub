@@ -17,7 +17,7 @@ import {
 import MerlinChart from "@/components/MerlinChart";
 import { useAgents } from "@/components/agents";
 import { nextTry } from "@/components/again";
-import { startAudit } from "@/components/audit";
+import { auditInfo as readAuditInfo, dollars, moneyLine, startAudit, type AuditInfo, type AuditWish } from "@/components/audit";
 import ReplyPanel from "@/components/ReplyPanel";
 import type { Reply } from "@/components/reply";
 import { sizeOf, type LargeFile } from "@/components/hall/entry";
@@ -43,6 +43,13 @@ interface Submission {
   audit_status: string;
   audit_model?: string;
   audit_tries?: { model: string; problem: string }[];
+  audit_light?: boolean;
+  audit_route?: string;
+  audit_note?: string;
+  audit_ask_usd?: number;
+  audit_ask_neon?: boolean;
+  audit_cost_usd?: number;
+  unconfirmed?: string[];
   executive_summary: string;
   metrics: { label: string; value: number; unit?: string }[];
   discrepancies: string[];
@@ -63,13 +70,6 @@ interface Submission {
   rated_by: string;
   reply: Reply | null;
   deleted_at: string | null;
-}
-
-interface AuditInfo {
-  auto_audit_enabled: boolean;
-  gemini_configured: boolean;
-  resets_at: string;
-  models: { model: string; calls_today: number; failed_today: number; daily_cap: number | null; cooldown_seconds: number; available: boolean }[];
 }
 
 type TestView = "hide" | "show" | "only";
@@ -170,17 +170,13 @@ export default function MerlinDashboard() {
 
   // Read-only: reports gating and quota state, never starts an audit.
   async function refreshAuditInfo() {
-    try {
-      const res = await fetch(`${API_URL}/api/audit/status`);
-      if (res.ok) setAuditInfo(await res.json());
-    } catch {
-      // Backend still starting up
-    }
+    const info = await readAuditInfo();
+    if (info) setAuditInfo(info); // none while the backend is still starting up
   }
 
-  async function runAudit(id: string) {
+  async function runAudit(id: string, wish?: AuditWish) {
     setLiveStatus(`Manual audit requested for #${id}...`);
-    const { started, say } = await startAudit(id);
+    const { started, say } = await startAudit(id, wish);
     if (!started) setLiveStatus(`No audit for #${id}`);
     if (say) tell(say);
     refreshAuditInfo();
@@ -345,7 +341,7 @@ export default function MerlinDashboard() {
           {auditInfo && (
             <span
               tabIndex={0}
-              data-tip={auditInfo.models.map((m) => `${m.model}: ${m.calls_today}${m.daily_cap === null ? "" : ` of ${m.daily_cap}`} requests today${m.failed_today ? `, ${m.failed_today} failed` : ""}${m.available ? "" : " (unavailable)"}`).join("\n")}
+              data-tip={[moneyLine(auditInfo), ...auditInfo.models.map((m) => `${m.model}${m.paid ? " (paid key)" : ""}: ${m.calls_today}${m.daily_cap === null ? "" : ` of ${m.daily_cap}`} requests today${m.failed_today ? `, ${m.failed_today} failed` : ""}${m.available ? "" : " (unavailable)"}`)].join("\n")}
               className={`px-3 py-1.5 rounded-full border flex items-center gap-1.5 ${
                 auditInfo.auto_audit_enabled ? "border-emerald-500/40 text-emerald-300" : "border-sky-500/40 text-sky-300"
               }`}
@@ -567,7 +563,7 @@ export default function MerlinDashboard() {
                     {item.deleted_at && <span className="inline-block text-[10px] px-2 py-0.5 rounded border border-rose-500/50 text-rose-300">{daysLeft(item.deleted_at)} days left</span>}
                   </div>
                   <div className="flex items-center justify-between text-[11px]">
-                    <span className={statusStyle(item.audit_status).text}>{item.audit_status}</span>
+                    <span className={statusStyle(item.audit_status).text}>{item.audit_light ? "LIGHT CHECK" : statusStyle(item.audit_status).label}</span>
                     <span className="text-slate-400">{RATING_NAMES[item.rating]}{item.reply && `, reply ${item.reply.status === "picked_up" ? "picked up" : "approved"}`}</span>
                   </div>
                 </button>
@@ -615,19 +611,27 @@ export default function MerlinDashboard() {
                   className={`text-xs font-semibold px-3 py-1 rounded-full flex items-center gap-1.5 ${statusStyle(active.audit_status).chip}`}
                 >
                   {active.audit_status === "VERIFIED" ? <CheckCircle2 className="h-3.5 w-3.5" /> : <AlertTriangle className="h-3.5 w-3.5" />}
-                  {active.audit_status}
+                  {active.audit_light ? "LIGHT CHECK ONLY" : statusStyle(active.audit_status).label}
                 </span>
               </div>
 
               <div className="flex flex-wrap gap-2 text-xs">
-                {statusStyle(active.audit_status).needsAudit && !active.archived && !active.deleted_at && (
-                  <button
-                    onClick={() => runAudit(active.id)}
-                    data-tip="Calls the audit LLM for this one entry"
-                    className="px-3 py-1.5 rounded-lg border border-sky-500/50 text-sky-300 hover:bg-sky-500/10"
-                  >
-                    Run audit
-                  </button>
+                {(statusStyle(active.audit_status).needsAudit || active.audit_light) && active.audit_route !== "private" && !active.archived && !active.deleted_at && (
+                  <>
+                    <button onClick={() => runAudit(active.id)} data-tip={auditInfo ? moneyLine(auditInfo) : "Audits this one entry"} className="px-3 py-1.5 rounded-lg border border-sky-500/50 text-sky-300 hover:bg-sky-500/10">
+                      Run audit
+                    </button>
+                    {active.audit_route === "drone" && (
+                      <button onClick={() => runAudit(active.id, { neon: true })} data-tip="The dearer model, for the entries that matter. It asks first when it could cost over 25 cents." className="px-3 py-1.5 rounded-lg border border-slate-700 hover:bg-slate-800">
+                        Audit with Neon
+                      </button>
+                    )}
+                    {!!active.audit_ask_usd && (
+                      <button onClick={() => runAudit(active.id, { neon: active.audit_ask_neon, approve_usd: active.audit_ask_usd })} className="px-3 py-1.5 rounded-lg border border-amber-500/50 text-amber-300 hover:bg-amber-500/10">
+                        It could cost up to {dollars(active.audit_ask_usd)}. Run it anyway
+                      </button>
+                    )}
+                  </>
                 )}
                 <button
                   onClick={() => changeSubmission(active.id, "PATCH", { is_baseline: !active.is_baseline })}
@@ -685,6 +689,12 @@ export default function MerlinDashboard() {
                 {active.triage_warning && <p className="mb-2 text-sm text-amber-300">{active.triage_warning}</p>}
                 <p className="text-sm leading-relaxed text-slate-200 whitespace-pre-wrap">{active.executive_summary}</p>
                 {auditedBy(active).map((line) => <p key={line} className="mt-2 text-xs text-slate-400">{line}</p>)}
+                {!!active.unconfirmed?.length && (
+                  <div className="mt-3 text-sm text-amber-200">
+                    <strong>Not confirmed:</strong>
+                    <ul className="list-disc list-inside space-y-1">{active.unconfirmed.map((o, i) => <li key={i}>{o}</li>)}</ul>
+                  </div>
+                )}
               </div>
 
               {/* Discrepancies & cross-checks */}

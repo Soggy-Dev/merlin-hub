@@ -1,10 +1,12 @@
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 const at = (iso: string) => new Date(iso).toLocaleString(undefined, { weekday: "long", hour: "numeric", minute: "2-digit" });
 
+/** neon: with the dearer model. approve_usd: the owner saw that it can cost this much, and said yes. */
+export interface AuditWish { neon?: boolean; approve_usd?: number }
 /** Asks for one audit. `started` is false when none runs; `say` tells of a daily cap that is reached, or why nothing started. */
-export async function startAudit(id: string): Promise<{ started: boolean; say: string }> {
+export async function startAudit(id: string, wish: AuditWish = {}): Promise<{ started: boolean; say: string }> {
   try {
-    const r = await fetch(`${API_URL}/api/submissions/${id}/audit`, { method: "POST" }), out = await r.json().catch(() => null);
+    const r = await fetch(`${API_URL}/api/submissions/${id}/audit`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(wish) }), out = await r.json().catch(() => null);
     if (r.ok) return { started: true, say: out?.notice ? `${out.notice} The caps start again ${at(out.resets_at)}.` : "" };
     if (r.status === 409 && /already running/.test(out?.detail)) return { started: true, say: "" };
     if (r.status === 429 && out?.detail?.message) return { started: false, say: `The audit didn’t start. ${out.detail.message} You can try again ${at(out.detail.again_at)}.` };
@@ -12,4 +14,19 @@ export async function startAudit(id: string): Promise<{ started: boolean; say: s
   } catch {
     return { started: false, say: "The audit didn’t start: can’t reach the hub." };
   }
+}
+
+/** What /api/audit/status says. */
+export interface AuditInfo {
+  auto_audit_enabled: boolean; gemini_configured: boolean; resets_at: string; audits_in_flight: string[]; left_today: { free: number; paid: number };
+  paid: { ready: boolean; problem: string; spent_usd: number; cap_usd: number; stop_usd: number; stopped: boolean; requests: number };
+  models: { model: string; paid: boolean; calls_today: number; failed_today: number; daily_cap: number | null; cooldown_seconds: number; available: boolean }[];
+}
+export const auditInfo = async (): Promise<AuditInfo | null> => { try { const r = await fetch(`${API_URL}/api/audit/status`); return r.ok ? await r.json() : null; } catch { return null; } };
+export const dollars = (n: number) => (n > 0 && n < 0.995 ? `${(n * 100).toFixed(n < 0.1 ? 1 : 0).replace(/\.0$/, "")} cents` : `$${n.toFixed(2)}`);
+/** This month's money and what is left today, in one or two short sentences. */
+export function moneyLine(i: AuditInfo): string {
+  const free = i.gemini_configured ? `${i.left_today.free} on the free key` : "", spent = `$${i.paid.spent_usd.toFixed(2)} of $${i.paid.cap_usd.toFixed(2)}`;
+  if (!i.paid.ready) return `Audits left today: ${free || "none"}. No paid key yet, so drone work waits.`;
+  return `Audits this month: ${spent}. ${i.paid.stopped ? `The paid ones are stopped until next month. Left today: ${free || "none"}.` : `Left today: ${[`${i.left_today.paid} paid`, free].filter(Boolean).join(", ")}.`}`;
 }

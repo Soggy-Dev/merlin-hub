@@ -11,6 +11,7 @@ from sqlalchemy.orm import declarative_base, sessionmaker
 import agents
 import details
 import rating
+import routing
 import topics
 
 DATABASE_URL = os.getenv("DATABASE_URL", "")
@@ -24,6 +25,10 @@ Base = declarative_base()
 
 # Statuses that mean "no LLM audit has happened for this row" (so it is never used as trend context).
 UNAUDITED_STATUSES = ("AUDIT_DEFERRED", "AUDIT_SKIPPED", "PENDING")
+
+
+# Models that have since been taken out of the audits because they are too light for it. What they checked is marked as a light check.
+LIGHT_MODELS = ("gemini-3.1-flash-lite", "gemma-4-26b", "gemma-4-31b")
 
 
 def noted_model(summary: Optional[str]) -> str:
@@ -47,6 +52,14 @@ class SubmissionRow(Base):
     audit_status = Column(String(32), default="PENDING")  # VERIFIED, MISMATCH_DETECTED, DISCREPANCY_FOUND, PENDING
     audit_model = Column(String(128), nullable=False, default="", server_default="")  # which model did the audit; empty: none yet, or from before this was kept
     audit_tries_json = Column(Text, default="[]")  # the models that were asked and did not answer, each with its error
+    audit_route = Column(String(8), nullable=False, default="", server_default="")  # which key it may go to, see routing.py; empty: not decided yet
+    audit_note = Column(Text, default="")  # why the last try was put off, for an entry that keeps an earlier audit
+    audit_ask_micros = Column(BigInteger, nullable=False, default=0, server_default="0")  # waits for the owner's OK: the most it could cost, in millionths of a dollar
+    audit_ask_best = Column(Boolean, nullable=False, default=False, server_default="false")  # that OK is for an audit with Neon
+    audit_cost_micros = Column(BigInteger, nullable=False, default=0, server_default="0")  # what this audit cost on the paid key
+    unconfirmed_json = Column(Text, default="[]")  # what the audit could not confirm
+    auto_state = Column(String(8), nullable=False, default="", server_default="")  # auto-audit: waiting, retry or done; empty: it never audits this one
+    auto_after = Column(DateTime(timezone=True))  # not before this moment
     executive_summary = Column(Text, default="")
     metrics_json = Column(Text, default="[]")
     discrepancies_json = Column(Text, default="[]")
@@ -75,6 +88,8 @@ class SubmissionRow(Base):
 
     def to_dict(self) -> Dict[str, Any]:
         given = json.loads(self.details_json or "{}")
+        model = self.audit_model or noted_model(self.executive_summary)
+        words = "\n".join(filter(None, [self.title, self.summary, self.local_visual_notes, self.metrics_json, self.files_json, self.details_json, self.context_json]))
         return {
             "details": given,
             "worked_out": details.worked_out(given),
@@ -97,7 +112,15 @@ class SubmissionRow(Base):
             "triage_warning": self.triage_warning or "",
             "source_notice": self.source_notice or "",
             "audit_status": self.audit_status,
-            "audit_model": self.audit_model or noted_model(self.executive_summary),
+            "audit_model": model,
+            "audit_light": model.startswith(LIGHT_MODELS) and self.audit_status not in UNAUDITED_STATUSES,
+            "audit_route": routing.by_code(self.domain, words) or self.audit_route or "",
+            "audit_note": self.audit_note or "",
+            "audit_ask_usd": (self.audit_ask_micros or 0) / 1e6,
+            "audit_ask_neon": bool(self.audit_ask_best),
+            "audit_cost_usd": (self.audit_cost_micros or 0) / 1e6,
+            "unconfirmed": json.loads(self.unconfirmed_json or "[]"),
+            "auto_state": self.auto_state or "",
             "audit_tries": json.loads(self.audit_tries_json or "[]"),
             "executive_summary": self.executive_summary,
             "metrics": json.loads(self.metrics_json or "[]"),
@@ -177,6 +200,22 @@ class ModelCallRow(Base):
     failed = Column(Integer, nullable=False, default=0, server_default="0")  # how many of them failed
 
 
+class AuditSpendRow(Base):
+    """One request on the paid key: first the most it can cost, then what it did cost. See spend.py."""
+
+    __tablename__ = "audit_spend"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    month = Column(String(7), nullable=False, index=True)  # Pacific time, as Google bills
+    at = Column(DateTime(timezone=True), nullable=False)
+    submission_id = Column(String(32), nullable=False, index=True)
+    model = Column(String(128), nullable=False)
+    micros = Column(BigInteger, nullable=False)  # millionths of a dollar
+    tokens_in = Column(Integer)
+    tokens_out = Column(Integer)  # with what it thought
+    state = Column(String(8), nullable=False)  # open, done, refused, or unknown when nobody can say what was billed
+
+
 class ReplyRow(Base):
     """What the owner answers to the sender of an entry. Only approved text is ever stored: a draft stays in the page it is written in."""
 
@@ -244,6 +283,14 @@ def init_db():
             ("doubts_json", "TEXT DEFAULT '[]'"),
             ("audit_model", "VARCHAR(128) NOT NULL DEFAULT ''"),
             ("audit_tries_json", "TEXT DEFAULT '[]'"),
+            ("audit_route", "VARCHAR(8) NOT NULL DEFAULT ''"),
+            ("audit_note", "TEXT DEFAULT ''"),
+            ("audit_ask_micros", "BIGINT NOT NULL DEFAULT 0"),
+            ("audit_ask_best", "BOOLEAN NOT NULL DEFAULT FALSE"),
+            ("audit_cost_micros", "BIGINT NOT NULL DEFAULT 0"),
+            ("unconfirmed_json", "TEXT DEFAULT '[]'"),
+            ("auto_state", "VARCHAR(8) NOT NULL DEFAULT ''"),
+            ("auto_after", "TIMESTAMPTZ"),
         ):
             conn.execute(text(f"ALTER TABLE submissions ADD COLUMN IF NOT EXISTS {column} {kind}"))
         conn.execute(text("ALTER TABLE submissions ADD COLUMN IF NOT EXISTS artifacts_json TEXT DEFAULT '[]'"))
@@ -434,6 +481,12 @@ def save_submission(data: Dict[str, Any]) -> Dict[str, Any]:
         row.triage_warning = data.get("triage_warning", "")
         before, row.audit_status = row.audit_status, data.get("audit_status", "PENDING")
         row.audit_model, row.audit_tries_json = data.get("audit_model", ""), json.dumps(data.get("audit_tries", []))
+        row.audit_route, row.audit_note = data.get("audit_route") or row.audit_route or "", data.get("audit_note", "")
+        row.audit_ask_micros, row.audit_cost_micros = data.get("audit_ask_micros", 0), data.get("audit_cost_micros", 0)
+        row.audit_ask_best = bool(data.get("audit_ask_best"))
+        row.unconfirmed_json = json.dumps(data.get("unconfirmed", []))
+        if "auto_state" in data:  # only when it comes in: later audits don't touch it
+            row.auto_state = data["auto_state"]
         row.executive_summary = data.get("executive_summary", "")
         row.metrics_json = json.dumps(data.get("metrics", []))
         row.discrepancies_json = json.dumps(data.get("discrepancies", []))
@@ -703,23 +756,47 @@ def find_duplicate(content_hash: str, exclude_id: str) -> Optional[Dict[str, Any
         db.close()
 
 
-def list_deferred(limit: int) -> List[Dict[str, Any]]:
-    """Oldest active, non-test submissions still waiting for an audit."""
+def note_audit(sub_id: str, note: str, route: str, ask_micros: int, best: bool) -> Optional[Dict[str, Any]]:
+    """A new audit of an entry that already has one was put off: the earlier one stays, with a line about this try. None when there is none to keep."""
     db = SessionLocal()
     try:
-        rows = (
-            db.query(SubmissionRow)
-            .filter(
-                SubmissionRow.audit_status == "AUDIT_DEFERRED",
-                SubmissionRow.deleted_at.is_(None),
-                SubmissionRow.archived.is_(False),
-                SubmissionRow.is_test.is_(False),
-            )
-            .order_by(SubmissionRow.created_at.asc())
-            .limit(limit)
-            .all()
+        row = db.query(SubmissionRow).filter(SubmissionRow.id == sub_id).with_for_update().first()
+        if not row or row.audit_status in UNAUDITED_STATUSES:
+            return None
+        row.audit_note, row.audit_ask_micros, row.audit_ask_best, row.audit_route = note, ask_micros, bool(ask_micros and best), route or row.audit_route
+        db.commit()
+        db.refresh(row)
+        return row.to_dict()
+    finally:
+        db.close()
+
+
+AUTO_DAYS = 3  # what is older than this is never audited by itself, whatever its state
+
+
+def list_auto(now: datetime, limit: int = 5) -> List[Dict[str, Any]]:
+    """What auto-audit may do now, oldest first: entries that came in while it was on and are rated a result, and those put off until after the daily reset."""
+    db = SessionLocal()
+    try:
+        q = db.query(SubmissionRow).filter(
+            SubmissionRow.audit_status == "AUDIT_DEFERRED",
+            SubmissionRow.rating == "result",
+            SubmissionRow.deleted_at.is_(None),
+            SubmissionRow.archived.is_(False),
+            SubmissionRow.is_test.is_(False),
+            SubmissionRow.created_at > now - timedelta(days=AUTO_DAYS),
+            (SubmissionRow.auto_state == "waiting") | ((SubmissionRow.auto_state == "retry") & (SubmissionRow.auto_after <= now)),
         )
-        return [r.to_dict() for r in rows]
+        return [r.to_dict() for r in q.order_by(SubmissionRow.created_at.asc()).limit(limit).all()]
+    finally:
+        db.close()
+
+
+def set_auto(sub_id: str, state: str, after: Optional[datetime] = None) -> None:
+    db = SessionLocal()
+    try:
+        db.query(SubmissionRow).filter(SubmissionRow.id == sub_id).update({"auto_state": state, "auto_after": after})
+        db.commit()
     finally:
         db.close()
 
