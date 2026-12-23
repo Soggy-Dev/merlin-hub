@@ -45,8 +45,8 @@ class Private:
         cfg["topics"] = self.home.note("topics") or [t.strip() for t in cfg.get("interests", "").split(",") if t.strip()]
         self.prices = stocks.Prices(self.vault, self.keys, ask_prices)
         self.reading, self.told, self.pricing, self.seen = threading.Lock(), "", threading.Lock(), 0.0
-        self.gets = {"settings": self.settings, "money": self.money, "report": self.report, "stocks": self.stocks, "trend": self.trend, "voice": self.how, "place": self.around, "spoken": self.spoken}
-        self.posts = {"key": self.key, "settings": self.change, "connect": self.connect, "read": self.read_now, "category": self.category, "prove": self.prove, "watch": self.watch, "alerts": self.alerts, "voice": self.tune, "words": self.words, "say": self.say, "city": self.city, "topics": self.topics, "spoken": self.was_said, "amounts": self.amounts}
+        self.gets = {"settings": self.settings, "money": self.money, "report": self.report, "marks": self.marks, "stocks": self.stocks, "trend": self.trend, "voice": self.how, "place": self.around, "spoken": self.spoken}
+        self.posts = {"key": self.key, "settings": self.change, "connect": self.connect, "read": self.read_now, "category": self.category, "unmark": self.unmark, "prove": self.prove, "watch": self.watch, "alerts": self.alerts, "voice": self.tune, "words": self.words, "say": self.say, "city": self.city, "topics": self.topics, "spoken": self.was_said, "amounts": self.amounts}
 
     # ---------------------------------------------------------------- settings
 
@@ -137,7 +137,9 @@ class Private:
         try:
             for b in self.banks.values():
                 if b.ready() and (b is self.bank or b.env == "production"):  # practice data isn't kept up to date while the real is shown
-                    if b.refresh(force and b is self.bank, self.set("money_at")) and brain:
+                    read = b.refresh(force and b is self.bank, self.set("money_at"))
+                    sums.income_marks(b.shelf)
+                    if read and brain:
                         try:
                             wording.all_due(b.shelf, brain)
                         except Exception as e:  # without sentences the figures still stand
@@ -171,6 +173,18 @@ class Private:
         if not sums.fix(self.bank.shelf, str(b.get("move")), str(b.get("category") or ""), b.get("always") is not False):
             raise Refusal("That charge or category doesn’t exist any more.")
         return {"said": "Saved. I’ll remember it."}
+
+    def marks(self, q: Dict[str, str]) -> Dict[str, Any]:
+        return sums.marks(self.bank.shelf)
+
+    def unmark(self, b: Dict[str, Any]) -> Dict[str, Any]:
+        move = str(b.get("move") or "")
+        if not move and b.get("all") is not True:
+            raise Refusal("Say which mark to take off.")
+        n = sums.unmark(self.bank.shelf, move)
+        if not n:
+            raise Refusal("There is no such mark any more.")
+        return {"said": "The mark is off." if n == 1 else f"{n} marks are off."}
 
     # ---------------------------------------------------------------- voice
 

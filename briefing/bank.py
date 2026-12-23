@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS accounts (id TEXT PRIMARY KEY, item TEXT, name TEXT, 
 CREATE TABLE IF NOT EXISTS days (account TEXT, day TEXT, current INTEGER, PRIMARY KEY (account, day));
 CREATE TABLE IF NOT EXISTS moves (id TEXT PRIMARY KEY, account TEXT, day TEXT, posted TEXT, name TEXT, merchant TEXT, amount INTEGER, currency TEXT, pending INTEGER, main TEXT, detail TEXT, channel TEXT);
 CREATE TABLE IF NOT EXISTS fixes (key TEXT PRIMARY KEY, category TEXT, at REAL);
+CREATE TABLE IF NOT EXISTS marks (move TEXT PRIMARY KEY, category TEXT, why TEXT, batch TEXT, at REAL);
 CREATE TABLE IF NOT EXISTS debts (account TEXT PRIMARY KEY, kind TEXT, body TEXT, at REAL);
 CREATE TABLE IF NOT EXISTS papers (id TEXT PRIMARY KEY, symbol TEXT, name TEXT, type TEXT, price TEXT, price_day TEXT, currency TEXT, cash INTEGER, contract TEXT);
 CREATE TABLE IF NOT EXISTS held (account TEXT, paper TEXT, shares TEXT, cost INTEGER, price TEXT, price_day TEXT, value INTEGER, PRIMARY KEY (account, paper));
@@ -58,6 +59,14 @@ RETIREMENT = {"roth", "ira", "roth 401k", "401k", "401a", "403b", "457b", "sep i
 def retired(account: Dict[str, Any]) -> bool:
     """Money for later. It counts in net worth, but is kept apart from regular investing."""
     return (account.get("subtype") or "").lower() in RETIREMENT
+
+
+def called(bank: str, name: str) -> str:
+    """An account's name to show. The bank is said once, and "individual" gets its capital; names that already have some, such as IRA, stay as they are."""
+    bank, name = " ".join((bank or "").split()), " ".join((name or "").split())
+    if bank and name.lower().startswith(bank.lower()) and not name[len(bank):len(bank) + 1].isalnum():
+        name = name[len(bank):].strip(" ,:-")
+    return " ".join([bank] * bool(bank) + [w[:1].upper() + w[1:] if w.islower() and w not in ("and", "of", "for", "the") else w for w in name.split()])
 
 
 def merchant_key(name: str) -> str:
@@ -251,10 +260,12 @@ class Banks:
                 before = t.get("pending_transaction_id")
                 if before:  # the charge that was pending is this one now: it goes, and what the owner said about it stays
                     db.execute("INSERT OR IGNORE INTO fixes SELECT ?, category, at FROM fixes WHERE key=?", (f"move:{t['transaction_id']}", f"move:{before}"))
+                    db.execute("INSERT OR IGNORE INTO marks SELECT ?, category, why, batch, at FROM marks WHERE move=?", (t["transaction_id"], before))
                     db.execute("DELETE FROM moves WHERE id=?", (before,))
                 c = t.get("personal_finance_category") or {}
                 db.execute("INSERT OR REPLACE INTO moves VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", (t["transaction_id"], t["account_id"], t.get("authorized_date") or t["date"], t["date"], t.get("name") or "", t.get("merchant_name") or "", cents(t["amount"]), t.get("iso_currency_code") or t.get("unofficial_currency_code") or "", int(bool(t.get("pending"))), c.get("primary") or "OTHER", c.get("detailed") or "", t.get("payment_channel") or ""))
             db.executemany("DELETE FROM moves WHERE id=?", [(g,) for g in gone])
+            db.execute("DELETE FROM marks WHERE move NOT IN (SELECT id FROM moves)")
             db.execute("UPDATE items SET cursor=?, history=? WHERE id=?", (cursor, status, item["id"]))
         item["cursor"] = cursor
 
@@ -331,5 +342,5 @@ class Banks:
             wrong = next((p["error"] for p in parts.values() if p["fails"]), "")
             out.append({"id": i["id"], "bank": i["bank"], "made": i["made"], "repair": i["state"] == "repair", "wrong": say(wrong) if wrong else "", "history": i["history"] == "HISTORICAL_UPDATE_COMPLETE" or parts.get("moves", {}).get("error") == "none",
                         "ok": min((p["ok"] for p in parts.values() if p["ok"]), default=None) if not wrong else max((p["ok"] or 0 for p in parts.values()), default=0) or None,
-                        "accounts": self.shelf.all("SELECT name, mask, type, subtype, at, live, gone FROM accounts WHERE item=?", i["id"])})
+                        "accounts": [{**a, "called": called(i["bank"], a["name"])} for a in self.shelf.all("SELECT name, mask, type, subtype, at, live, gone FROM accounts WHERE item=?", i["id"])]})
         return out

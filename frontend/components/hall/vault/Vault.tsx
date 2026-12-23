@@ -33,7 +33,7 @@ export default function Vault({ onLeave }: { onLeave: () => void }) {
     if (!money) return wait;
     if (tab === "accounts") return settings ? <>{late}<Accounts data={money} settings={settings} onSaid={setSaid} onChanged={read} onSettings={() => setTab("settings")} /></> : wait;
     if (!money.connections.length) return <section className={css.wide}><h3>Nothing connected yet</h3><p>{money.ready ? "Connect a bank to see your money here." : "Start by entering your Plaid keys."} <button type="button" className={css.main} onClick={() => setTab(money.ready ? "accounts" : "settings")}>{money.ready ? "Connect a bank" : "Go to Settings"}</button></p></section>;
-    return <>{late}{tab === "money" ? <Overview data={money} /> : <Reports data={money} onSaid={setSaid} />}</>;
+    return <>{late}{tab === "money" ? <Overview data={money} /> : <Reports data={money} onSaid={setSaid} onChanged={read} />}</>;
   };
   return (
     <Covered.Provider value={covered}>

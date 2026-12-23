@@ -8,7 +8,7 @@ from collections import defaultdict
 from datetime import date, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
-from .bank import merchant_key, retired
+from .bank import called, merchant_key, retired
 
 NAMES = {"FOOD_AND_DRINK": "Food and drink", "GENERAL_MERCHANDISE": "Shopping", "RENT_AND_UTILITIES": "Rent and utilities", "TRANSPORTATION": "Transport", "TRAVEL": "Travel", "ENTERTAINMENT": "Entertainment", "MEDICAL": "Health",
          "PERSONAL_CARE": "Personal care", "GENERAL_SERVICES": "Services", "HOME_IMPROVEMENT": "Home", "GOVERNMENT_AND_NON_PROFIT": "Taxes and giving", "LOAN_PAYMENTS": "Loan payments", "BANK_FEES": "Fees and interest", "OTHER": "Not sorted"}
@@ -24,13 +24,15 @@ def accounts(shelf) -> Dict[str, Dict[str, Any]]:
 
 def sorted_moves(shelf) -> List[Dict[str, Any]]:
     """All transactions, each with its category and what it is: spend, refund, income, in, card (a payment to a card), moved, cash or loan."""
-    mine, fixes = accounts(shelf), {r["key"]: r["category"] for r in shelf.all("SELECT key, category FROM fixes")}
+    mine, fixes, marks = accounts(shelf), {r["key"]: r["category"] for r in shelf.all("SELECT key, category FROM fixes")}, {r["move"]: r for r in shelf.all("SELECT * FROM marks")}
     out = shelf.all("SELECT * FROM moves ORDER BY day DESC, posted DESC, id")
     for t in out:
         t["key"] = merchant_key(t["merchant"] or t["name"])
         a = mine.get(t["account"], {})
         t["where"], t["place"] = a.get("name", "Account"), a.get("type", "")
         t["fixed"] = fixes.get(f"move:{t['id']}") or fixes.get(f"merchant:{t['key']}") or ""
+        m = marks.get(t["id"])
+        t["mark"], t["reason"], t["unmarked"] = (m["category"], m["why"], not m["category"]) if m else ("", "", False)
     _pair(out)
     _meet(out, shelf)
     for t in out:
@@ -79,6 +81,8 @@ def _kind(t: Dict[str, Any]) -> Tuple[str, str]:
         return ("spend", fix) if out else ("income", "INCOME") if fix == "INCOME" else ("refund", fix)
     if "twin" in t:
         return ("card" if "credit" in (t["place"], t["other"]) else "moved"), "TRANSFER"
+    if t.get("mark") == "INCOME" and not out:
+        return "income", "INCOME"
     if t["detail"] == "LOAN_PAYMENTS_CREDIT_CARD_PAYMENT":
         return "card", "TRANSFER"
     if t["place"] in ("credit", "loan") and not out and main in ("LOAN_PAYMENTS", "TRANSFER_IN", "TRANSFER_OUT", "INCOME", "OTHER", "LOAN_DISBURSEMENTS"):
@@ -96,6 +100,63 @@ def _kind(t: Dict[str, Any]) -> Tuple[str, str]:
     if main == "INCOME":
         return "income", "INCOME"
     return ("refund", main) if main in NAMES and main != "OTHER" else ("in", "OTHER")
+
+
+# ---------------------------------------------------------------- deposits the bank only calls a transfer
+
+APP = re.compile(r"\b(cash ?app|square cash|venmo|zelle|pay ?pal|apple cash|google pay|gpay|meta pay|facebook pay|remitly|xoom|western union|moneygram|wise)\b", re.I)
+OWN = re.compile(r"\b(transfer from|online transfer|internal transfer|from (checking|savings)|xfer|refund|return(ed)?|reversal|loan|advance|cash back|cashback|reward)\b", re.I)
+CLEAR = (  # what a deposit says about itself, and what that makes it. Anything else stays as it is and is shown to the owner.
+    ("It says it is pay from an employer.", re.compile(r"\b(payroll|salary|wages|paychecks?|direct dep(osit)?|dir(ect)? dep|reg\.? ?salary)\b", re.I)),
+    ("It is a payout from a sales platform or a card processor.", re.compile(r"\b(shopify|stripe|square inc|etsy|ebay|depop|poshmark|mercari|grailed|stockx|tiktok shop|gumroad|patreon|amazon (seller|payments|mktplace pmts)|bankcard|merchant (services|bankcd|dep(osit)?))\b", re.I)),
+    ("It is interest.", re.compile(r"\binterest (paid|payment|earned|credit)\b|\bintrst\b", re.I)),
+    ("It is a payment from the government.", re.compile(r"\b(irs treas|us treasury|treas 310|ssa treas|tax ref(und)?|vaed treas|unemployment (benefit|insurance|comp))\b", re.I)))
+
+
+def deposit(t: Dict[str, Any]) -> bool:
+    """Money that came into a bank account and is counted neither as income nor as anything else."""
+    return t["place"] == "depository" and t["amount"] < 0 and t["kind"] in ("moved", "in") and "twin" not in t and not t["fixed"]
+
+
+def clear(t: Dict[str, Any]) -> str:
+    """Why a deposit is certainly income, or nothing. A payment app never is: it can be a customer, a friend or the owner's own money."""
+    said = f"{t['name']} {t['merchant']}"
+    if t["currency"] not in ("USD", "") or APP.search(said) or OWN.search(re.sub(r"\btax refund\b", "", said, flags=re.I)):
+        return ""
+    why, says = next(((w, s) for w, s in CLEAR if s.search(said)), ("", None))
+    if says is CLEAR[0][1] and not re.search(r"payroll|salary|wages|paycheck", said, re.I) and not re.search(r"[a-z]{3}", re.sub(r"\b(ach|credit|ppd|ccd|web|des|indn|deposit|bank|electronic|from|mobile)\b", "", says.sub("", said.lower()))):
+        return ""  # a direct deposit that doesn't name who paid
+    return why
+
+
+def income_marks(shelf) -> int:
+    """Marks what is clearly income, apart from what the owner set, so that it can be taken back. One that was taken back isn't marked again."""
+    new = [(t["id"], why) for t in sorted_moves(shelf) if deposit(t) and not t["pending"] and not t["unmarked"] and (why := clear(t))]
+    if new:
+        now = time.time()
+        with shelf.open() as db:
+            db.executemany("INSERT INTO marks VALUES (?,'INCOME',?,?,?)", [(i, why, f"{now:.0f}", now) for i, why in new])
+    return len(new)
+
+
+def unmark(shelf, move: str = "") -> int:
+    """Takes one mark back, or all of them. It is remembered, or the next reading would set it again."""
+    with shelf.open() as db:
+        return db.execute("UPDATE marks SET category='' WHERE category<>''" + (" AND move=?" if move else ""), (move,) if move else ()).rowcount
+
+
+def marks(shelf, moves: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+    """What was marked by rule, and the deposits only the owner can explain, each with the reason."""
+    moves = sorted_moves(shelf) if moves is None else moves
+
+    def why(t):
+        app = APP.search(f"{t['name']} {t['merchant']}")
+        if t["unmarked"]:
+            return "You took my mark off."
+        if app or t["detail"].endswith("FROM_APPS"):
+            return f"It came through {app[0].title() if app else 'a payment app'}. That can be a customer, a friend or your own money."
+        return "Cash put in at a machine. The bank can’t know where it came from." if re.match(r"\W*atm\b", t["name"], re.I) else "The bank names nobody who paid it."
+    return {"marked": [slim(t) for t in moves if t["kind"] == "income" and t["mark"] and not t["fixed"]], "unclear": [{**slim(t), "why": why(t)} for t in moves if deposit(t)]}
 
 
 # ---------------------------------------------------------------- a day, a week, a month
@@ -159,7 +220,7 @@ def report(shelf, kind: str, day: date, today: Optional[date] = None, moves: Opt
 
 
 def slim(t: Dict[str, Any]) -> Dict[str, Any]:
-    return {"id": t["id"], "day": t["day"], "name": t["merchant"] or t["name"], "said": t["name"], "amount": t["amount"], "currency": t["currency"], "pending": bool(t["pending"]), "kind": t["kind"], "category": t["category"], "where": t["where"], "fixed": bool(t["fixed"])}
+    return {"id": t["id"], "day": t["day"], "name": t["merchant"] or t["name"], "said": t["name"], "amount": t["amount"], "currency": t["currency"], "pending": bool(t["pending"]), "kind": t["kind"], "category": t["category"], "where": t["where"], "fixed": bool(t["fixed"]), "marked": t["reason"] if t["mark"] and t["kind"] == "income" and not t["fixed"] else ""}
 
 
 def months(moves: List[Dict[str, Any]], today: date, most: int = 13) -> List[Dict[str, Any]]:
@@ -255,7 +316,7 @@ def bills(shelf, again: List[Dict[str, Any]], today: date, ahead: int = 30) -> L
         due = b.get("next_payment_due_date")
         owed = [round((b.get(k) or 0) * 100) for k in ("minimum_payment_amount", "last_statement_balance", "next_monthly_payment")]
         if b.get("is_overdue") or (due and today.isoformat() <= due <= (today + timedelta(days=ahead)).isoformat()):
-            out.append({"name": f"{a['bank']} {a['name']}", "day": due or "", "amount": owed[2] or owed[0], "statement": owed[1] if d["kind"] == "credit" else 0, "overdue": bool(b.get("is_overdue")), "sure": True})
+            out.append({"name": called(a["bank"], a["name"]), "day": due or "", "amount": owed[2] or owed[0], "statement": owed[1] if d["kind"] == "credit" else 0, "overdue": bool(b.get("is_overdue")), "sure": True})
     for r in again:
         if r["category"] == "LOAN_PAYMENTS" and kinds & {"student", "mortgage"}:
             continue  # the bank already gave the date
@@ -277,7 +338,7 @@ def worth(shelf) -> Dict[str, Any]:
         if retired(a):
             apart.append(a)
         if a["current"] is None or a["currency"] not in ("USD", ""):
-            left.append(f"{a['bank']} {a['name']}")
+            left.append(called(a["bank"], a["name"]))
         elif signed(a) > 0:
             have += a["current"]
             later_ += a["current"] if retired(a) else 0
@@ -332,13 +393,13 @@ def reach(shelf) -> List[Dict[str, Any]]:
     for a in accounts(shelf).values():
         invests = a["type"] in ("investment", "brokerage")
         r = shelf.one(f"SELECT COUNT(*) n, MIN(day) first, MAX(day) last FROM {'trades' if invests else 'moves'} WHERE account=?", a["id"])
-        out.append({"id": a["id"], "name": f"{a['bank']} {a['name']}", "subtype": a["subtype"] or a["type"], "what": "trades and transfers" if invests else "transactions", "count": r["n"], "first": r["first"], "last": r["last"], "empty": a["current"] == 0, "lacks": lacks(shelf, a),
+        out.append({"id": a["id"], "name": called(a["bank"], a["name"]), "subtype": a["subtype"] or a["type"], "what": "trades and transfers" if invests else "transactions", "count": r["n"], "first": r["first"], "last": r["last"], "empty": a["current"] == 0, "lacks": lacks(shelf, a),
                     "balances": (shelf.one("SELECT MIN(day) d FROM days WHERE account=?", a["id"]) or {}).get("d")})
     return out
 
 
 def missing(shelf, env: str, now: Optional[float] = None) -> List[str]:
-    """What the figures lack, in the owner's words."""
+    """What went wrong or is still to come, in the owner's words. What a bank never sends isn't here: it says "Not provided" where the figure would be."""
     now, out = now or time.time(), []
     items = shelf.all("SELECT * FROM items")
     if not items:
@@ -354,24 +415,14 @@ def missing(shelf, env: str, now: Optional[float] = None) -> List[str]:
         for part, name in what.items():
             p = parts.get((i["id"], part))
             if p and p["error"] == "none":
-                if part == "moves":
-                    out.append(f"{i['bank']} doesn’t share transactions.")
-            elif not p or not p["ok"]:
+                continue
+            if not p or not p["ok"]:
                 out.append(f"{i['bank']}: {name} have not been read yet.")
             elif now - p["ok"] > 36 * 3600:
                 out.append(f"{i['bank']}: {name} were last read {round((now - p['ok']) / 86400)} days ago.")
     for a in accounts(shelf).values():
-        name = f"{a['bank']} {a['name']}"
         if a["gone"]:
-            out.append(f"{name} is no longer shared by the bank. Its last balance is still counted.")
-        if lacks(shelf, a):
-            out.append(f"{name}: {lacks(shelf, a)[0].lower()}{lacks(shelf, a)[1:]}")
-        if a["current"] is None:
-            out.append(f"{name}: the bank gave no balance.")
-        elif not a["live"]:
-            out.append(f"{name}: the balance is the bank’s stored one, not a live one.")
-        if a["currency"] not in ("USD", ""):
-            out.append(f"{name} is in {a['currency']} and is left out of the totals.")
+            out.append(f"{called(a['bank'], a['name'])} is no longer shared by the bank. Its last balance is still counted.")
     if env != "production":
         out.insert(0, "This is Plaid’s practice data, not your money.")
     return out
@@ -388,8 +439,8 @@ def overview(shelf, env: str, today: Optional[date] = None) -> Dict[str, Any]:
     debts = {k: {"due": b.get("next_payment_due_date"), "least": whole(b.get("next_monthly_payment") or b.get("minimum_payment_amount")), "statement": whole(b.get("last_statement_balance")), "overdue": bool(b.get("is_overdue"))} for k, b in debts.items()}
     held = accounts(shelf)
     return {"env": env, "today": today.isoformat(), "first": min((t["day"] for t in moves), default=""), "worth": worth(shelf), "by_day": worth_by_day(shelf), "months": months(moves, today),
-            "accounts": [{k: a[k] for k in ("id", "name", "bank", "mask", "type", "subtype", "current", "available", "most", "currency", "at", "live", "gone")} | {"debt": debts.get(i)} for i, a in held.items()],
-            "bills": bills(shelf, again, today), "subscriptions": subs, "subscriptions_monthly": sum(r["monthly"] for r in subs), "missing": missing(shelf, env), "reach": reach(shelf), "choices": [{"id": k, "name": v} for k, v in CHOICES.items()]}
+            "accounts": [{k: a[k] for k in ("id", "name", "bank", "mask", "type", "subtype", "current", "available", "most", "currency", "at", "live", "gone")} | {"called": called(a["bank"], a["name"]), "debt": debts.get(i)} for i, a in held.items()],
+            "unclear": sum(deposit(t) for t in moves), "bills": bills(shelf, again, today), "subscriptions": subs, "subscriptions_monthly": sum(r["monthly"] for r in subs), "missing": missing(shelf, env), "reach": reach(shelf), "choices": [{"id": k, "name": v} for k, v in CHOICES.items()]}
 
 
 def fix(shelf, move: str, category: str, always: bool) -> bool:

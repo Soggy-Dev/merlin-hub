@@ -130,7 +130,7 @@ class Holding(Case):
         coin = next(r for r in h["rows"] if r["name"] == "Demo Coin")
         self.assertEqual([coin[k] for k in ("shares", "cost", "average", "price", "price_at", "value", "today", "gain", "gain_percent", "share")], [None] * 10)
         self.assertEqual((h["total"], h["gain"], h["cost"], h["gain_unknown"], h["today"]), (90000, None, None, 2, None))
-        self.assertIn("Demo Coin: the broker gave no number of shares.", h["notes"])
+        self.assertNotIn("Demo Coin", " ".join(h["notes"]), "a gap is labelled where the figure would be")
         with self.money.open() as db:
             db.execute("UPDATE held SET value=NULL")
         h = stocks.holdings(self.money, self.p)
@@ -148,20 +148,19 @@ class Holding(Case):
         self.assertAlmostEqual(a["share"], 91.6667, 3)
         self.assertAlmostEqual(h["today_percent"], 10)
 
-    def test_the_total_is_checked_and_missing_kinds_are_named(self):
+    def test_only_a_total_that_does_not_fit_is_a_note(self):
         self.paper("AAA", shares="10", cost=None, value=90000)
         with self.money.open() as db:
             db.execute("UPDATE accounts SET current=150000, available=1000")
         h = stocks.holdings(self.money, self.p)
         self.assertFalse(h["checks"][0]["fits"])
         self.assertEqual(h["checks"][0]["gap"], 60000)
-        said = " ".join(h["notes"])
-        self.assertIn("don’t add up", said)
-        self.assertIn("no crypto or options", said)
-        self.assertIn("gave no cost", said)
+        self.assertEqual(len(h["notes"]), 1)
+        self.assertIn("don’t add up", h["notes"][0])
         with self.money.open() as db:
             db.execute("UPDATE accounts SET current=90000")
-        self.assertTrue(stocks.holdings(self.money, self.p)["checks"][0]["fits"])
+        h = stocks.holdings(self.money, self.p)
+        self.assertEqual((h["checks"][0]["fits"], h["notes"]), (True, []))
 
     def test_crypto_and_options_are_listed_with_the_brokers_price(self):
         self.paper("BTC", kind="cryptocurrency", shares="0.01", cost=50000, value=60000, price="60000")

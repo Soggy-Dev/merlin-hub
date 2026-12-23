@@ -19,6 +19,7 @@ except ImportError:
     raise unittest.SkipTest("cryptography is not installed")
 
 from briefing import bank, brain, caller, config, keep, net, proof, server, sums, wording
+from briefing.bank import called
 from briefing.net import BankError
 from briefing.private import Private, Refusal
 from briefing.store import Store
@@ -319,20 +320,26 @@ class Reading(Case):
         self.assertTrue(self.bank.due(item, noon + 18.5 * 3600), "after 06:00 the next day")
         self.assertTrue(self.bank.due(item, noon + 4 * 86400), "after four days off")
 
-    def test_the_stored_balance_is_used_and_said_when_the_live_one_fails(self):
+    def test_the_stored_balance_is_used_and_labelled_when_the_live_one_fails(self):
         self.plaid.wrong["/accounts/balance/get"] = ["INTERNAL_SERVER_ERROR"]
         self.read()
-        self.assertIn("not a live one", " ".join(sums.missing(self.bank.shelf, "production")))
+        self.assertEqual({a["live"] for a in sums.overview(self.bank.shelf, "production")["accounts"]}, {0})
 
-    def test_missing_things_are_named(self):
+    def test_only_what_went_wrong_is_missing(self):
         self.plaid.accounts[0]["balances"].update(current=None, available=None)
         self.plaid.accounts[1]["balances"]["iso_currency_code"] = "EUR"
         self.read()
-        said = " ".join(sums.missing(self.bank.shelf, "production"))
-        self.assertIn("gave no balance", said)
-        self.assertIn("in EUR", said)
         w = sums.worth(self.bank.shelf)
-        self.assertEqual((w["net"], len(w["left_out"])), (0, 2))
+        self.assertEqual((w["net"], len(w["left_out"])), (0, 2), "a balance that never comes is labelled in the sum itself")
+        with self.bank.shelf.open() as db:
+            db.execute("UPDATE items SET history='HISTORICAL_UPDATE_COMPLETE'")
+        self.assertEqual(sums.missing(self.bank.shelf, "production"), [])
+        with self.bank.shelf.open() as db:
+            db.execute("UPDATE parts SET ok=ok-300000 WHERE part='moves'")
+            db.execute("UPDATE accounts SET gone=1 WHERE id='card'")
+        said = " ".join(sums.missing(self.bank.shelf, "production"))
+        self.assertIn("days ago", said)
+        self.assertIn("no longer shared", said)
 
     def test_what_the_bank_never_sends_is_named(self):
         self.read()
@@ -345,7 +352,7 @@ class Reading(Case):
             db.execute("INSERT INTO trades VALUES ('x','coin','p',?,'Sell','-1',-100,'1',0,'sell','sell','USD')", (ago(3),))
         lacks = {r["id"]: r["lacks"] for r in sums.reach(shelf)}
         self.assertEqual((lacks["mm"], lacks["new"], lacks["coin"]), ("Transactions are not provided, only the balance.", "", "Purchases are not provided, only sales."))
-        self.assertIn("transactions are not provided", " ".join(sums.missing(shelf, "production")))
+        self.assertEqual(sums.missing(shelf, "production"), [])
         with shelf.open() as db:
             db.execute("UPDATE items SET history='INITIAL_UPDATE_COMPLETE'")
         self.assertEqual({r["id"]: r["lacks"] for r in sums.reach(shelf)}["mm"], "", "it may still come")
@@ -396,6 +403,61 @@ class Sums(Case):
         self.broker(("inv", "transfer", "transfer", 50000, 2), ("inv", "transfer", "transfer", 60000, 30))
         t = self.month(move("a", 500, day=2, name="TV SHOP"), move("p", -500, day=2, name="PAYROLL", main="INCOME", detail="INCOME_WAGES"), move("b", 600, name="DEMOBROKER GOLD", main="GENERAL_SERVICES"))
         self.assertEqual((t["net_spent"], t["money_in"], t["moved"]), (110000, 50000, 0))
+
+    def deposits(self):
+        self.broker(("inv", "cash", "withdrawal", -30000, 1))
+        into = lambda n, dollars, name, **more: move(n, -dollars, name=name, main="TRANSFER_IN", detail="TRANSFER_IN_DEPOSIT", **more)  # noqa: E731
+        self.plaid.add(into("pay", 900, "ACME WIDGETS DES:PAYROLL ID:0001"), into("dd", 700, "ACME WIDGETS DIRECT DEP"), into("bare", 650, "DIRECT DEPOSIT ACH CREDIT 0001"), into("shop", 210, "SHOPIFY DES:TRANSFER ID:0002"), into("gov", 40, "IRS TREAS 310 TAX REF"), into("int", 1, "INTEREST PAID"),
+                       into("app", 55, "CASH APP*DEMO PERSON"), into("app2", 66, "VENMO CASHOUT PAYROLL"), into("friend", 77, "Zelle payment from DEMO FRIEND"), into("plain", 88, "COUNTER CREDIT 0099"),
+                       into("own", 300, "DEMOBROKER PAYROLL"), into("set", 500, "ACME WIDGETS PAYROLL BONUS"), into("wait", 12, "ACME WIDGETS PAYROLL", pending=True),
+                       move("card", -90, name="PAYROLL CARD PAYMENT", main="TRANSFER_IN", account="card"), move("out", 20, name="PAYROLL FEE", main="TRANSFER_OUT"))
+        self.read()
+        sums.fix(self.bank.shelf, "set", "TRANSFER", False)
+
+    def test_clear_income_is_marked_and_the_rest_is_left_to_the_owner(self):
+        self.deposits()
+        shelf, before = self.bank.shelf, sums.totals(sums.sorted_moves(self.bank.shelf))
+        worth = sums.worth(shelf)
+        self.assertEqual(sums.income_marks(shelf), 5)
+        m, now = sums.marks(shelf), sums.totals(sums.sorted_moves(shelf))
+        self.assertEqual({t["id"] for t in m["marked"]}, {"pay", "dd", "shop", "gov", "int"})
+        self.assertEqual({t["id"] for t in m["unclear"]}, {"bare", "app", "app2", "friend", "plain", "wait"})
+        self.assertTrue(all(t["marked"] for t in m["marked"]) and all(t["why"] and not t["marked"] for t in m["unclear"]))
+        self.assertIn("Cash App", next(t["why"] for t in m["unclear"] if t["id"] == "app"))
+        self.assertEqual((now["income"] - before["income"], before["moved_in"] - now["moved_in"]), (185100, 185100), "what one gains the other loses")
+        self.assertEqual((now["net_spent"], sums.worth(shelf)), (before["net_spent"], worth))
+        self.assertEqual(sums.months(sums.sorted_moves(shelf), TODAY)[-1]["money_in"] if TODAY.day > 1 else now["money_in"], now["money_in"])
+        self.assertEqual((sums.income_marks(shelf), sums.overview(shelf, "sandbox")["unclear"]), (0, 6), "once is enough")
+
+    def test_a_mark_can_be_taken_back_and_the_owner_wins(self):
+        self.deposits()
+        shelf = self.bank.shelf
+        before = sums.totals(sums.sorted_moves(shelf))
+        self.private.read_all()
+        self.assertEqual(len(self.private.marks({})["marked"]), 5, "the rules run with every reading")
+        self.private.unmark({"move": "pay"})
+        self.assertEqual(sums.income_marks(shelf), 0, "one that was taken back stays off")
+        self.assertIn("pay", {t["id"] for t in sums.marks(shelf)["unclear"]})
+        sums.fix(shelf, "shop", "TRANSFER", False)
+        self.assertEqual({t["id"]: t["kind"] for t in sums.sorted_moves(shelf)}["shop"], "moved")
+        sums.fix(shelf, "shop", "", False)
+        with self.assertRaises(Refusal):
+            self.private.unmark({})
+        self.assertEqual(self.private.unmark({"all": True})["said"], "4 marks are off.")
+        self.assertEqual(sums.totals(sums.sorted_moves(shelf)), before)
+        with self.assertRaises(Refusal):
+            self.private.unmark({"all": True})
+
+    def test_a_mark_goes_with_its_deposit(self):
+        self.deposits()
+        sums.income_marks(self.bank.shelf)
+        self.plaid.add(move("pay2", -900, name="ACME WIDGETS PAYROLL", main="TRANSFER_IN", pending_transaction_id="pay"), removed=["pay", "dd"])
+        self.read()
+        self.assertEqual({r["move"] for r in self.bank.shelf.all("SELECT move FROM marks")}, {"pay2", "shop", "gov", "int"})
+
+    def test_an_account_is_called_by_its_bank_once(self):
+        for bank, name, said in (("Demobroker", "Demobroker individual", "Demobroker Individual"), ("Demobroker", "Roth IRA", "Demobroker Roth IRA"), ("First Bank", "ABC checking", "First Bank ABC Checking"), ("First Bank", "First Banking club", "First Bank First Banking Club"), ("First Bank", "FIRST BANK", "First Bank"), ("", "savings", "Savings")):
+            self.assertEqual(called(bank, name), said)
 
     def test_the_roth_is_named_apart_and_counted_in_net_worth(self):
         self.read()

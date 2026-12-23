@@ -3,9 +3,11 @@ import { createContext, useContext } from "react";
 /** Everything private comes from the briefing program on this computer, which answers no page but this one. Nothing of it is stored in the browser. */
 export const HERE = process.env.NEXT_PUBLIC_BRIEFING_URL || "http://127.0.0.1:8787";
 
-export interface Account { id: string; name: string; bank: string; mask: string; type: string; subtype: string; current: number | null; available: number | null; most: number | null; currency: string; at: number; live: number; gone: number; debt: { due?: string | null; least?: number | null; statement?: number | null; overdue?: boolean } | null }
-export interface Connection { id: string; bank: string; made: number; repair: boolean; wrong: string; history: boolean; ok: number | null; accounts: { name: string; mask: string; type: string; subtype: string; at: number; live: number; gone: number }[] }
-export interface Move { id: string; day: string; name: string; said: string; amount: number; currency: string; pending: boolean; kind: string; category: string; where: string; fixed: boolean; why?: string }
+export interface Account { id: string; name: string; bank: string; mask: string; type: string; subtype: string; current: number | null; available: number | null; most: number | null; currency: string; at: number; live: number; gone: number; called?: string; debt: { due?: string | null; least?: number | null; statement?: number | null; overdue?: boolean } | null }
+export interface Connection { id: string; bank: string; made: number; repair: boolean; wrong: string; history: boolean; ok: number | null; accounts: { name: string; mask: string; type: string; subtype: string; at: number; live: number; gone: number; called?: string }[] }
+export interface Move { id: string; day: string; name: string; said: string; amount: number; currency: string; pending: boolean; kind: string; category: string; where: string; fixed: boolean; marked?: string; why?: string }
+/** Deposits marked as income by a fixed rule, and those only the owner can explain. */
+export interface Marks { marked: Move[]; unclear: Move[] }
 export interface Money {
   env: "sandbox" | "production"; today: string; first: string | null; ready: boolean; reading: boolean;
   worth: { have: number; owe: number; net: number; left_out: string[]; retirement?: { name: string; amount: number | null } | null };
@@ -13,7 +15,7 @@ export interface Money {
   months: { month: string; money_in: number; net_spent: number; kept: number; partial: boolean }[]; accounts: Account[]; connections: Connection[];
   bills: { name: string; day: string; amount: number | null; statement?: number; overdue: boolean; sure: boolean }[];
   subscriptions: { name: string; every: string; amount: number; last: string; next: string; bill: boolean; monthly: number; rose: number; category: string }[];
-  subscriptions_monthly: number; missing: string[]; choices: { id: string; name: string }[];
+  subscriptions_monthly: number; missing: string[]; unclear?: number; choices: { id: string; name: string }[];
 }
 export interface Report {
   kind: "day" | "week" | "month"; start: string; end: string; over: boolean; days: number; money_in: number; income: number; other_in: number; net_spent: number; spent: number; refunds: number; fees: number; kept: number; moved: number; moved_in: number; card: number; cash: number; loan: number; pending: number; covers: boolean; words: string;

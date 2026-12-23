@@ -14,7 +14,7 @@ from decimal import Decimal
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo
 
-from .bank import retired
+from .bank import called, retired
 from .net import Reader
 from .vault import Shelf
 
@@ -309,15 +309,9 @@ def holdings(money: Shelf, p: Prices, who: Optional[set] = None) -> Dict[str, An
         value = int((shares * Decimal(str(live["price"])) * 100).to_integral_value()) if live and shares is not None else h["value"]
         cost = None if kind == "cash" else h["cost"]
         today = int((shares * (Decimal(str(live["price"])) - Decimal(str(live["before"]))) * 100).to_integral_value()) if live and live["before"] and shares is not None else None
-        rows.append({"symbol": symbol, "name": h["name"], "kind": kind, "account": f"{a.get('bank', '')} {a.get('name', '')}".strip(), "shares": None if shares is None else str(shares), "cost": cost, "average": float(Decimal(cost) / 100 / shares) if cost is not None and shares and shares > 0 else None,
+        rows.append({"symbol": symbol, "name": h["name"], "kind": kind, "account": called(a.get("bank", ""), a.get("name", "")), "shares": None if shares is None else str(shares), "cost": cost, "average": float(Decimal(cost) / 100 / shares) if cost is not None and shares and shares > 0 else None,
                      "price": price, "price_at": live["at"] if live else None, "price_day": None if live else h["price_day"], "live": bool(live), "value": value, "today": today, "today_percent": (live["price"] / live["before"] - 1) * 100 if live and live["before"] else None,
                      "gain": value - cost if value is not None and cost is not None else None, "gain_percent": (value - cost) / cost * 100 if value is not None and cost else None, "currency": h["currency"]})
-        if shares is None:
-            notes.append(f"{h['name']}: the broker gave no number of shares.")
-        if value is None:
-            notes.append(f"{h['name']}: no value was given, so it is not in the total.")
-        if cost is None and kind != "cash":
-            notes.append(f"{h['name']}: the broker gave no cost, so its gain isn’t known.")
     valued = [r["value"] for r in rows if r["currency"] in ("USD", "") and r["value"] is not None]
     total = sum(valued) if valued or not rows else None
     for r in rows:
@@ -327,18 +321,12 @@ def holdings(money: Shelf, p: Prices, who: Optional[set] = None) -> Dict[str, An
         if a["type"] not in ("investment", "brokerage") or a["gone"] or who is not None and i not in who:
             continue
         said, sum_ = a["current"], by.get(i, None if i in unvalued else 0)
-        name, gap = f"{a['bank']} {a['name']}", None if None in (said, sum_) else said - sum_
+        name, gap = called(a["bank"], a["name"]), None if None in (said, sum_) else said - sum_
         fits = gap is not None and abs(gap) <= max(100, abs(said) // 200)
         checks.append({"account": name, "broker": said, "holdings": sum_, "gap": gap, "fits": fits, "at": a["at"]})
-        if gap is None:
-            notes.append(f"{name}: " + ("the broker gave no total to check against." if said is None else "the broker gave no values, so there is nothing to check its total against."))
-        elif not fits:
+        if gap is not None and not fits:  # what the broker never sends is labelled where it would stand; only a sum that is wrong is a note
             cash = a["available"] is not None and abs(gap - a["available"]) <= max(100, abs(said) // 200)
             notes.append(f"{name}: the holdings I was given don’t add up to the broker’s total. " + ("The difference matches the cash in the account." if cash else "Crypto, options or cash may not be shared."))
-        kinds = {r["kind"] for r in rows if r["account"] == name}
-        absent = [n for n in ("crypto", "options") if n not in kinds]
-        if absent and (a["current"] != 0 or kinds) and not (a["subtype"] == "crypto exchange" and "crypto" in kinds):
-            notes.append(f"{name}: no {' or '.join(absent)} came through. If you have any, look in the broker’s own app.")
     known = [r for r in rows if r["gain"] is not None]
     today = [r for r in rows if r["today"] is not None]
     was = sum(r["value"] - r["today"] for r in today)

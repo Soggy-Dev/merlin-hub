@@ -36,7 +36,7 @@ export function Accounts({ data, settings, onSaid, onChanged, onSettings }: { da
         <p className={css.quiet}>I ask for two years, the most there is. A bank may send less, and none send old balances.</p></section>}
       {data.connections.map((c) => <section key={c.id} className={css.wide}><div className={css.over}><h3>{c.bank}</h3>{c.repair && <button type="button" className={css.main} disabled={!!busy} onClick={() => connect({ item: c.id })}>Repair</button>}{!c.repair && <button type="button" disabled={!!busy} onClick={() => connect({ item: c.id })}>Sign in again or change accounts</button>}</div>
         <p>{c.repair ? "This bank needs you to sign in again. Repairing keeps the connection and its history." : `Read ${when(c.ok)}.`}{c.wrong && !c.repair && ` ${c.wrong}`}{!c.history && " Older transactions are still coming in."}</p>
-        <table><thead><tr><th>Account</th><th>Kind</th><th>Balance read</th></tr></thead><tbody>{c.accounts.map((a, i) => <tr key={i}><th scope="row">{a.name}{a.mask && ` ••${a.mask}`}{!!a.gone && <small>no longer shared by the bank</small>}</th><td>{a.subtype || a.type}</td><td>{when(a.at)}{!a.live && <small>stored balance, not live</small>}</td></tr>)}</tbody></table></section>)}
+        <table><thead><tr><th>Account</th><th>Kind</th><th>Balance read</th></tr></thead><tbody>{c.accounts.map((a, i) => <tr key={i}><th scope="row">{a.called ?? a.name}{a.mask && ` ••${a.mask}`}{!!a.gone && <small>no longer shared by the bank</small>}</th><td>{a.subtype || a.type}</td><td>{when(a.at)}{!a.live && <small>stored balance, not live</small>}</td></tr>)}</tbody></table></section>)}
     </>
   );
 }
