@@ -330,22 +330,54 @@ export const CHALK_FRAG = /* glsl */ `
     vec4 t=texture2D(uTex,vUv); float grain=0.80+0.28*n(vUv*vec2(620.0,436.0)); gl_FragColor=vec4(t.rgb*(1.35+0.3*uHot),t.a*show*grain); }`;
 
 /** A scroll on fire: uBurn runs from whole to gone. */
-export const FIRE_VERT = /* glsl */ `varying vec2 vUv; varying vec3 vP; varying vec3 vN; void main(){ vUv=uv; vP=position; vN=normalize(normalMatrix*normal); gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }`;
-export const FIRE_FRAG = /* glsl */ `uniform float uBurn; uniform float uTime; uniform vec3 uHue; varying vec2 vUv; varying vec3 vP; varying vec3 vN;
-  float h(vec3 p){ return fract(sin(dot(p,vec3(127.1,311.7,74.7)))*43758.5453); }
-  float n(vec3 p){ vec3 i=floor(p),f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix(mix(h(i),h(i+vec3(1,0,0)),f.x),mix(h(i+vec3(0,1,0)),h(i+vec3(1,1,0)),f.x),f.y),mix(mix(h(i+vec3(0,0,1)),h(i+vec3(1,0,1)),f.x),mix(h(i+vec3(0,1,1)),h(i+vec3(1,1,1)),f.x),f.y),f.z); }
-  void main(){ float d=n(vP*16.0)*0.55+n(vP*42.0)*0.25+abs(vP.y)*0.9-(uBurn*1.45-0.12); if(d<0.0) discard;
-    float on=smoothstep(0.0,0.06,uBurn), char_=smoothstep(0.30,0.05,d)*on, ember=smoothstep(0.075,0.0,d)*on; float light=0.42+0.58*max(dot(vN,normalize(vec3(-0.3,0.8,0.5))),0.0);
-    vec3 c=mix(uHue*light,vec3(0.020,0.010,0.006),char_)+vec3(1.0,0.36,0.06)*ember*(1.9+0.6*sin(uTime*21.0+vP.x*40.0)); gl_FragColor=vec4(c,1.0); }`;
-export const BLAZE_VERT = /* glsl */ `varying vec2 vQ; uniform float uSize; void main(){ vQ=position.xy; vec4 mv=modelViewMatrix*vec4(0.0,0.0,0.0,1.0); mv.xy+=position.xy*uSize+vec2(0.0,uSize*0.62); gl_Position=projectionMatrix*mv; }`;
-export const BLAZE_FRAG = /* glsl */ `uniform float uTime; uniform float uPower; varying vec2 vQ;
-  float h(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
-  float n(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x),f.y); }
-  void main(){ vec2 p=vQ; float up=(p.y+1.0)*0.5, t=uTime; float f1=n(vec2(p.x*2.6,p.y*1.9-t*3.1)), f2=n(vec2(p.x*6.0+3.0,p.y*4.2-t*5.4)), f3=n(vec2(p.x*13.0,p.y*8.0-t*8.5));
-    p.x+=((f1-0.5)*0.9+(f2-0.5)*0.35)*up; float wide=0.50*pow(max(1.0-up,0.0),0.62)*(0.55+0.45*smoothstep(0.0,0.22,up)); float body=1.0-smoothstep(wide*0.25,wide,abs(p.x));
-    float holes=f1*0.45+f2*0.35+f3*0.20; float d=body*1.15-smoothstep(0.10,1.0,up)*0.85-(1.0-holes)*(0.35+0.55*up)+0.18; d*=smoothstep(0.0,0.10,up);
-    float a=smoothstep(0.02,0.42,d); vec3 c=mix(vec3(0.95,0.17,0.02),vec3(1.0,0.50,0.10),smoothstep(0.10,0.42,d)); c=mix(c,vec3(1.0,0.84,0.46),smoothstep(0.42,0.85,d));
-    float glow=exp(-dot(vQ+vec2(0.0,0.45),vQ+vec2(0.0,0.45))*3.2)*0.22*smoothstep(1.0,0.5,length(vQ)); gl_FragColor=vec4((c*a*0.95+vec3(1.0,0.38,0.10)*glow)*uPower,1.0); }`;
+/** The burning scroll. All of it burns by one rule, so paper, rods and wax go together: SCORCH says how far the fire still is from a point (below zero: gone). */
+const SCORCH = /* glsl */ `
+  float h3(vec3 p){ return fract(sin(dot(p,vec3(127.1,311.7,74.7)))*43758.5453); }
+  float n3(vec3 p){ vec3 i=floor(p),f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix(mix(h3(i),h3(i+vec3(1,0,0)),f.x),mix(h3(i+vec3(0,1,0)),h3(i+vec3(1,1,0)),f.x),f.y),mix(mix(h3(i+vec3(0,0,1)),h3(i+vec3(1,0,1)),f.x),mix(h3(i+vec3(0,1,1)),h3(i+vec3(1,1,1)),f.x),f.y),f.z); }
+  float slope(vec2 p){ return (p.y+0.275)*1.62+0.30*p.x+0.20*abs(p.x); }
+  float broad(vec2 p){ return n3(vec3(p*11.0,3.0))*0.24; }
+  float scorch(vec2 p){ return slope(p)+broad(p)+n3(vec3(p*38.0,7.0))*0.075+n3(vec3(p*120.0,1.0))*0.022-uBurn*1.30+0.02; }`;
+export const PARCHMENT_VERT = /* glsl */ `uniform float uBurn, uTime, uLong, uKind, uAt; attribute float aGilt; varying vec2 vUv, vP; varying vec3 vN, vV; varying float vGilt, vEnd; ${SCORCH}
+  float lift(vec2 p){ float d=slope(p)+broad(p)-uBurn*1.30+0.02, c=smoothstep(0.30,0.0,d)*smoothstep(0.0,0.05,uBurn); // it bows a little, stirs in the heat, and curls away from the fire
+    return 0.010*cos(p.x*9.0)*(1.0-pow(abs(p.y)*2.0/uLong,4.0))+0.0025*sin(p.y*21.0+uTime*2.2)*sin(p.x*13.0+uTime*1.4)+c*c*(0.055+0.03*n3(vec3(p*17.0,uTime*0.6))); }
+  void main(){ vec3 q=position, n=normal; vGilt=aGilt; vEnd=abs(normal.x); vUv=uv;
+    if(uKind<0.5){ vec2 p=vec2(q.x,q.y*uLong); vUv=vec2(uv.x,0.5+p.y/${(0.47).toFixed(2)}); float e=0.004, z=lift(p); n=normalize(vec3(-(lift(p+vec2(e,0.0))-z)/e,-(lift(p+vec2(0.0,e))-z)/e,1.0)); vP=p; q.z+=z; n.y*=uLong; }
+    else vP=vec2(q.x,uAt+(uKind>2.5?q.y:0.0));
+    vec4 v=modelViewMatrix*vec4(q,1.0); vV=v.xyz; vN=normalize(normalMatrix*n); gl_Position=projectionMatrix*v; }`;
+export const PARCHMENT_FRAG = /* glsl */ `uniform sampler2D uMap; uniform float uBurn, uTime, uKind, uFire; varying vec2 vUv, vP; varying vec3 vN, vV; varying float vGilt, vEnd; ${SCORCH}
+  void main(){ float d=scorch(vP)+(uKind>0.5&&uKind<2.5?0.05*n3(vec3(vUv*vec2(60.0,9.0),2.0)):0.0), on=smoothstep(0.0,0.03,uBurn); if(d<0.0&&on>0.5) discard;
+    vec3 N=normalize(vN); if(!gl_FrontFacing) N=-N; vec3 E=normalize(-vV), K=normalize(vec3(-0.45,0.75,0.65)); float key=max(dot(N,K),0.0), shine=pow(max(dot(N,normalize(K+E)),0.0),42.0); vec3 c; float gloss=0.04;
+    if(uKind<0.5){ c=texture2D(uMap,vUv).rgb; if(!gl_FrontFacing) c=vec3(0.52,0.36,0.17); }
+    else if(uKind<1.5){ c=vec3(0.60,0.43,0.22)*(0.82+0.30*n3(vec3(vP.x*70.0,vUv.x*60.0,1.0))); c*=1.0-0.35*smoothstep(0.155,0.17,abs(vP.x)); if(vEnd>0.8) c*=0.55+0.45*sin(length(vUv-0.5)*110.0); }
+    else if(uKind<2.5){ float grain=n3(vec3(vP.x*26.0,vUv.x*42.0,4.0)); c=mix(vec3(0.115,0.045,0.018)*(0.6+0.9*grain),vec3(0.75,0.47,0.13),vGilt); gloss=mix(0.30,1.3,vGilt); }
+    else if(uKind<3.5){ c=vec3(0.36,0.012,0.012); gloss=0.8; } else { c=vec3(0.30,0.015,0.018)*(0.75+0.25*sin(vP.x*1400.0)); gloss=0.12; }
+    vec3 lit=c*(vec3(0.42,0.38,0.37)+vec3(1.0,0.88,0.70)*key*1.30)+vec3(1.0,0.85,0.6)*shine*gloss;
+    float beat=0.82+0.18*sin(uTime*17.0+vP.x*9.0)*sin(uTime*7.3), near=max(d,0.0); // the paper lets the fire shine through before it reaches it
+    lit+=c*vec3(1.0,0.42,0.10)*(1.5*exp(-near*7.0)+0.25)*uFire*beat;
+    float brown=smoothstep(0.30,0.07,d)*on, black=smoothstep(0.085+0.03*n3(vec3(vP*60.0,5.0)),0.028,d)*on; lit=mix(lit,lit*vec3(0.42,0.22,0.10),brown*0.85); lit=mix(lit,vec3(0.010,0.007,0.006)+0.02*shine,black);
+    float veins=smoothstep(0.10,0.0,abs(n3(vec3(vP*85.0,uTime*0.25))-0.5))*black*smoothstep(0.075,0.0,d), edge=smoothstep(0.016,0.0,d)*on; // embers creep through what has charred
+    lit+=(vec3(1.0,0.24,0.03)*veins*1.1+mix(vec3(1.0,0.30,0.04),vec3(1.0,0.74,0.30),smoothstep(0.009,0.0,d))*edge*2.2)*(0.7+0.3*beat)*max(uFire,0.35); gl_FragColor=vec4(lit,1.0); }`;
+export const EDGE_FIRE_VERT = /* glsl */ `varying vec2 vUv, vP; void main(){ vUv=uv; vP=position.xy; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }`;
+/** Flames that stand on the burning edge, whatever its shape, and a little smoke over them. The colour is added, the smoke covers. */
+export const EDGE_FIRE_FRAG = /* glsl */ `uniform float uBurn, uTime, uFire; varying vec2 vP; ${SCORCH}
+  void main(){ vec2 p=vP+vec2(0.0,0.17); float t=uTime, a=0.0, smoke=0.0; vec3 c=vec3(0.0); if(uFire<0.004) discard;
+    float w1=n3(vec3(p.x*8.0,p.y*7.0-t*1.9,t*0.5)), w2=n3(vec3(p.x*21.0+4.0,p.y*15.0-t*4.3,t*0.9)), w3=n3(vec3(p.x*52.0,p.y*34.0-t*8.0,2.0));
+    float x=p.x+((w1-0.5)*0.055+(w2-0.5)*0.020)*smoothstep(0.0,0.16,p.y+0.30), yF=(uBurn*1.30-0.21-0.30*x-0.20*abs(x))/1.62-0.275; yF+=0.148*(0.5-n3(vec3(x*11.0,yF*11.0,3.0)));
+    float up=p.y-yF, lies=smoothstep(0.235,0.185,yF)*smoothstep(-0.262,-0.225,yF), tall=lies*(0.05+0.30*w1*w1+0.06*w2)*(0.55+0.75*n3(vec3(x*15.0,t*1.6,9.0))), side=smoothstep(0.185,0.150,abs(x)), k=clamp(up/max(tall,0.001),-1.0,2.0);
+    float body=smoothstep(-0.16,0.06,k)*smoothstep(1.0,0.18,k+0.55*(w3-0.5)+0.35*(w2-0.5))*side*lies; float hot=smoothstep(0.62,0.0,k)*body;
+    c=mix(vec3(0.85,0.10,0.01),vec3(1.0,0.42,0.06),smoothstep(0.05,0.55,body)); c=mix(c,vec3(1.0,0.80,0.36),smoothstep(0.35,0.95,hot)); a=body*(0.55+0.55*hot);
+    float haze=exp(-pow(up/0.13,2.0))*exp(-pow(p.x/0.16,2.0))*0.16*lies; smoke=smoothstep(0.35,0.8,n3(vec3(p.x*9.0+w1,p.y*6.0-t*1.1,t*0.3)))*smoothstep(0.02,0.20,up)*smoothstep(0.56,0.22,up)*smoothstep(0.24,0.05,abs(p.x))*0.34;
+    float rim=smoothstep(0.31,0.25,abs(vP.x))*smoothstep(0.49,0.40,abs(vP.y)); gl_FragColor=vec4((c*a*1.05+vec3(1.0,0.36,0.08)*haze+vec3(0.10,0.085,0.075)*smoke)*uFire*rim,smoke*uFire*rim*(1.0-a)); }`;
+/** aMore: when it is born along the burn, its luck, and whether it is ash (1) or an ember (0). */
+export const ASH_VERT = /* glsl */ `uniform float uAge, uSize; attribute vec3 aMore; varying float vLife, vAsh, vSpin; void main(){ float dur=1.9, born=aMore.x*dur, age=uAge-born, s=aMore.y; vAsh=aMore.z; float life=mix(0.55+0.7*s,1.1+0.6*s,vAsh); vLife=age<0.0?-1.0:age/life; vSpin=s*40.0+age*(3.0+5.0*s);
+    vec3 p=position; p.y=(aMore.x*0.98-0.02-0.30*p.x-0.20*abs(p.x))/1.62-0.275; float e=max(age,0.0);
+    p.x+=sin(e*(3.0+3.0*s)+s*30.0)*0.035*e+(s-0.5)*0.10*e; p.y+=mix(e*(0.14+0.24*s),0.05*e-0.16*e*e*(0.5+s),vAsh); p.z+=0.05+0.06*e*sin(s*50.0);
+    vec4 v=modelViewMatrix*vec4(p,1.0); gl_PointSize=(vLife<0.0||vLife>1.0)?0.0:uSize*mix(0.0042,0.0088,vAsh)*(0.6+0.9*s)/-v.z; gl_Position=projectionMatrix*v; }`;
+export const ASH_FRAG = /* glsl */ `uniform float uFire; varying float vLife, vAsh, vSpin; void main(){ if(vLife<0.0||vLife>1.0) discard; vec2 q=gl_PointCoord-0.5; float c=cos(vSpin),s=sin(vSpin); q=mat2(c,-s,s,c)*q;
+    if(vAsh>0.5){ float w=abs(q.x)*1.25+abs(q.y)*(2.4+1.6*sin(vSpin*0.7))+0.10*sin(q.x*31.0); float a=smoothstep(0.50,0.40,w)*(1.0-smoothstep(0.6,1.0,vLife)), glow=smoothstep(0.30,0.48,w)*(1.0-smoothstep(0.0,0.45,vLife)); gl_FragColor=vec4(vec3(0.030,0.026,0.024)*a+vec3(1.0,0.30,0.05)*glow*a*1.4,a*0.9); }
+    else { float r=length(q)*2.0, a=smoothstep(1.0,0.1,r)*(1.0-vLife); gl_FragColor=vec4(mix(vec3(1.0,0.78,0.38),vec3(1.0,0.22,0.03),smoothstep(0.0,0.7,vLife))*a*1.7,0.0); } }`;
+/** The hall steps back while a scroll burns in front of it. */
+export const DIM_FRAG = /* glsl */ `uniform float uDim; varying vec2 vUv; void main(){ float r=length(vUv-0.5)*2.0; gl_FragColor=vec4(0.012,0.007,0.010,uDim*(1.0-0.30*smoothstep(0.15,0.75,r))); }`;
 
 /** The ring of light the drone hovers over. */
 export const PAD_FRAG = /* glsl */ `uniform float uTime; uniform float uPower; varying vec2 vUv;

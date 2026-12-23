@@ -27,7 +27,7 @@ export function articulate(root: THREE.Object3D | undefined): Hand | null {
     }
   });
   root.updateMatrixWorld(true);
-  const fleshy = !!root.userData.thick, give = fleshy ? 0.0105 : 0.0075; // skin and cloth follow a joint more softly than bone
+  const fleshy = !!root.userData.thick, give = fleshy ? 0.0105 : 0.0075, wide = Math.max(0.026, (root.userData.thick ?? 0) + 0.012); // skin and cloth follow a joint more softly than bone
   const skeleton = new THREE.Skeleton(list), meshes: THREE.Mesh[] = [], p = new THREE.Vector3(), d = new THREE.Vector3(), q = new THREE.Vector3(), into = new THREE.Matrix4();
   root.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && FLESH.has((m.material as THREE.Material).name)) meshes.push(m); });
   for (const mesh of meshes) {
@@ -35,7 +35,7 @@ export function articulate(root: THREE.Object3D | undefined): Hand | null {
     into.copy(root.matrixWorld).invert().multiply(mesh.matrixWorld);
     for (let i = 0; i < pos.count; i++) {
       p.fromBufferAttribute(pos, i).applyMatrix4(into);
-      let best = 0.026, a = 0, b = 0, w = 0;
+      let best = wide, a = 0, b = 0, w = 0;
       chains.forEach((c, f) => {
         for (let j = 0; j < c.length - 1; j++) {
           d.copy(c[j + 1]).sub(c[j]); const len = d.length(); d.divideScalar(len);
@@ -45,7 +45,7 @@ export function articulate(root: THREE.Object3D | undefined): Hand | null {
           if (s < r) { a = j ? own - 1 : 0; b = own; w = step((s + r) / (2 * r)); }
           else if (j < c.length - 2 && s > len - r) { a = own; b = own + 1; w = step((s - len + r) / (2 * r)); }
           else { a = own; b = own; w = 1; }
-          if (fleshy && !j && a !== own + 1 && b === own) { if (a === own) a = 0; w *= step((0.026 - far) / 0.008); } // the palm gives way little by little
+          if (fleshy && !j && a !== own + 1 && b === own) { if (a === own) a = 0; w *= step((wide - far) / 0.008); } // the palm gives way little by little
         }
       });
       idx[i * 4] = a; idx[i * 4 + 1] = b; wt[i * 4] = 1 - w; wt[i * 4 + 1] = w;
@@ -56,7 +56,7 @@ export function articulate(root: THREE.Object3D | undefined): Hand | null {
     if (mesh.children.length) for (const c of [...mesh.children]) skin.add(c);
     if (mesh === root) { root.add(skin); skin.position.set(0, 0, 0); skin.quaternion.identity(); skin.scale.set(1, 1, 1); (mesh as THREE.Mesh).geometry = new THREE.BufferGeometry(); } else mesh.removeFromParent();
   }
-  return { root, bones, bend: new Float32Array(chains.length), chains, thick: root.userData.thick ?? 0.0125, grips: new Map(), pole: null, wrap: 0 };
+  return { root, bones, bend: new Float32Array(chains.length), chains, thick: root.userData.grip ?? root.userData.thick ?? 0.0125, grips: new Map(), pole: null, wrap: 0 };
 }
 
 const CURL = [0.75, 1.05, 0.8];

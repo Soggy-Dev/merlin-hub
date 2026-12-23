@@ -38,15 +38,15 @@ test("a gap says so and is no zero", async () => {
   await press("Money"); assert.deepEqual([cells("Demo b"), cells("Demo c"), cells("Demo bill")].flat().filter((c) => !c.startsWith("$50")), [GONE, GONE, GONE, GONE]);
   await press("Stocks"); assert.deepEqual(cells("Demo Coin"), [GONE, GONE, "not availablebroker’s, date not available", GONE, GONE, GONE, GONE]);
   assert.deepEqual(["Today", "Unrealized gain", "Realized gain"].map(tile), [GONE, GONE, GONE]); assert.deepEqual(cells("Buy DEMA").slice(1, 3), [GONE, GONE]);
-  await press("Gains on sales"); assert.deepEqual(cells("1 Demo Coin").slice(-2), [GONE, GONE]);
+  await press("Gains on sales"); assert.deepEqual(cells("1 Demo Coin").slice(-2), ["Not provided", "Not known"]);
 });
 test("the Roth has its own view, and an empty one says so", async () => {
-  data.money.worth.retirement = { name: "Roth IRA", amount: null }; data.money.reach = [{ id: "a", name: "Demo checking", subtype: "checking", what: "transactions", count: 3, first: "2026-08-01", last: TODAY, empty: false, balances: TODAY }, { id: "b", name: "Demo savings", subtype: "savings", what: "transactions", count: 0, first: null, last: null, empty: false, balances: null }];
+  data.money.worth.retirement = { name: "Roth IRA", amount: null }; data.money.reach = [{ id: "a", name: "Demo checking", subtype: "checking", what: "transactions", count: 3, first: "2026-08-01", last: TODAY, empty: false, balances: TODAY }, { id: "b", name: "Demo savings", subtype: "savings", what: "transactions", count: 0, first: null, last: null, empty: false, balances: null, lacks: "Transactions are not provided, only the balance." }];
   const parts = [{ id: "regular", name: "Regular investing" }, { id: "retirement", name: "Roth IRA" }]; Object.assign(data.stocks, { part: "regular", parts });
   await open(); assert.match(clean(await press("Money"), "Money") ?? box.textContent, /Roth IRAnot available/);
   await press("Stocks"); assert.match(box.textContent, /Demo Aero/);
   data.stocks = { ...data.stocks, part: "retirement", rows: [], total: 0, checks: [], notes: [], trades: [], trades_from: "" }; const text = await press("Roth IRA"); clean(text, "Roth"); assert.match(text, /Nothing is held in Roth IRA yet/); assert.doesNotMatch(text, /Demo Aero/);
-  const far = await press("Accounts"); clean(far, "Accounts"); assert.match(far, /Aug 1, 2026/); assert.match(far, /No transactions were sent/);
+  const far = await press("Accounts"); clean(far, "Accounts"); assert.match(far, /Aug 1, 2026/); assert.match(far, /Not providedTransactions are not provided, only the balance/);
 });
 test("the chart comes when a second day is known", async () => {
   await open(); await press("Money"); assert.equal(box.querySelectorAll('svg[aria-label^="Net worth"]').length, 0);

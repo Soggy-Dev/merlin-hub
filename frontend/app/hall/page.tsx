@@ -138,19 +138,20 @@ export default function HallPage() {
   const pointed = dot && inside ? all?.find((e) => e.id === dot) : undefined;
   const onEntry = useSteady((id: string) => { const e = all?.find((x) => x.id === id); if (e) show({ board: boardFor(e), entry: id }); });
   // Archived or deleted: its scroll burns at once, and for a few seconds that can be undone. Nothing is asked first, since both can be restored.
-  const [note, setNote] = useState<Note | null>(null), noted = useRef(0);
+  const [note, setNote] = useState<Note | null>(null), noted = useRef(0), [burning, setBurning] = useState(false), cleared = useRef<ReturnType<typeof setTimeout>>(undefined); // while a scroll burns, everything else keeps out of its way
   const away = useCallback((e: Entry, how: "archive" | "trash") => {
     const name = e.short_title || e.title, tell = (text: string, undo?: () => void) => setNote({ key: ++noted.current, text, undo });
     const send = async (action: string) => { const r = await fetch(`${API_URL}/api/submissions/many`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids: [e.id], action }) }); if (!r.ok) throw new Error(String(r.status)); };
-    const burn = (way: "away" | "back", after = 0) => setTimeout(() => live.current.burns.push(way), after);
+    const by = `${agents?.find((a) => a.id === e.source_agent)?.name ?? e.source_agent}, ${new Date(e.created_at ?? Date.now()).toLocaleDateString(undefined, { dateStyle: "long" })}`, words = { title: name, by, text: e.preview || e.executive_summary || e.summary || "" };
+    const burn = (way: "away" | "back", after = 0) => setTimeout(() => { live.current.burns.push({ ...words, back: way === "back" }); clearTimeout(cleared.current); setBurning(true); cleared.current = setTimeout(() => setBurning(false), 4300); }, after);
     shut(); burn("away", 380);
     const saved = send(how).then(() => true, () => { burn("back", 400); tell(`“${name}” is still here: the hub didn’t save that. Try again.`); return false; }).finally(reload);
-    tell(how === "archive" ? `“${name}” is archived.` : `“${name}” is in the trash. It stays there for 30 days.`, async () => {
+    tell(how === "archive" ? "Archived" : "In the trash for 30 days", async () => {
       setNote(null); if (!(await saved)) return;
       try { await send(how === "archive" ? "unarchive" : "restore"); burn("back"); tell(`“${name}” is back.`); } catch { tell(`“${name}” couldn’t be brought back just now. You can restore it on the dashboard.`); }
       void reload();
     });
-  }, [live, reload, shut]);
+  }, [live, reload, shut, agents]);
   const bringBack = useCallback(async (e: Entry, from: "archived" | "trash") => {
     const name = e.short_title || e.title, tell = (text: string) => setNote({ key: ++noted.current, text });
     try { const r = await fetch(`${API_URL}/api/submissions/many`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids: [e.id], action: from === "trash" ? "restore" : "unarchive" }) }); if (!r.ok) throw new Error(String(r.status)); tell(`“${name}” is back.`); }
@@ -187,7 +188,7 @@ export default function HallPage() {
   const theirs = card ? (records ?? []).filter((e) => e.source_agent === card) : [];
 
   return (
-    <main ref={root} className={styles.hall} data-ready={ready} data-act={act} data-gate={gate} data-reading={!!open}>
+    <main ref={root} className={styles.hall} data-ready={ready} data-act={act} data-gate={gate} data-reading={!!open} data-burning={burning}>
       <GodsEye gate={gate} wanted={hotNode === "eye"} beyond={beyond} onLeave={back} />
       {prepared && <HallScene hover={hover} focus={focus} turn={turn} still={still} live={live} agents={agents} agent={agent} onAgent={onAgent} onHover={setHover} onPick={onPick} onAway={onAway} nodes={nodes} dots={dots} onDot={setDot} hotNode={hotNode} nodeButton={nodeButton} gate={gate} onThrough={onThrough} onBack={onBack} labels={root} records={records} drone={drone} closeUp={open?.board ?? closeUp} onThere={setThere} door={door} beyond={beyond} onAct={setAct} onMember={onMember} onBoard={onBoard} />}
       <h1 className={styles.title}>Merlin</h1>
@@ -243,9 +244,9 @@ export default function HallPage() {
         Merlin: all audit entries
       </button>
       <span id="orb-keys" hidden>Left and right arrow keys turn the orb.</span>
-      {focus && <OrbView layer={layer} shown={gate === "shut" && !open} records={records} all={all} archived={archived} trashed={trashed} onBack={bringBack} topics={topics} agents={agents} failed={failed} ask={ask} onAsk={setAsk} onTopic={go} onEntry={onEntry} onRate={rate} />}
+      {focus && <OrbView layer={layer} shown={gate === "shut" && !open && !burning} records={records} all={all} archived={archived} trashed={trashed} onBack={bringBack} topics={topics} agents={agents} failed={failed} ask={ask} onAsk={setAsk} onTopic={go} onEntry={onEntry} onRate={rate} />}
       {layer === "topics" && !ask.trim() && (
-        <div className={styles.nodes} data-shown={gate === "shut" && !open} inert={gate !== "shut" || !!open}>
+        <div className={styles.nodes} data-shown={gate === "shut" && !open && !burning} inert={gate !== "shut" || !!open}>
           {map.nodes.map((n) => (
             <button key={n.id} ref={(el) => { if (el) buttons.current.set(n.id, el); else buttons.current.delete(n.id); }} type="button" className={styles.node} data-kind={n.kind} data-hot={hotNode === n.id} data-no-snap
               onPointerEnter={() => setHotNode(n.id)} onPointerLeave={() => setHotNode(null)} onFocus={() => setHotNode(n.id)} onBlur={() => setHotNode(null)} onClick={() => { setHotNode(null); if (n.kind === "eye") setGate("opening"); else go(n.id); }}>
@@ -279,7 +280,7 @@ export default function HallPage() {
       {open && <BoardView open={open} there={there === open.board} records={records ?? NONE} all={all} agents={agents} topics={topics} still={still} onOpen={show} onClose={shut} onRate={rate} onChanged={changed} onAway={away} />}
       {vault && <Board name="The vault" onLeave={lock}><Vault onLeave={lock} /></Board>}
       {bell && <Board name="The butler" onLeave={unbell}><Butler onLeave={unbell} /></Board>}
-      {!open && <Undo note={note} onGone={() => setNote(null)} />}
+      {!open && <Undo small note={note} onGone={() => setNote(null)} />}
     </main>
   );
 }

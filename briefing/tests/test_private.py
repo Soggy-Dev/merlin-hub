@@ -334,6 +334,22 @@ class Reading(Case):
         w = sums.worth(self.bank.shelf)
         self.assertEqual((w["net"], len(w["left_out"])), (0, 2))
 
+    def test_what_the_bank_never_sends_is_named(self):
+        self.read()
+        shelf, row = self.bank.shelf, "INSERT INTO accounts VALUES (?,?,?,'',?,?,?,NULL,NULL,'USD',0,1,0)"
+        item = shelf.one("SELECT id FROM items")["id"]
+        with shelf.open() as db:
+            db.execute("UPDATE items SET history='HISTORICAL_UPDATE_COMPLETE'")
+            for one in (("mm", "Savings", "depository", "money market", 500), ("new", "Empty", "depository", "savings", 0), ("coin", "Crypto", "investment", "crypto exchange", 0)):
+                db.execute(row, (one[0], item, *one[1:]))
+            db.execute("INSERT INTO trades VALUES ('x','coin','p',?,'Sell','-1',-100,'1',0,'sell','sell','USD')", (ago(3),))
+        lacks = {r["id"]: r["lacks"] for r in sums.reach(shelf)}
+        self.assertEqual((lacks["mm"], lacks["new"], lacks["coin"]), ("Transactions are not provided, only the balance.", "", "Purchases are not provided, only sales."))
+        self.assertIn("transactions are not provided", " ".join(sums.missing(shelf, "production")))
+        with shelf.open() as db:
+            db.execute("UPDATE items SET history='INITIAL_UPDATE_COMPLETE'")
+        self.assertEqual({r["id"]: r["lacks"] for r in sums.reach(shelf)}["mm"], "", "it may still come")
+
     def test_split_holdings_are_added_up(self):
         self.plaid.papers = [{"security_id": "s", "ticker_symbol": "abc", "name": "ABC", "type": "equity", "close_price": 10, "iso_currency_code": "USD"}]
         self.plaid.holdings = [{"account_id": "chk", "security_id": "s", "quantity": q, "cost_basis": c, "institution_price": 10, "institution_value": q * 10, "institution_price_as_of": ago(1)} for q, c in ((0.1, 1), (0.2, 1.5))]

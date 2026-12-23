@@ -313,13 +313,26 @@ def worth_change(shelf, start: date, end: date) -> Optional[Dict[str, Any]]:
     return {"from": old, "to": new, "change": new - old, "accounts": both, "of": len(mine)} if both else None
 
 
+def lacks(shelf, a: Dict[str, Any]) -> str:
+    """What of this account's past never comes, asked for from the very beginning. Said, never filled in. An empty account lacks nothing."""
+    if a["type"] in ("investment", "brokerage"):
+        sums = {r["type"]: r["n"] for r in shelf.all("SELECT type, COUNT(*) n FROM trades WHERE account=? GROUP BY type", a["id"])}
+        if a["subtype"] == "crypto exchange" and sums.get("sell") and not sums.get("buy"):
+            return "Purchases are not provided, only sales."
+        return "Trades are not provided." if not sums and a["current"] else ""
+    if a["type"] != "depository" or not a["current"] or shelf.one("SELECT 1 FROM moves WHERE account=? LIMIT 1", a["id"]):
+        return ""
+    done = shelf.one("SELECT i.history, p.ok FROM items i JOIN parts p ON p.item=i.id AND p.part='moves' WHERE i.id=?", a["item"])
+    return "Transactions are not provided, only the balance." if done and done["ok"] and done["history"] == "HISTORICAL_UPDATE_COMPLETE" else ""
+
+
 def reach(shelf) -> List[Dict[str, Any]]:
     """How far back each account goes, as far as the bank or broker sent it."""
     out = []
     for a in accounts(shelf).values():
         invests = a["type"] in ("investment", "brokerage")
         r = shelf.one(f"SELECT COUNT(*) n, MIN(day) first, MAX(day) last FROM {'trades' if invests else 'moves'} WHERE account=?", a["id"])
-        out.append({"id": a["id"], "name": f"{a['bank']} {a['name']}", "subtype": a["subtype"] or a["type"], "what": "trades and transfers" if invests else "transactions", "count": r["n"], "first": r["first"], "last": r["last"], "empty": a["current"] == 0,
+        out.append({"id": a["id"], "name": f"{a['bank']} {a['name']}", "subtype": a["subtype"] or a["type"], "what": "trades and transfers" if invests else "transactions", "count": r["n"], "first": r["first"], "last": r["last"], "empty": a["current"] == 0, "lacks": lacks(shelf, a),
                     "balances": (shelf.one("SELECT MIN(day) d FROM days WHERE account=?", a["id"]) or {}).get("d")})
     return out
 
@@ -351,6 +364,8 @@ def missing(shelf, env: str, now: Optional[float] = None) -> List[str]:
         name = f"{a['bank']} {a['name']}"
         if a["gone"]:
             out.append(f"{name} is no longer shared by the bank. Its last balance is still counted.")
+        if lacks(shelf, a):
+            out.append(f"{name}: {lacks(shelf, a)[0].lower()}{lacks(shelf, a)[1:]}")
         if a["current"] is None:
             out.append(f"{name}: the bank gave no balance.")
         elif not a["live"]:

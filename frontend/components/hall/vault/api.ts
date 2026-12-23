@@ -9,7 +9,7 @@ export interface Move { id: string; day: string; name: string; said: string; amo
 export interface Money {
   env: "sandbox" | "production"; today: string; first: string | null; ready: boolean; reading: boolean;
   worth: { have: number; owe: number; net: number; left_out: string[]; retirement?: { name: string; amount: number | null } | null };
-  reach?: { id: string; name: string; subtype: string; what: string; count: number; first: string | null; last: string | null; empty: boolean; balances: string | null }[]; by_day: { day: string; net: number; known: number; read: number }[];
+  reach?: { id: string; name: string; subtype: string; what: string; count: number; first: string | null; last: string | null; empty: boolean; balances: string | null; lacks?: string }[]; by_day: { day: string; net: number; known: number; read: number }[];
   months: { month: string; money_in: number; net_spent: number; kept: number; partial: boolean }[]; accounts: Account[]; connections: Connection[];
   bills: { name: string; day: string; amount: number | null; statement?: number; overdue: boolean; sure: boolean }[];
   subscriptions: { name: string; every: string; amount: number; last: string; next: string; bill: boolean; monthly: number; rose: number; category: string }[];

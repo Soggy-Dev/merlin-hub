@@ -6,7 +6,7 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import type { AgentInfo } from "../agents";
 import { now, type Live } from "./live";
-import { apply, armsOf, chance, hold, JOBS, moveOf, MOVES, PARTS, pastime, pose, receive, settle, type Act, type Mats, type Rig } from "./acts";
+import { apply, armsOf, chance, hold, JOBS, moveOf, MOVES, PARTS, pastime, pose, receive, settle, spring, type Act, type Mats, type Rig } from "./acts";
 import { articulate } from "./hands";
 import { fly, flutter, screen } from "./Astronaut";
 import { WING } from "./mail";
@@ -35,6 +35,7 @@ function Member({ place, places, index, hot, still, live, onHover, onPick }: { p
   const who = place.who;
   const gltf = useLoader(GLTFLoader, who.look.url, withDraco);
   const { size, camera } = useThree(), awake = awakeOf(who.id), played = useRef({ at: -99, step: 0 });
+  const own = useRef({ missed: -1, poked: -99, left: { x: 1, v: 0 }, yaw: { x: 0, v: 0 }, pitch: { x: 0, v: 0 }, hot: { x: 0, v: 0 }, job: { x: 0, v: 0 } });
   const state = useRef({ hot: 0, work: 0, job: 0, look: new THREE.Vector2(), yaw: 0, pitch: 0 });
   const tmp = useMemo(() => new THREE.Vector3(), []);
   const angle = THREE.MathUtils.degToRad(place.degrees), side = angle > 0 ? -1 : 1; // the hand on the far side from the viewer is the one raised, so it never crosses the face
@@ -82,15 +83,18 @@ function Member({ place, places, index, hot, still, live, onHover, onPick }: { p
     });
     const rest = new Map(Object.values(rig).filter(Boolean).map((o) => [o!, o!.position.clone()]));
     const does = moveOf(who.look.move, rig), prop = who.chair === undefined ? null : propOf(does);
-    return { root, rig, mats, rest, arms: armsOf(rig, rest, left, right), prop, does };
-  }, [gltf, who, side, awake]);
+    const both = armsOf(rig, rest, left, right); if (both) both.seed = place.degrees;
+    return { root, rig, mats, rest, arms: both, prop, does };
+  }, [gltf, who, side, awake, place.degrees]);
 
   useFrame((s, dt) => {
-    const st = state.current, t = still ? 0 : s.clock.elapsedTime + index * 1.7;
+    const st = state.current, o = own.current, t = still ? 0 : s.clock.elapsedTime + index * 1.7;
     const working = live.current.worker === who.id; // their entry is on the table right now
     st.work += ((working ? 1 : 0) - st.work) * (still ? 1 : 1 - Math.exp(-dt * 4));
-    st.hot += ((hot ? 1 : 0) - st.hot) * (still ? 1 : 1 - Math.exp(-dt * 9));
-    const lightUp = fireMean(), poke = still ? 99 : now() - (live.current.poke[who.id] ?? -99);
+    st.hot = still ? (hot ? 1 : 0) : THREE.MathUtils.clamp(spring(o.hot, hot ? 1 : 0, dt, 9), 0, 1);
+    const asked = live.current.poke[who.id] ?? -99;
+    if (asked !== o.poked && now() - o.poked > MOVES[does].seconds) o.poked = asked; // clicked again while still at it: they finish first
+    const lightUp = fireMean(), poke = still ? 99 : now() - o.poked;
     for (const { m, glow, power } of mats) {
       m.envMapIntensity = 2.1 * lightUp;
       if (power > 0 && glow.getHex()) m.emissiveIntensity = power * (0.8 + 0.12 * Math.sin(t * 1.4) + 0.5 * st.hot + st.work * (0.5 + 0.4 * Math.sin(t * 5)));
@@ -101,12 +105,12 @@ function Member({ place, places, index, hot, still, live, onHover, onPick }: { p
     // Glance at the pointer, but mostly at the orb and the viewer.
     st.look.lerp(still ? tmp2.set(0, 0) : s.pointer, 1 - Math.exp(-Math.min(dt, 0.05) * 2.6));
     // Where to look: at whatever has just come through the door, or else at each other, the orb and the viewer by turns.
-    if (still) { st.yaw = angle * 0.4; st.pitch = 0; }
+    if (still) { st.yaw = o.yaw.x = angle * 0.4; st.pitch = 0; }
     else {
       const seen = live.current.gaze, to = attention(place, places, s.clock.elapsedTime, seen, s.camera.position);
       tmp.set(place.radius * Math.sin(angle), 1.5, -HALL.tableDistance - place.radius * Math.cos(angle));
       tmp.subVectors(to, tmp).applyAxisAngle(UP, angle);
-      const k = 1 - Math.exp(-Math.min(dt, 0.05) * (seen ? 6.5 : 2.4));
+      const pace = seen ? 9 : 4.6; // a head sets off gently, turns, and settles
       let goal = Math.atan2(tmp.x, tmp.z);
       if (!seen) { // at rest nobody turns their face away from the viewer altogether
         tmp3.set(place.radius * Math.sin(angle), 1.5, -HALL.tableDistance - place.radius * Math.cos(angle));
@@ -114,21 +118,24 @@ function Member({ place, places, index, hot, still, live, onHover, onPick }: { p
         const you = Math.atan2(tmp3.x, tmp3.z);
         goal = THREE.MathUtils.clamp(goal, you - 0.62, you + 0.62);
       }
-      st.yaw += (THREE.MathUtils.clamp(goal, -1.5, 1.5) - st.yaw) * k;
-      st.pitch += (THREE.MathUtils.clamp(-Math.atan2(tmp.y, Math.hypot(tmp.x, tmp.z)), -0.5, 0.3) - st.pitch) * k;
+      st.yaw = spring(o.yaw, THREE.MathUtils.clamp(goal, -1.5, 1.5), dt, pace, 0.88);
+      st.pitch = spring(o.pitch, THREE.MathUtils.clamp(-Math.atan2(tmp.y, Math.hypot(tmp.x, tmp.z)), -0.5, 0.3), dt, pace, 0.88);
     }
     // Their job while an entry of theirs is on the table, and now and then without one; in between, a small thing or nothing.
-    const wing = still ? null : live.current.wing?.who === who.id ? live.current.wing : null, own = still || st.hot > 0.5 || poke < Math.max(5, MOVES[does].seconds + 0.6) || live.current.gaze ? null : pastime(does, index, s.clock.elapsedTime);
-    const job = still ? st.work : wing ? 0 : Math.max(st.work, own?.job ?? 0); st.job += (job - st.job) * (still ? 1 : 1 - Math.exp(-dt * 7));
-    const act: Act = { rig, rest, root, mats, arms, t };
+    const wing = still ? null : live.current.wing?.who === who.id ? live.current.wing : null, idle = still ? null : pastime(does, index, s.clock.elapsedTime);
+    // The mouse disturbs nobody. A click, a letter or something to look at does: what they were doing dies away, and they take up something new later instead of jumping back into the middle of it.
+    if (idle && (wing || poke < Math.max(5, MOVES[does].seconds + 0.6) || live.current.gaze)) o.missed = idle.n;
+    const free = idle && idle.n !== o.missed ? 1 : 0, g = still ? 0 : THREE.MathUtils.clamp(spring(o.left, free, dt, free ? 12 : 8), 0, 1);
+    const job = still ? st.work : wing ? 0 : Math.max(st.work, (idle?.job ?? 0) * g); st.job = still ? job : THREE.MathUtils.clamp(spring(o.job, job, dt, 11), 0, 1);
+    const act: Act = { rig, rest, root, mats, arms, t, dt: still ? 0 : dt, g };
     if (rig.Flag) flutter.value = t;
     if (prop) { prop.group.visible = true; prop.tick(st.job, poke, s.clock.elapsedTime); prop.group.visible &&= awake.value > 0.6; }
-    if (arms) settle(arms);
+    if (arms) settle(arms, t);
     for (const o of [rig.Scythe, rig.Staff, rig.Flag]) if (o) { o.position.copy(rest.get(o)!); o.quaternion.identity(); }
     if (rig.Chest) {
       pose(act, st, now() - (live.current.thanks[who.id] ?? -99), still, side);
       if (st.job > 0.002) JOBS[does](act, st.job, s.clock.elapsedTime);
-      if (own?.idle) own.idle(act, own.u, t);
+      if (idle?.idle && g > 0.001) idle.idle(act, idle.u, t);
       if (wing && wing.t < WING.end) receive(act, wing.t);
       perform(act, poke); if (arms) apply(arms, act); placeLabel(); return;
     }
@@ -138,7 +145,8 @@ function Member({ place, places, index, hot, still, live, onHover, onPick }: { p
     if (Body) {
       Body.scale.set(1 + breath * 0.007, 1 + breath * 0.014, 1 + breath * 0.010);
       if (!Head) { // Claude has no neck: the whole creature turns, sways and hops
-        Body.position.y = at(Body).y + Math.abs(Math.sin(t * 2.1)) * (0.012 + 0.05 * st.hot);
+        const up = 0.5 - 0.5 * Math.cos(t * 4.2), fall = Math.max(0, Math.cos(t * 4.2)) ** 2 * st.hot; // it springs from soft legs: a little flatter on the ground, a little longer in the air
+        Body.position.y = at(Body).y + up * (0.012 + 0.05 * st.hot); Body.scale.y *= 1 - 0.035 * fall + 0.02 * st.hot * up; Body.scale.x *= 1 + 0.02 * fall;
         Body.rotation.set(st.pitch * 0.35 - st.look.y * 0.04, THREE.MathUtils.clamp(st.yaw * 0.6, -0.52, 0.52) + st.look.x * 0.08 + Math.sin(t * 0.43) * 0.03, Math.sin(t * 0.9) * 0.018);
         if (Eyes) { // the eyes get there first and slide a little further than the body turns
           Eyes.position.x = eyeAt.x + THREE.MathUtils.clamp(st.yaw - Body.rotation.y, -0.5, 0.5) * 0.11;
@@ -153,11 +161,11 @@ function Member({ place, places, index, hot, still, live, onHover, onPick }: { p
     if (Eyes) Eyes.scale.y = still ? 1 : 1 - 0.93 * Math.max(hold(t % 4.6, 4.2, 4.26, 4.29, 4.38), Math.floor(t / 4.6) % 3 === 1 ? hold(t % 4.6, 4.42, 4.47, 4.5, 4.58) : 0);
     for (const [o, k] of [[ArmL, -1], [ArmR, 1]] as const) {
       if (!o) continue;
-      o.rotation.x = Math.sin(t * 0.8 + k) * 0.02 - (k > 0 ? 0.55 * st.hot * (0.8 + 0.2 * Math.sin(t * 9)) : 0); // a wave
-      o.rotation.z = Math.sin(t * 0.6 + k * 2) * 0.015; o.rotation.y = 0;
+      o.rotation.x = Math.sin(t * 1.5 + k * 0.5 - 0.7) * 0.045 - (k > 0 ? 0.55 * st.hot * (0.8 + 0.2 * Math.sin(t * 9)) : 0); // a wave
+      o.rotation.z = k * (0.02 + 0.03 * Math.sin(t * 1.5 - 0.9)) + Math.sin(t * 0.6 + k * 2) * 0.015; o.rotation.y = 0;
     }
     if (st.job > 0.002) JOBS[does](act, st.job, s.clock.elapsedTime);
-    if (own?.idle) own.idle(act, own.u, t);
+    if (idle?.idle && g > 0.001) idle.idle(act, idle.u, t);
     perform(act, poke);
     placeLabel();
   });
@@ -170,7 +178,7 @@ function Member({ place, places, index, hot, still, live, onHover, onPick }: { p
 
   /** What they do when they are clicked. */
   function perform(act: Act, p: number) {
-    const seat = root.parent!, seen = played.current, at = live.current.poke[who.id] ?? -99, move = MOVES[does];
+    const seat = root.parent!, seen = played.current, at = own.current.poked, move = MOVES[does];
     if (seen.at !== at) { seen.at = at; seen.step = 0; }
     if (p > move.seconds) { if (seen.step >= 0) { seen.step = -1; root.position.set(0, 0, 0); root.rotation.set(0, 0, 0); } return; }
     move.move(act, p);

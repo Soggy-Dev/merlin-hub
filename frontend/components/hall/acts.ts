@@ -24,41 +24,65 @@ const arc = (t: number, a: number, b: number) => (t > a && t < b ? Math.sin(((t 
 export const chance = (n: number) => { const v = Math.sin(n * 127.1 + 11.7) * 43758.5453; return v - Math.floor(v); };
 
 /* ---------- two arms, to which several wishes can be added ---------- */
-interface Side { arm: Arm; hand: Hand | null; to: THREE.Vector3; turn: THREE.Quaternion; bend: Float32Array }
-/** `lean`: how far the upper body leans back in the chair, in radians. Hands are always aimed in the character's own space, however it leans. */
-export interface Arms { L: Side; R: Side; lean: number }
+interface Side { arm: Arm; hand: Hand | null; to: THREE.Vector3; turn: THREE.Quaternion; bend: Float32Array; head: number } // `head`: how much this hand belongs to the head it touches
+/** Something with weight: it sets off gently, goes a little past where it is wanted, and settles. */
+export interface Spring { x: number; v: number }
+export function spring(s: Spring, to: number, dt: number, pace: number, damp = 1) {
+  for (let left = Math.min(dt, 0.1); left > 1e-6; left -= 0.012) { const h = Math.min(left, 0.012); s.v += ((to - s.x) * pace * pace - 2 * damp * pace * s.v) * h; s.x += s.v * h; }
+  return s.x;
+}
+/** `lean`: how far the upper body leans back in the chair, in radians. Hands are always aimed in the character's own space, however it leans.
+ *  `turn`, `tilt` and `bow` are the shoulders following the hands, `lift` is the breath in them. */
+export interface Arms { L: Side; R: Side; lean: number; turn: Spring; tilt: Spring; bow: Spring; lift: number; t: number; seed: number }
 export function armsOf(rig: Rig, rest: Map<THREE.Object3D, THREE.Vector3>, L: Hand | null, R: Hand | null): Arms | null {
   const l = armOf(rest, rig.ArmL, rig.ForeL, rig.HandL, -1), r = armOf(rest, rig.ArmR, rig.ForeR, rig.HandR, 1);
-  const side = (arm: Arm, hand: Hand | null): Side => ({ arm, hand, to: arm.w.clone(), turn: new THREE.Quaternion(), bend: new Float32Array(5) });
-  return l && r ? { L: side(l, L), R: side(r, R), lean: 0 } : null;
+  const side = (arm: Arm, hand: Hand | null): Side => ({ arm, hand, to: arm.w.clone(), turn: new THREE.Quaternion(), bend: new Float32Array(5), head: 0 });
+  return l && r ? { L: side(l, L), R: side(r, R), lean: 0, turn: { x: 0, v: 0 }, tilt: { x: 0, v: 0 }, bow: { x: 0, v: 0 }, lift: 0, t: 0, seed: 0 } : null;
 }
 const FLAT = new THREE.Quaternion(), p = new THREE.Vector3(), q = new THREE.Quaternion(), q2 = new THREE.Quaternion(), d = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0);
+const slow = (t: number, n: number) => Math.sin(t * 0.37 + n) * 0.6 + Math.sin(t * 0.83 + n * 2.3) * 0.4; // never repeats in a way one could notice
 /** Start again from hands flat on the table. */
-export function settle(a: Arms) { a.lean = 0; for (const s of [a.L, a.R]) { s.to.copy(s.arm.w); s.turn.copy(FLAT); s.bend.fill(0); if (s.hand) s.hand.wrap = 0; } }
+export function settle(a: Arms, t = 0) { a.lean = 0; a.lift = 0; a.t = t; for (const s of [a.L, a.R]) { s.to.copy(s.arm.w); s.turn.copy(FLAT); s.bend.fill(0); s.head = 0; if (s.hand) s.hand.wrap = 0; } }
 const BACK = new THREE.Vector3(0, 1, 0), tip = new THREE.Quaternion(), slid = new THREE.Vector3(), X = new THREE.Vector3(1, 0, 0);
-export function apply(a: Arms, { rig, rest }: Act) {
+/** The shoulders go with the hands: they turn and tip towards whichever is out, a little late, and shift by themselves when nothing is done. Then the arms reach from wherever the shoulders are. */
+const WAIST = new THREE.Vector3(0, 1.0, 0), sway = new THREE.Quaternion(), swayed = new THREE.Euler(0, 0, 0, "YXZ");
+function follow(a: Arms, { rig, dt }: Act) {
+  const out = (s: Side) => d.subVectors(s.to, s.arm.w), l = out(a.L).clone(), r = out(a.R).clone(), live = dt > 0 ? 1 : 0, n = a.seed, calm = 1 - 0.85 * Math.max(a.L.head, a.R.head);
+  const turn = calm * THREE.MathUtils.clamp((r.z - l.z) * 0.34 + (r.x + l.x) * 0.16, -0.09, 0.09) + live * 0.016 * slow(a.t, n + 1), tilt = calm * THREE.MathUtils.clamp((r.y - l.y) * 0.13, -0.055, 0.055) + live * 0.010 * slow(a.t * 0.9, n + 4), bow = calm * THREE.MathUtils.clamp((l.z + r.z) * 0.12 - (l.y + r.y) * 0.025, -0.03, 0.05) + live * 0.007 * slow(a.t * 0.7, n + 7);
+  if (live) { spring(a.turn, turn, dt, 6.2, 0.62); spring(a.tilt, tilt, dt, 5.4, 0.62); spring(a.bow, bow, dt, 5.0, 0.7); } else { a.turn.x = turn; a.tilt.x = tilt; a.bow.x = bow; }
+  sway.setFromEuler(swayed.set(a.bow.x, a.turn.x, a.tilt.x));
+  for (const o of [rig.Chest!, rig.Head!, rig.ArmL!, rig.ArmR!]) { o.position.sub(WAIST).applyQuaternion(sway).add(WAIST); o.position.y += a.lift * (o === rig.ArmL || o === rig.ArmR ? 1 : 0); }
+  rig.Chest!.quaternion.premultiply(sway); rig.Body!.rotation.y += a.turn.x * 0.4;
+  // The head keeps its eyes where they were: it gives back most of the turn, and all of the tilt.
+  q.copy(sway).slerp(FLAT, 0.75); rig.Head!.quaternion.premultiply(q);
+}
+export function apply(a: Arms, act: Act) {
+  const { rig, rest } = act;
   for (const n of ["ArmL", "ArmR"] as const) rig[n]!.position.copy(rest.get(rig[n]!)!);
+  const far = [a.L, a.R].map((s) => Math.min(1, s.to.distanceTo(s.arm.w) / 0.2)); follow(a, act);
   if (a.lean) { // Everything above the seat tips back about the small of the back, and the seat slides forward a little, so that the helmet stays clear of the chair. The legs stay.
     tip.setFromAxisAngle(X, -a.lean); slid.set(0, -0.10 * a.lean, 0.42 * a.lean);
     for (const n of ["Body", "Chest", "Head", "ArmL", "ArmR"] as const) { const o = rig[n]!; o.position.sub(BACK).applyQuaternion(tip).add(BACK).add(slid); if (n !== "ArmL" && n !== "ArmR") o.quaternion.premultiply(tip); }
     tip.invert(); for (const s of [a.L, a.R]) { s.to.sub(slid).sub(BACK).applyQuaternion(tip).add(BACK); s.turn.premultiply(tip); } tip.invert();
   }
-  for (const s of [a.L, a.R]) {
-    reach(s.arm, s.to, s.turn, Math.min(1, s.to.distanceTo(s.arm.w) / 0.2)); if (a.lean) s.arm.arm.quaternion.premultiply(tip);
+  for (const s of [a.L, a.R]) { q.copy(sway).invert().slerp(FLAT, s.head); s.to.y -= a.lift * (1 - s.head); s.to.sub(WAIST).applyQuaternion(q).add(WAIST); s.turn.premultiply(q); } // a hand on the helmet goes with it
+  for (const [i, s] of [a.L, a.R].entries()) {
+    reach(s.arm, s.to, s.turn, far[i]); s.arm.arm.quaternion.premultiply(sway); if (a.lean) s.arm.arm.quaternion.premultiply(tip);
     if (s.hand) { s.hand.bend.set(s.bend.subarray(0, s.hand.bend.length)); flex(s.hand); }
   }
 }
-/** Brings a hand somewhere, by `k`. x counts outwards from the middle, so that the same numbers do for both sides. */
+/** Brings a hand somewhere, by `k`. x counts outwards from the middle, so that the same numbers do for both sides. It goes there in a bow, up and out, the wrist a little ahead and the fingers one after another. */
 function bring(a: Arms, side: "L" | "R", k: number, to: V3, f: V3, thumb: V3, bend = 0) {
   if (k <= 0) return;
   const s = a[side], m = side === "R" ? 1 : -1;
-  s.to.lerp(p.set(m * to[0], to[1], to[2]), k); s.turn.slerp(turned(m, [m * f[0], f[1], f[2]], [m * thumb[0], thumb[1], thumb[2]], q), k);
-  for (let i = 0; i < 5; i++) s.bend[i] += (bend - s.bend[i]) * k;
+  const way = Math.sin(Math.PI * k), far = p.set(m * to[0], to[1], to[2]).distanceTo(s.to), hang = a.t ? 0.0035 : 0;
+  p.y += hang * slow(a.t * 2.1, a.seed); p.z += hang * slow(a.t * 1.7, a.seed + 3); s.to.lerp(p, k); s.to.y += way * Math.min(0.05, 0.13 * far); s.to.x += m * way * Math.min(0.035, 0.09 * far); s.turn.slerp(turned(m, [m * f[0], f[1], f[2]], [m * thumb[0], thumb[1], thumb[2]], q), k ** 0.8);
+  for (let i = 0; i < 5; i++) s.bend[i] += (bend - s.bend[i]) * ease(k * 1.32 - 0.08 * Math.min(i, 4)) + 0.14 * way * (1 - k) * (i < 4 ? 1 : 0.4);
 }
 const lift5 = (a: Arms, side: "L" | "R", k: number, f: (i: number) => number) => { for (let i = 0; i < 5; i++) a[side].bend[i] += (f(i) - a[side].bend[i]) * k; };
 
 /** Everything a job needs to know in a frame. */
-export interface Act { rig: Rig; rest: Map<THREE.Object3D, THREE.Vector3>; root: THREE.Object3D; mats: Mats; arms: Arms | null; t: number }
+export interface Act { rig: Rig; rest: Map<THREE.Object3D, THREE.Vector3>; root: THREE.Object3D; mats: Mats; arms: Arms | null; t: number; dt: number; g?: number } // `g`: how much of the pastime is left when something else comes up
 const poles = new WeakMap<THREE.Object3D, [THREE.Vector3, THREE.Vector3]>();
 /** Half the thickness of each where it is held, and where it stands when it is. */
 const GIRTH = { Scythe: 0.0262, Staff: 0.0200, Flag: 0.0160 }, HELD: V3 = [0.6, 1.12, 0.36], w = new THREE.Vector3();
@@ -80,7 +104,7 @@ function wield(a: Act, name: keyof typeof GIRTH, k: number, up = 0, spin = 0) {
 const drum = (a: Arms, side: "L" | "R", k: number, t: number) => lift5(a, side, k, (i) => (i === 4 ? -0.05 : -0.42 * Math.max(0, Math.sin(t * 7.5 + i * 0.95)) ** 2));
 
 /** Two fingers of the right hand against the side of the helmet; `off`: metres short of it. */
-function toEar(a: Arms, k: number, off: number) { bring(a, "R", k, [0.48 + off, 1.44, 0.10], [-0.25, 0.93, -0.12], [0, 0.1, -1], 0.6); lift5(a, "R", k, (i) => (i < 2 ? 0.12 : i === 4 ? 0.3 : 0.95)); }
+function toEar(a: Arms, k: number, off: number) { a.R.head = Math.max(a.R.head, k); bring(a, "R", k, [0.48 + off, 1.44, 0.10], [-0.25, 0.93, -0.12], [0, 0.1, -1], 0.6); lift5(a, "R", k, (i) => (i < 2 ? 0.12 : i === 4 ? 0.3 : 0.95)); }
 
 /* ---------- the jobs ---------- */
 /** `k`: how much of it, `t`: a clock. The things they work with are in Props.ts. */
@@ -93,9 +117,9 @@ export const JOBS: Record<string, (a: Act, k: number, t: number) => void> = {
   typing: (a, k, t) => {
     a.rig.Head!.rotation.x += 0.10 * k; if (!a.arms) return;
     for (const [s, n] of [["L", 0], ["R", 5]] as const) {
-      const beat = Math.floor(t * 9 + n * 0.7), hop = (chance(beat * 0.37 + n) - 0.5) * 0.05;
-      bring(a.arms, s, k, [0.155 + hop, 0.905 + 0.006 * Math.sin(t * 13 + n), 0.525 + 0.015 * chance(beat + n)], [-0.16, -0.10, 1], [-1, 0, 0]);
-      lift5(a.arms, s, k, (i) => { const b = t * (7 + i) + n + i * 1.7; return 0.10 + 0.42 * Math.max(0, Math.sin(b * 1.9)) * (chance(Math.floor(b * 0.6) + i * 3 + n) > 0.35 ? 1 : 0); });
+      const c = t * 4.2 + n * 0.7, beat = Math.floor(c), go = ease((c - beat - 0.35) / 0.65), key = (f: (b: number) => number) => f(beat) + (f(beat + 1) - f(beat)) * go, hop = key((b) => chance(b * 0.37 + n) - 0.5) * 0.055; // from key to key, and a moment on each
+      bring(a.arms, s, k, [0.155 + hop, 0.905 + 0.004 * Math.sin(t * 13 + n) + 0.012 * Math.sin(Math.PI * go), 0.525 + 0.02 * key((b) => chance(b + n))], [-0.16, -0.10, 1], [-1, 0, 0]);
+      lift5(a.arms, s, k, (i) => { const b = (t * (7 + i) + n + i * 1.7) * 0.302, down = Math.max(0, Math.sin(b * Math.PI * 2)) ** 1.5; return 0.10 + 0.42 * down * (chance(Math.floor(b) + i * 3 + n) > 0.35 ? 1 : 0.12); });
     }
   },
   staff: (a, k, t) => { // palms up under the stars, fingers slowly working them
@@ -104,7 +128,7 @@ export const JOBS: Record<string, (a: Act, k: number, t: number) => void> = {
   },
   float: (a, k, t) => { // two fingers to the side of the helmet, and a nod now and then
     a.rig.Head!.rotation.z -= 0.07 * k; a.rig.Head!.rotation.x += 0.09 * k * arc(t % 2.6, 1.4, 2.0); if (!a.arms) return;
-    toEar(a.arms, k, 0); drum(a.arms, "L", k * 0.8, t);
+    toEar(a.arms, k, 0.006); drum(a.arms, "L", k * 0.8, t);
   },
   hops: (a, k, t) => { const u = t % PAGE; a.rig.Body!.rotation.x += 0.13 * k; if (a.rig.Eyes) a.rig.Eyes.position.x += 0.03 * k * Math.sin(((t % 2.6) / 2.6) * Math.PI * 2); a.rig.ArmR!.rotation.x -= 0.5 * k * arc(u, 0, 0.9); a.rig.ArmR!.rotation.y += 0.5 * k * arc(u, 0.1, 0.9); },
   hammer: (a, k, t) => { const [up, hit] = blows(t % BLOW, [0.55], 1.0); a.rig.ArmR!.rotation.x += k * (1.62 - 1.25 * up); a.rig.Body!.rotation.x += k * (0.10 - 0.08 * up + 0.05 * hit); if (a.rig.Eyes) a.rig.Eyes.position.y -= 0.02 * k; },
@@ -118,25 +142,26 @@ export function blows(t: number, at: number[], big: number): [number, number] {
 
 /* ---------- in between ---------- */
 type Idle = (a: Act, u: number, t: number) => void; // u: seconds into it, of 5
+const left = (a: Act) => a.g ?? 1;
 const IDLE = 5, idles: Record<string, Idle> = {
-  drum: (a, u, t) => { if (a.arms) drum(a.arms, "R", hold(u, 0, 0.4, 3.4, 4), t); },
+  drum: (a, u, t) => { if (a.arms) drum(a.arms, "R", left(a) * hold(u, 0, 0.4, 3.4, 4), t); },
   /** Turns a hand over, closes it finger by finger, and opens it again. */
-  fist: (a, u) => { const k = hold(u, 0, 0.9, 3.9, 4.9); if (!a.arms) return; bring(a.arms, "R", k, [0.23, 1.09, 0.50], [-0.35, 0.55, 0.75], [1, 0.2, 0.2]); lift5(a.arms, "R", k, (i) => 0.08 + 0.9 * hold(u, 1.1 + (3 - Math.min(i, 3)) * 0.16, 1.6 + (3 - Math.min(i, 3)) * 0.16, 3.0, 3.6)); a.rig.Head!.rotation.x += 0.18 * k; a.rig.Head!.rotation.y += 0.22 * k; },
-  think: (a, u, t) => { const k = hold(u, 0, 0.9, 4, 4.9); if (!a.arms) return; for (const s of ["L", "R"] as const) { bring(a.arms, s, k, [0.183, 1.0, 0.44], [-0.18, 0.62, 0.78], [-0.1, 0.8, -0.6], 0.1); lift5(a.arms, s, k, (i) => 0.10 + 0.05 * Math.sin(t * 2.2 + i * 0.7)); } a.rig.Head!.rotation.x += 0.06 * k; },
-  arms: (a, u) => { const k = hold(u, 0, 0.9, 3.8, 5); for (const n of ["Scythe", "Staff", "Flag"] as const) if (a.rig[n]) wield(a, n, k); },
-  thumb: (a, u) => { const k = hold(u, 0, 0.6, 2.4, 3.1); if (!a.arms) return; bring(a.arms, "L", k, [0.30, 1.13, 0.52], [-0.5, 0.1, 0.85], [0, 1, 0]); lift5(a.arms, "L", k, (i) => (i === 4 ? -0.1 : 1)); a.rig.Head!.rotation.x += 0.1 * arc(u, 0.9, 1.6); },
-  about: (a, u) => { const k = hold(u, 0, 0.5, 4.2, 5); a.rig.Body!.rotation.y += 0.32 * k * Math.sin(u * 1.5); if (a.rig.Eyes) a.rig.Eyes.position.x += 0.03 * k * Math.sin(u * 1.5 + 0.4); },
-  hop: (a, u) => { a.rig.Body!.position.y += 0.07 * (arc(u, 0.2, 0.55) + arc(u, 0.62, 0.97)); a.rig.Body!.rotation.z += 0.05 * Math.sin(u * 9) * hold(u, 0, 0.2, 1, 1.3); },
-  sway: (a, u) => { if (a.rig.Head) a.rig.Head.rotation.z += 0.09 * Math.sin(u * 1.25) * hold(u, 0, 0.5, 4.4, 5); },
+  fist: (a, u) => { const k = left(a) * hold(u, 0, 0.9, 3.9, 4.9); if (!a.arms) return; bring(a.arms, "R", k, [0.23, 1.09, 0.50], [-0.35, 0.55, 0.75], [1, 0.2, 0.2]); lift5(a.arms, "R", k, (i) => 0.08 + 0.9 * hold(u, 1.1 + (3 - Math.min(i, 3)) * 0.16, 1.6 + (3 - Math.min(i, 3)) * 0.16, 3.0, 3.6)); a.rig.Head!.rotation.x += 0.18 * k; a.rig.Head!.rotation.y += 0.22 * k; },
+  think: (a, u, t) => { const k = left(a) * hold(u, 0, 0.9, 4, 4.9); if (!a.arms) return; for (const s of ["L", "R"] as const) { bring(a.arms, s, k, [0.1725 + ((a.arms[s].hand?.thick ?? 0.0137) - 0.0137), 1.0, 0.44], [-0.18, 0.62, 0.78], [-0.1, 0.8, -0.6], 0.1); lift5(a.arms, s, k, (i) => 0.10 + 0.018 * Math.sin(t * 2.2 + i * 0.7)); } a.rig.Head!.rotation.x += 0.06 * k; },
+  arms: (a, u) => { const k = left(a) * hold(u, 0, 0.9, 3.8, 5); for (const n of ["Scythe", "Staff", "Flag"] as const) if (a.rig[n]) wield(a, n, k); },
+  thumb: (a, u) => { const k = left(a) * hold(u, 0, 0.6, 2.4, 3.1); if (!a.arms) return; bring(a.arms, "L", k, [0.30, 1.13, 0.52], [-0.5, 0.1, 0.85], [0, 1, 0]); lift5(a.arms, "L", k, (i) => (i === 4 ? -0.1 : 1)); a.rig.Head!.rotation.x += 0.1 * arc(u, 0.9, 1.6); },
+  about: (a, u) => { const k = left(a) * hold(u, 0, 0.5, 4.2, 5); a.rig.Body!.rotation.y += 0.32 * k * Math.sin(u * 1.5); if (a.rig.Eyes) a.rig.Eyes.position.x += 0.03 * k * Math.sin(u * 1.5 + 0.4); },
+  hop: (a, u) => { a.rig.Body!.position.y += left(a) * 0.07 * (arc(u, 0.2, 0.55) + arc(u, 0.62, 0.97)); a.rig.Body!.rotation.z += left(a) * 0.05 * Math.sin(u * 9) * hold(u, 0, 0.2, 1, 1.3); },
+  sway: (a, u) => { if (a.rig.Head) a.rig.Head.rotation.z += left(a) * 0.09 * Math.sin(u * 1.25) * hold(u, 0, 0.5, 4.4, 5); },
 };
 const OWN: Record<string, string[]> = { scythe: ["arms", "drum", "fist"], typing: ["drum", "think", "fist"], staff: ["arms", "think", "drum"], float: ["drum", "thumb", "arms"], hops: ["about", "hop"], hammer: ["about", "hop"], nod: ["sway"] };
 const SLOT = 11;
 /** What someone is doing at this moment without being asked: usually nothing, sometimes a little thing, and now and then their job. */
-export function pastime(move: string, seed: number, t: number): { job: number; idle: Idle | null; u: number } {
+export function pastime(move: string, seed: number, t: number): { n: number; job: number; idle: Idle | null; u: number } {
   const n = Math.floor(t / SLOT + seed * 0.37), u = (t / SLOT + seed * 0.37 - n) * SLOT, c = chance(n * 3.1 + seed * 17), own = OWN[move] ?? OWN.nod;
-  if (c < 0.40) return { job: hold(u, 0.3, 1.1, SLOT - 2, SLOT - 1), idle: null, u };
-  if (c < 0.82 && u < IDLE) return { job: 0, idle: idles[own[Math.floor(chance(n * 7.7 + seed * 5) * own.length)]], u };
-  return { job: 0, idle: null, u };
+  if (c < 0.40) return { n, job: hold(u, 0.3, 1.1, SLOT - 2, SLOT - 1), idle: null, u };
+  if (c < 0.82 && u < IDLE) return { n, job: 0, idle: idles[own[Math.floor(chance(n * 7.7 + seed * 5) * own.length)]], u };
+  return { n, job: 0, idle: null, u };
 }
 
 /** A letter has come by raven: an arm is held out for the bird, the letter taken from it, opened, read and thrown to the orb. */
@@ -177,10 +202,10 @@ export const MOVES: Record<string, Mover> = {
   float: { needs: ["ArmL", "ForeL", "ArmR", "ForeR", "HandL", "HandR", "Head", "Body", "Chest"], seconds: 6.4, wide: 1, cues: [[0.92, tick], [1.22, tick], [1.32, shimmer, [0, 1.56, 0.02]], [3.42, () => beep(660)], [5.0, () => beep(330)]], move: (a, t) => {
     const arms = a.arms; if (!arms) return; const head = a.rig.Head!, cut = ease((t - 4.1) / 0.2);
     arms.lean = 0.17 * hold(t, 0, 0.8, 5.2, 6.2);
-    bring(arms, "L", hold(t, 0.05, 0.8, 5.2, 6.2), [0.385, 0.875, 0.30], [0.02, -0.10, 1], [-1, 0, 0], 0.30); // on the arm of the chair
+    bring(arms, "L", hold(t, 0.05, 0.8, 5.2, 6.2), [0.385, 0.875, 0.30], [0.02, -0.10, 1], [-1, 0, 0], 0.30); arms.L.to.y += 0.16 * (arc(t, 0.05, 0.95) + arc(t, 5.05, 6.15)); // on the arm of the chair, lifted clear of the edge of the table
     toEar(arms, hold(t, 0.2, 0.75, 2.5, 3.1), 0.035 * (1 - arc(t, 0.80, 1.04) - arc(t, 1.10, 1.34)) * (1 - ease((t - 1.3) / 0.2)));
     const s = hold(t, 2.75, 3.35, 4.15, 4.75); // up to the brow, held, and cut away
-    bring(arms, "R", s, [0.42 + 0.10 * cut, 1.555 + 0.04 * cut, 0.25 + 0.10 * cut], [-0.72, 0.58, 0.30], [-0.28, 0.09, -0.86], 0); lift5(arms, "R", s, (i) => (i === 4 ? 0.35 : 0.02));
+    arms.R.head = Math.max(arms.R.head, s); bring(arms, "R", s, [0.42 + 0.10 * cut, 1.555 + 0.04 * cut, 0.25 + 0.10 * cut], [-0.72, 0.58, 0.30], [-0.28, 0.09, -0.86], 0); lift5(arms, "R", s, (i) => (i === 4 ? 0.35 : 0.02));
     head.rotation.x += -0.07 * hold(t, 0.2, 0.9, 5.1, 6) + 0.05 * (arc(t, 0.86, 1.08) + arc(t, 1.16, 1.38)) + 0.12 * arc(t, 4.1, 4.7); head.rotation.y *= 1 - 0.6 * hold(t, 2.7, 3.3, 4.3, 5); head.rotation.z -= 0.05 * hold(t, 0.6, 0.9, 1.4, 2.0);
     for (const { m } of a.mats) if (m.userData.screen) { const u = m.userData.screen; u.uOn.value = t < 1.3 ? 0 : t < 4.95 ? Math.min(1, (t - 1.3) / 0.75) : Math.max(0, 1 - (t - 4.95) / 0.55); u.uOff.value = t > 4.95 ? 1 : 0; u.uSince.value = t - 1.3; } } },
   nod: { needs: [], seconds: 1.8, cues: [[0.3, chime, [0, 1.5, 0.35]]], move: ({ rig, mats }, t) => { const k = arc(t, 0, 1.8); if (rig.ArmR && !rig.HandR) rig.ArmR.rotation.x -= 1.0 * k; if (rig.Head) rig.Head.rotation.x += 0.3 * arc(t, 0.3, 1.2); for (const { m } of mats) if (m.name === "tintglow") m.emissiveIntensity *= 1 + 2 * k; } },
@@ -206,6 +231,11 @@ export function pose({ rig, rest, mats, arms, t }: Act, st: { hot: number; work:
   // The raised palm faces away from the candles, so it borrows some light from the orb it is greeting.
   for (const { m } of mats) if (m.name === "raised") { m.emissive.r += 0.10 * raise; m.emissive.g += 0.062 * raise; m.emissive.b += 0.034 * raise; }
   if (!arms) return;
-  if (!still) for (const [s, n] of [["L", 0], ["R", 3]] as const) lift5(arms, s, 1, (i) => 0.03 * Math.sin(t * 0.9 + i * 1.3 + n)); // never quite still
+  arms.lift = breath * 0.005;
+  if (!still) for (const [s, n] of [["L", 0], ["R", 3]] as const) { // never quite still: the hands shift on the wood, and a finger stirs now and then
+    const o = arms[s]; o.to.x += 0.006 * slow(t * 0.8, n + arms.seed); o.to.z += 0.007 * slow(t * 0.7, n + 5 + arms.seed); q.setFromAxisAngle(UP, 0.05 * slow(t * 0.6, n + 2 + arms.seed)); o.turn.premultiply(q);
+    const u = t % 6.7, one = Math.floor(t / 6.7) * 3.1 + n + arms.seed, who = Math.floor(chance(one) * 4), stir = chance(one + 9) < 0.55 ? arc(u, 1 + 3 * chance(one + 4), 1.7 + 3 * chance(one + 4)) : 0;
+    lift5(arms, s, 1, (i) => 0.035 * Math.sin(t * 0.9 + i * 1.3 + n) - 0.045 - 0.16 * stir * (i === who ? 1 : Math.abs(i - who) === 1 ? 0.3 : 0));
+  }
   bring(arms, side > 0 ? "R" : "L", raise, [0.42, 1.27, 0.40], [0.08 + 0.10 * Math.sin(since * 9), 1, 0.12], [-1, 0, 0], 0.04); // "that one is mine"
 }

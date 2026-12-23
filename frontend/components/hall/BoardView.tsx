@@ -189,6 +189,17 @@ function ListPage({ board, records, agents, onOpen }: { board: BoardId; records:
 /** An entry as the butler reads it: what matters first, then the words it came with. */
 const aloud = (e: Entry) => [e.short_title || e.title, e.preview, waits(e) ? `What you need to do: ${e.asks ? sentence(e.asks) : "look at what the audit found."}` : "You need to do nothing.", `${toneOf(e).say}.`, ...e.discrepancies, e.executive_summary && `The auditor writes: ${e.executive_summary}`, e.summary && `The original reads: ${e.summary}`].filter(Boolean).join("\n");
 
+/** The things one seldom does with an entry, out of the way until they are asked for. */
+function More({ children }: { children: React.ReactNode }) {
+  const box = useRef<HTMLDetailsElement>(null), shut = () => { if (box.current) box.current.open = false; };
+  return (
+    <details ref={box} className={css.more} onClick={(e) => (e.target as HTMLElement).tagName === "BUTTON" && shut()} onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && shut()}
+      onKeyDown={(e) => { if (e.key === "Escape" && box.current?.open) { e.preventDefault(); e.stopPropagation(); shut(); (box.current.firstElementChild as HTMLElement).focus(); } }}>
+      <summary>More</summary><div>{children}</div>
+    </details>
+  );
+}
+
 /** What is written on the board being read. It lies exactly on the slate, which the viewer stands straight in front of. */
 export default function BoardView({ open, there, records, all, agents, topics, still, onOpen, onClose, onRate, onChanged, onAway }: {
   open: Open; there: boolean; records: Entry[]; all: Entry[] | null; agents: AgentInfo[] | null; topics: Topic[]; still: boolean;
@@ -253,9 +264,10 @@ export default function BoardView({ open, there, records, all, agents, topics, s
           <div className={css.does}>
             {app && <button type="button" className={css.main} onClick={mail.begin}>{mail.draft !== null ? "Go on with your reply" : "Write reply"}</button>}
             <span role="group" aria-label="Rating">{RATINGS.map((r) => <button key={r.id} type="button" aria-pressed={entry.rating === r.id} onClick={() => onRate(entry.id, r.id)}>{r.name}</button>)}</span>
-            {!heavyHere && <button type="button" onClick={move}>{entry.on_board ? "Put back into the orb" : "Move to the Great Board"}</button>}
+            <More>{!heavyHere && <button type="button" onClick={move}>{entry.on_board ? "Put back into the orb" : "Move to the Great Board"}</button>}
             <button type="button" onClick={() => mark({ is_baseline: !entry.is_baseline }, entry.is_baseline ? "Baseline cleared." : "This is now the baseline.")}>{entry.is_baseline ? "Clear baseline" : "Set as baseline"}</button>
-            <button type="button" onClick={() => onAway(entry, "archive")}>Archive</button><button type="button" className={css.burn} onClick={() => onAway(entry, "trash")}>Delete</button><span role="status">{said || trouble}</span>
+              <button type="button" onClick={() => onAway(entry, "archive")}>Archive</button></More>
+            <button type="button" className={css.burn} onClick={() => onAway(entry, "trash")}>Delete</button><span role="status">{said || trouble}</span>
           </div>) : brief ? <><AskLine onAsk={news.ask} busy={!!news.said?.busy} hears={!!news.brief?.hears} /><div className={css.does}><button type="button" onClick={() => onOpen({ board: "needs", entry: null })}>What needs you</button></div></>
           : open.board !== "great" ? <div className={css.does}>{open.board === "needs" && <button type="button" onClick={() => onOpen({ board: "needs", entry: null, brief: true })}>Morning brief</button>}<button type="button" onClick={() => onOpen({ board: "great", entry: null })}>Go to the Great Board</button></div> : null}>
           {entry ? <EntryPage entry={entry} who={who} still={still} onAudit={!v!.audited || entry.audit_status === "UNVERIFIED" ? audit : null} auditing={running} trouble={run?.id === id ? run?.why ?? "" : ""} reply={app ? <ReplyPart entry={entry} who={who} app={app} mail={mail} /> : null} />

@@ -7,7 +7,7 @@ import css from "./undo.module.css";
 export interface Note { key: number; text: string; undo?: () => void }
 
 /** A strip of parchment at the bottom of the window. Its lower edge smoulders away; when that is over, so is the chance to undo. Pointing at it holds the fire. */
-export default function Undo({ note, onGone }: { note: Note | null; onGone: () => void }) {
+export default function Undo({ note, onGone, small = false }: { note: Note | null; onGone: () => void; small?: boolean }) {
   const undo = note?.undo;
   useEffect(() => {
     if (!undo) return;
@@ -16,7 +16,7 @@ export default function Undo({ note, onGone }: { note: Note | null; onGone: () =
   }, [undo]);
   return (
     <div className={css.place} role="status">
-      {note && <div key={note.key} className={css.strip}><p>{note.text}</p>{undo && <button type="button" onClick={undo}>Undo</button>}<i aria-hidden onAnimationEnd={onGone} /></div>}
+      {note && <div key={note.key} className={css.strip} data-small={small}><p>{note.text}</p>{undo && <button type="button" onClick={undo}>Undo</button>}<i aria-hidden onAnimationEnd={onGone} /></div>}
     </div>
   );
 }

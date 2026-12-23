@@ -10,6 +10,8 @@ import { DOOR, RHYTHM, WING, type Catch } from "./mail";
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 const WS_URL = process.env.NEXT_PUBLIC_WS_URL || "ws://localhost:8000/ws";
 
+/** A scroll that burns, or comes back out of the fire, and what is written on it. */
+export interface Burn { back: boolean; title: string; by: string; text: string }
 /** What the scene is acting out. Read every frame, so it lives in a ref rather than in state. */
 export interface Live {
   letters: { who: string; raven: boolean }[]; // waiting at the door or for the raven, by who sent them
@@ -23,7 +25,7 @@ export interface Live {
   thanks: Partial<Record<Agent, number>>; // when each member's last letter was picked up, same clock
   poke: Partial<Record<Agent, number>>; // when each was last clicked, same clock
   spark: { at: number; pos: THREE.Vector3; hue: string; wide: number; kind: number } | null; // the last shower of sparks; see BURST_VERT for the kinds
-  burns: ("away" | "back")[]; // scrolls waiting to burn, or to come back
+  burns: Burn[]; // scrolls waiting to burn, or to come back
   fetching: boolean; // something was asked for and has not come yet: the orb's rings turn until it has
   sorting: boolean; // Gemma is reading an entry to sort it
 }
