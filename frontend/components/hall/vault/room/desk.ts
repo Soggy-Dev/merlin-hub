@@ -7,7 +7,7 @@ import { fireMean } from "../../stage";
 export const TOP = 0.803;
 export const AT = {
   book: new THREE.Vector3(0, TOP, 0.58), page: 0.0265, well: new THREE.Vector3(-0.285, TOP + 0.038, 0.545), stack: new THREE.Vector3(0.315, TOP, 0.445), purse: new THREE.Vector3(-0.345, TOP, 0.465),
-  scale: new THREE.Vector3(0.475, TOP, 0.545), arm: 0.112, stamp: new THREE.Vector3(0.268, TOP, 0.575), mark: new THREE.Vector3(0.095, TOP, 0.58),
+  scale: new THREE.Vector3(0.525, TOP, 0.545), arm: 0.112, stamp: new THREE.Vector3(0.268, TOP, 0.575), mark: new THREE.Vector3(0.095, TOP, 0.58),
 };
 export const COIN = { r: 0.021, h: 0.0066 }, PEN = 0.05, KNOB = 0.082; // from the nib to where the quill is held; from the stamp's foot to its knob
 const W = 0.19, H = 0.27, UP = new THREE.Vector3(0, 1, 0);
@@ -26,7 +26,7 @@ const other = (g: THREE.BufferGeometry, z = 1) => { g.scale(-1, 1, z); if (z > 0
 
 export class Desk {
   group = new THREE.Group(); quill = new THREE.Group(); stamp = new THREE.Group(); scroll = new THREE.Group(); coin: THREE.Mesh; loose: THREE.Mesh[]; pans: THREE.Group[]; tilt = { x: 0, v: 0 }; swing = { x: 0, v: 0 };
-  private beam = new THREE.Group(); private flying: THREE.Mesh; private made: THREE.MeshStandardMaterial[] = []; private trash: { dispose: () => void }[] = []; private ink = { uTex: { value: null as THREE.Texture | null }, uRow: { value: 6 } }; private seal = { uK: { value: 0 }, uHot: { value: 0 } };
+  private beam = new THREE.Group(); private flying: THREE.Mesh; private made: THREE.MeshStandardMaterial[] = []; private trash: { dispose: () => void }[] = []; private ink = { uTex: { value: null as THREE.Texture | null }, uRow: { value: 6 } }; private old = { uTex: { value: null as THREE.Texture | null }, uRow: { value: 6 } }; private bent: [THREE.BufferGeometry, number][] = []; private seal = { uK: { value: 0 }, uHot: { value: 0 } };
   constructor() {
     const mat = (c: string, rough: number, metal = 0, shine = 0.6) => { const m = stuff(c, rough, metal, shine); this.made.push(m); return m; }, add = (g: THREE.BufferGeometry, m: THREE.Material, to: THREE.Object3D = this.group) => { const o = new THREE.Mesh(g, m); this.trash.push(g, m); to.add(o); return o; };
     const hide = mat("#3a1218", 0.55), edge = mat("#cdb482", 0.85), gold = mat("#e6b850", 0.27, 0.9, 1.9), dark = mat("#17181d", 0.35, 0.2, 1.1), white = mat("#e8e4da", 0.7), red = mat("#8e1420", 0.42, 0, 0.9), steel = mat("#9fb0c4", 0.3, 0.9, 1.5);
@@ -41,6 +41,10 @@ export class Desk {
     const wrote = (u: Record<string, THREE.IUniform>, frag: string) => { const m = new THREE.ShaderMaterial({ uniforms: u, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, side: THREE.DoubleSide, vertexShader: "varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }", fragmentShader: frag }); return m; };
     const pen = "vec2 p=vec2(vUv.x,1.0-vUv.y); vec4 t=texture2D(uTex,vec2(p.x,1.0-p.y));", mine = add(leaf(0.0095).scale(-1, 1, -1), wrote(this.ink, `uniform sampler2D uTex; uniform float uRow; varying vec2 vUv; void main(){ ${pen} float r=floor(p.y*14.0), now_=floor(uRow); if(r>now_||(r==now_&&p.x>0.09+0.82*fract(uRow))) discard; gl_FragColor=vec4(t.rgb/max(t.a,0.01),t.a);\n#include <colorspace_fragment>\n }`), book); mine.position.y = AT.page + 0.0006;
     const full = add(leaf(0.0095).scale(1, 1, -1), wrote({ uTex: this.ink.uTex }, `uniform sampler2D uTex; varying vec2 vUv; void main(){ vec2 p=vec2(1.0-vUv.x,1.0-vUv.y); vec4 t=texture2D(uTex,vec2(p.x,1.0-p.y)); gl_FragColor=vec4(t.rgb/max(t.a,0.01),t.a*0.8);\n#include <colorspace_fragment>\n }`), book); full.position.y = AT.page + 0.0006; mine.renderOrder = full.renderOrder = 1;
+    // what is written on the leaf that turns: underneath the page he has just filled, on top the one before it
+    const under = new THREE.Mesh(leaf(0.03).scale(1, 1, -1), (mine.material as THREE.ShaderMaterial).clone()), over = new THREE.Mesh(leaf(0.03).scale(1, 1, -1), (full.material as THREE.ShaderMaterial).clone()), um = under.material as THREE.ShaderMaterial, om = over.material as THREE.ShaderMaterial;
+    um.uniforms = this.old; om.uniforms = { uTex: this.ink.uTex }; this.old.uTex = this.ink.uTex; um.side = THREE.FrontSide; om.side = THREE.BackSide; under.renderOrder = over.renderOrder = 1; this.flying.add(under, over); this.trash.push(under.geometry, over.geometry, um, om);
+    this.bent = [[this.flying.geometry, 0], [under.geometry, -0.0006], [over.geometry, 0.0006]];
     const mark = add(new THREE.PlaneGeometry(0.085, 0.085).rotateX(-Math.PI / 2), wrote(this.seal, `uniform float uK,uHot; varying vec2 vUv; void main(){ vec2 p=(vUv-0.5)*2.0; float r=length(p); vec2 q=abs(fract(vec2(p.x+p.y,p.x-p.y)*1.55+0.5)-0.5); float net=smoothstep(0.13,0.09,min(q.x,q.y))*step(r,0.66), ring=smoothstep(0.05,0.02,abs(r-0.82)); float a=max(net,ring)*uK*(0.82+0.18*sin(p.x*41.0)*sin(p.y*37.0)); gl_FragColor=vec4(mix(vec3(0.42,0.03,0.04),vec3(2.6,1.5,0.4),uHot),a);\n#include <colorspace_fragment>\n }`)); mark.position.copy(AT.mark).setY(paper(AT.mark.x) + 0.0012); mark.renderOrder = 2;
 
     // inkwell and quill. The nib is the quill's origin, and it points up along y.
@@ -53,11 +57,11 @@ export class Desk {
     const coin = mat("#f0c052", 0.32, 0.72, 1.9); coin.userData.lit.multiplyScalar(2.6); add(join([...heap(AT.stack.x, AT.stack.z, 5), ...heap(AT.purse.x, AT.purse.z, 7), ...heap(-0.405, 0.51, 12), ...heap(-0.35, 0.525, 4), ...heap(-0.455, 0.455, 6)]), coin).position.y = TOP; const silver = mat("#aab4c0", 0.28, 0.95, 1.6); add(join(heap(-0.40, 0.58, 5)), silver).position.y = TOP;
     this.loose = [0, 1, 2].map(() => add(disc.clone(), coin)); this.coin = add(new THREE.CylinderGeometry(0.027, 0.027, 0.005, 32), coin); disc.dispose();
 
-    // the scales: a pillar, a beam that swings, and two pans that hang straight whatever the beam does
-    const s = new THREE.Group(), high = 0.285; s.position.copy(AT.scale); this.group.add(s); add(join([pole(0.05, 0.042, 0.012, 0, 0.006, 0, 32), pole(0.036, 0.012, 0.018, 0, 0.021, 0, 28), pole(0.0065, 0.0055, high - 0.03, 0, high / 2 + 0.01, 0, 16), new THREE.SphereGeometry(0.0125, 18, 12).translate(0, high + 0.018, 0)]), gold, s); this.beam.position.y = high; s.add(this.beam);
+    // the scales: a pillar, a beam that swings, and two pans that hang straight whatever the beam does. The widest gap between the cords faces him, so that a hand fits in
+    const s = new THREE.Group(), high = 0.325; s.position.copy(AT.scale); this.group.add(s); add(join([pole(0.05, 0.042, 0.012, 0, 0.006, 0, 32), pole(0.036, 0.012, 0.018, 0, 0.021, 0, 28), pole(0.0065, 0.0055, high - 0.03, 0, high / 2 + 0.01, 0, 16), new THREE.SphereGeometry(0.0125, 18, 12).translate(0, high + 0.018, 0)]), gold, s); this.beam.position.y = high; s.add(this.beam);
     add(join([new THREE.CylinderGeometry(0.0042, 0.0042, AT.arm * 2, 12).rotateZ(Math.PI / 2), ...[-1, 1].map((k) => new THREE.SphereGeometry(0.008, 14, 10).translate(k * AT.arm, 0, 0)), new THREE.ConeGeometry(0.004, 0.05, 10).rotateX(Math.PI).translate(0, -0.028, 0)]), gold, this.beam);
-    this.pans = [-1, 1].map(() => { const g = new THREE.Group(); s.add(g); const cords = [0, 1, 2].map((i) => { const a = (i * Math.PI * 2) / 3 + 1.21, from = new THREE.Vector3(), to = new THREE.Vector3(Math.cos(a) * 0.046, -0.145, Math.sin(a) * 0.046); return new THREE.TubeGeometry(new THREE.LineCurve3(from, to), 1, 0.0011, 5); }); add(join([...cords, new THREE.LatheGeometry([[0.001, -0.158], [0.022, -0.156], [0.04, -0.149], [0.048, -0.1425], [0.0465, -0.1415], [0.038, -0.147], [0.02, -0.1535], [0.001, -0.155]].map(([x, y]) => new THREE.Vector2(x, y)), 32)]), gold, g); return g; });
-    add(join([pole(0.018, 0.0165, 0.026, 0, -0.1415, 0, 24), pole(0.006, 0.0045, 0.012, 0, -0.1225, 0, 12), new THREE.SphereGeometry(0.0065, 12, 8).translate(0, -0.115, 0)]), steel, this.pans[1]);
+    this.pans = [-1, 1].map(() => { const g = new THREE.Group(); s.add(g); const cords = [0, 1, 2].map((i) => { const a = (i * Math.PI * 2) / 3 + Math.PI / 2, from = new THREE.Vector3(), to = new THREE.Vector3(Math.cos(a) * 0.060, -0.184, Math.sin(a) * 0.060); return new THREE.TubeGeometry(new THREE.LineCurve3(from, to), 1, 0.0011, 5); }); add(join([...cords, new THREE.LatheGeometry([[0.001, -0.198], [0.030, -0.196], [0.052, -0.189], [0.062, -0.1815], [0.0605, -0.1805], [0.050, -0.187], [0.028, -0.1935], [0.001, -0.195]].map(([x, y]) => new THREE.Vector2(x, y)), 32)]), gold, g); return g; });
+    add(join([pole(0.018, 0.0165, 0.026, 0, -0.1815, 0, 24), pole(0.006, 0.0045, 0.012, 0, -0.1625, 0, 12), new THREE.SphereGeometry(0.0065, 12, 8).translate(0, -0.155, 0)]), steel, this.pans[1]);
 
     // the stamp, and a scroll with a red seal that is only there when it is held up
     add(join([pole(0.036, 0.034, 0.013, 0, 0.0065, 0, 28), pole(0.0255, 0.013, 0.02, 0, 0.022, 0, 24)]), gold, this.stamp); add(join([pole(0.0115, 0.0085, 0.036, 0, 0.049, 0, 18), new THREE.SphereGeometry(0.0185, 20, 14).scale(1, 0.9, 1).translate(0, KNOB, 0)]), hide, this.stamp); this.group.add(this.stamp);
@@ -69,14 +73,19 @@ export class Desk {
   /** Everything in its own place. What is in a hand is moved from there afterwards. */
   reset() { this.quill.position.copy(AT.well); this.quill.quaternion.setFromUnitVectors(UP, LEAN); this.stamp.position.copy(AT.stamp); this.stamp.quaternion.identity(); this.loose.forEach((c, i) => { c.position.set(AT.stack.x, TOP + (5.5 + i) * COIN.h, AT.stack.z); c.quaternion.identity(); }); this.coin.position.set(AT.purse.x, TOP + 7 * COIN.h + 0.0027, AT.purse.z); this.coin.quaternion.identity(); }
   /** `row`: how far the page is written, in lines. `leaf`: how far it is turned over, 0 to 1. */
-  write(row: number, leaf: number) { this.ink.uRow.value = leaf > 0.02 ? -1 : row; this.flying.visible = leaf > 0.001 && leaf < 0.999; this.flying.rotation.z = Math.PI * (1 - leaf); }
+  write(row: number, leaf: number) {
+    const turning = leaf > 0.001 && leaf < 0.999; this.ink.uRow.value = turning ? -1 : row; this.flying.visible = turning; if (!turning) return; this.old.uRow.value = row; this.flying.rotation.z = Math.PI * (1 - leaf);
+    const k = THREE.MathUtils.smoothstep(leaf, 0, 0.45), bend = -0.0095 + 0.0395 * k - 0.0205 * THREE.MathUtils.smoothstep(leaf, 0.7, 1); // it lies as flat as the page, bows as it is lifted, and lies flat again
+    this.flying.position.y = AT.page + 0.0003 + 0.0017 * k;
+    for (const [g, off] of this.bent) { const p = g.getAttribute("position"); for (let i = 0; i < p.count; i++) { const x = p.getX(i) / W; p.setY(i, bend * Math.sin(Math.min(1, x * 1.15) * Math.PI) - 0.002 * x * (2 * k - 1) + off); } p.needsUpdate = true; if (!off) g.computeVertexNormals(); }
+  }
   /** `near`: how many coins lie in the pan on his side. The far one holds a weight of three. The beam has weight of its own, so it swings before it rests. */
   weigh(near: number, dt: number) {
     spring(this.tilt, -0.2 * (1 - near / 3), dt, 5.2, 0.16); const a = this.tilt.x; this.beam.rotation.z = a;
     this.pans.forEach((p, i) => { const k = i ? 1 : -1; p.position.set(k * AT.arm * Math.cos(a), this.beam.position.y + k * AT.arm * Math.sin(a), 0); p.rotation.z = -this.tilt.v * 0.05; });
   }
   /** Where coin `i` lies in the near pan. */
-  pan(i: number, out: THREE.Vector3) { const p = this.pans[0]; return out.set(AT.scale.x + p.position.x + [0, 0.003, -0.002][i], AT.scale.y + p.position.y - 0.151 + (i + 0.5) * COIN.h, AT.scale.z + p.position.z); }
+  pan(i: number, out: THREE.Vector3) { const p = this.pans[0]; return out.set(AT.scale.x + p.position.x + [0, 0.003, -0.002][i], AT.scale.y + p.position.y - 0.191 + (i + 0.5) * COIN.h, AT.scale.z + p.position.z); }
   /** The stamp's mark on the page: glowing when it is fresh, then red, then dry and gone. */
   press(since: number) { this.seal.uHot.value = since < 0 ? 0 : Math.exp(-since * 1.6); this.seal.uK.value = since < 0 ? 0 : ease(since / 0.05) * (1 - ease((since - 24) / 3)); }
   light(k: number) { for (const m of this.made) { m.emissive.copy(m.userData.lit); m.emissiveIntensity = k; m.envMapIntensity = m.userData.mirror * k * Math.max(0.4, fireMean()); } }
