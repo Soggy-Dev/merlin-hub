@@ -33,7 +33,7 @@ FORM: Dict[str, Any] = {
 
 def look(local: Local, payload: str, entry: str = "", files: str = "", reported: List[Dict[str, Any]] | None = None) -> Dict[str, Any]:
     """`payload`: what the auditor reads. `entry` and `files`: the words its numbers may come from. The caller holds the graphics card."""
-    thought = local.ask([{"role": "system", "content": THINK}, {"role": "user", "content": payload}], think=True, most=6000, temperature=0.2)
+    thought = local.ask([{"role": "system", "content": THINK}, {"role": "user", "content": payload}], think=True, most=6000)
     if not thought.strip():
         raise ValueError("the local model didn't finish thinking")
     said = json.loads(local.ask([{"role": "system", "content": checks.AUDIT_SYSTEM}, {"role": "user", "content": f"{payload}\n\nYour own notes from going through it:\n{thought[-6000:]}\n\nFill in the form now."}], schema=FORM, most=3500))

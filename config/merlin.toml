@@ -95,7 +95,10 @@ context = 16384
 timeout_sec = 300
 start_timeout_sec = 90
 # Symmetric q8_0 only: anything else silently falls back to the processor. No picture model (mmproj).
-server_args = ["--models-max", "1", "--models-memory-margin", "256", "--sleep-idle-seconds", "60", "--load-mode", "mmap", "-ngl", "99", "-c", "16384", "-np", "1", "-b", "2048", "-ub", "512", "-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0", "--cache-ram", "512", "--jinja", "--no-ui"]
+server_args = ["--models-max", "1", "--models-memory-margin", "256", "--sleep-idle-seconds", "60", "--load-mode", "mmap", "-ngl", "99", "-c", "16384", "-np", "1", "-b", "2048", "-ub", "512", "-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0", "--cache-ram", "512", "--jinja", "--no-ui",
+               "--reasoning-budget", "4000", "--reasoning-budget-message", "\n\nThat is enough thinking. I now write down what I found."]  # without a limit it can go round in circles
+# Qwen's own advice for thinking (its page on Hugging Face). Near temperature 0 it repeats itself without end. Everything without thinking runs at 0.
+thinking = { temperature = 1.0, top_p = 0.95, top_k = 20, min_p = 0.0, presence_penalty = 1.5 }
 
 [trusted_gpu]                                             # Gemma in Ollama: only for your own words and other trusted text
 ollama = "http://127.0.0.1:11434"
