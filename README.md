@@ -79,6 +79,8 @@ MIT Licensed. See [CONTRIBUTING.md](CONTRIBUTING.md) to help expand parsers, con
 
 ## Audit gating and quota handling
 
+**Before anything is sent**, the router on Windows checks it for keys, passwords, money and part numbers (see [The router](#the-router)). While the router isn't running, nothing goes to Gemini.
+
 **Which key an entry goes to** (`backend/routing.py`). Google may use what is sent on a free key to improve its products, so:
 
 | Entry | Key | Models |
@@ -86,20 +88,36 @@ MIT Licensed. See [CONTRIBUTING.md](CONTRIBUTING.md) to help expand parsers, con
 | Engineering, the drone, or anything that can't be told apart from it | paid (`GEMINI_PAID_API_KEY`) | Gemini Helium; Gemini 4 Neon with **Audit with Neon** |
 | Surely something else: it has a clear word of another subject, no engineering word or unit, and the local model sees nothing technical | free (`GEMINI_API_KEY`) | Gemini Helium, then Gemini 4 Hydrogen |
 | Your own finances (words such as "net worth", and the names in `MERLIN_PRIVATE_WORDS`) | none | never audited |
+| Export controlled, or waiting for your answer about it | none | never leaves this PC |
+
+- **Export controlled** is a switch on every entry, and one for a whole topic, in the hall and on the dashboard. Both are off at first. While one is on, no cloud model sees the entry, and Claude, ChatGPT and other agents can't read it. A new entry that mentions ITAR, EAR, export control or a military use is held, and Merlin asks you. Older entries are looked at when you audit them.
 
 - Neither key stands in for the other. When the models of a key are out, busy or fail, the entry becomes `AUDIT_DEFERRED`; an audit it already had stays. No paid key means drone work waits.
-- **Spending** (`backend/spend.py`): at most $5 a month on the paid key, and no new paid audit from $4.50 on. Before a request goes out, the most it can cost is set aside; then the real tokens are counted, with what the model thought. An audit that could cost more than 25 cents asks first. A request Google refuses is sent once more at most; one without an answer isn't repeated and counts in full. If prices change, change `PRICES` there.
+- **Spending** (`config/merlin.toml`, one ledger for the hub and the router): at most $5 a month on the paid key, and no new paid audit from $4.50 on. Before a request goes out, the most it can cost is set aside; then the real tokens are counted, with what the model thought. An audit that could cost more than 25 cents asks first. A request Google refuses is sent once more at most; one without an answer isn't repeated and counts in full. If prices change, change them in `config/merlin.toml`. The paid key works only when it differs from the free one and `enabled` under `[metered_api]` is true.
 - **Auto-audit** (`MERLIN_AUTO_AUDIT`, default `false`): audits new entries once they are rated Result. Tests, duplicates, noise, archived entries and everything from before it was switched on are left alone. What is put off gets one more try after the daily reset (midnight Pacific time).
 - **What counts as verified** (`backend/checks.py`): the model gets this one entry and its files, never other entries. It names the calculation behind each number; the hub does the sum with numbers that stand in the entry. Statements need such a sum or a literal quote from a file. Everything else is listed as "Not confirmed", and then the entry isn't Verified. Changes since the baseline and the run before are worked out here too.
 - `MODEL_DAILY_CAPS` stops a model before its daily limit (default: 20 requests each, also on the paid key). Failed requests and retries count, and a restart doesn't reset the count.
 - `GET /api/audit/status` shows the month's cost and what is left today. `POST /api/submissions/{id}/audit` runs one audit; only the hall and the dashboard may choose Neon or approve a cost.
 - Backend tests: `docker compose exec backend python -m unittest discover -s tests -v`
 
+## The router
+
+`router/` runs on Windows with plain Python and keeps its state in `data/merlin.db` (SQLite). The desktop icon starts it. All models, programs, prices and limits are in `config/merlin.toml`.
+
+- **The check (DLP gate)**: patterns from `config/dlp_patterns.toml`, your own part numbers from `local/dlp_private.toml` (same form, never in Git), and [Betterleaks](https://github.com/betterleaks/betterleaks). When Betterleaks is missing, fails or isn't sure, the answer is no. Money, bank data and export-controlled work never go to any cloud model; CAD and part numbers only to the paid Gemini key, and only for an audit. Pictures are checked by the local model's description of them, not by their pixels.
+- **Rounds**: `merlin round start tasks.toml` lets Claude and Codex work with your subscriptions, one task at a time each. Only you can start one, from a terminal. `merlin bg start` works in the background with the local model and the capped paid key only. At the cap, audits go to the local model and other paid work waits.
+- **Graphics card**: a solver, a game or a full-screen 3D program takes the card. The local models are unloaded, their work waits, and it goes on two minutes after you close the game. **Pause local models** (dashboard; in the hall under Merlin's bell) or `merlin gpu pause` does it by hand, until you switch it back. Programs that are taken for a game by mistake go in `not_games`.
+- **Qwen** may do nothing until its test is passed (`tools/qwen_test.py`, then `approved_for` in `config/merlin.toml`). Its audits are called "Local light check" and are never Verified.
+- **Rules for agents**: write them in `AGENTS.md`; `python tools/sync_agents.py` copies them to `CLAUDE.md` and `GEMINI.md`. All three stay out of Git.
+- **Back to the old routing**: put `MERLIN_ROUTING=v1` in `.env` and run `docker compose up -d backend`. The hub then works without the router and without its check; export control still holds. The month's spending is kept in both.
+- Tests: `python -m venv .venv`, `.venv\Scripts\pip install pytest`, then `.venv\Scripts\python -m pytest`. `-m integration` asks the real Qwen. `python tools/scan_commits.py main..HEAD` looks for secrets in commits.
+- A new source for the briefing is a `Source` in `briefing/sources/__init__.py`: a name, how often, which hosts, a function that returns its items, and whether they are private.
+
 ## Desktop icon (Windows)
 
 `powershell -ExecutionPolicy Bypass -File tools\launcher\install.ps1` puts two icons on the desktop.
 
-- **M.E.R.L.I.N** starts what is not running yet (Docker Desktop, the database and backend, the hall's production build, God's Eye View, the briefing, the dashboard, and the gateway and tunnel once `CLOUDFLARE_TUNNEL_TOKEN` is set) and opens the hall in an Edge window with a profile of its own. On mains power that window uses the fast graphics chip, on battery the frugal one; this is decided when it opens.
+- **M.E.R.L.I.N** starts what is not running yet (the router, Docker Desktop, the database and backend, the hall's production build, God's Eye View, the briefing, the dashboard, and the gateway and tunnel once `CLOUDFLARE_TUNNEL_TOKEN` is set) and opens the hall in an Edge window with a profile of its own. On mains power that window uses the fast graphics chip, on battery the frugal one; this is decided when it opens.
 - **Stop M.E.R.L.I.N** closes the window and stops all of it, the tunnel included. Entries are kept and Docker Desktop stays open.
 - With `MERLIN_MCP_HOST` set (the tunnel's public host name), the hall knocks at that address every two minutes, without a token, and says **Connector offline** when nobody can get through. Double-click the icon again to start what is missing.
 - God's Eye View is looked for in `../gods-eye-view`, or in `MERLIN_GODS_EYE_DIR` from `.env`. Without it the hall opens all the same.
