@@ -24,6 +24,12 @@ class Unavailable(Exception):
 
 class Busy(Unavailable):
     """A simulation has the computer."""
+    line = "simulation"  # what Merlin says about it, see manner.py
+
+
+class Taken(Busy):
+    """A game has the graphics card, or the owner paused the local models."""
+    line = "card_taken"
 
 
 def notes(text: str) -> str:
@@ -33,6 +39,13 @@ def notes(text: str) -> str:
 def _post(url: str, body: Dict[str, Any], timeout: float) -> Any:
     with urllib.request.urlopen(urllib.request.Request(url, json.dumps(body).encode(), {"Content-Type": "application/json"}), timeout=timeout) as r:
         return json.loads(r.read())
+
+
+def card_taken() -> str:
+    """Why no model may use the graphics card now: a game, the owner's own switch, or other work on it. The router knows, see router/gpu.py."""
+    from router import gpu
+
+    return gpu.ask_for_gemma()
 
 
 class Gemma:
@@ -50,6 +63,8 @@ class Gemma:
             raise Unavailable("Gemma isn’t running on this computer.")
 
     def ask(self, system: str, text: str, most: int = 500, as_json: bool = False, stay: str = "0s") -> str:
+        if here(self) and (why := card_taken()):
+            raise Taken(f"{why}, so I leave my language model off the graphics card for now.")
         c, awake = self.cfg, self.awake()
         if not awake and (sim := machine.simulation()) and (machine.graphics_free() or 0) < c["graphics_gb"]:  # awake, it already has its place; else it would land on the processor, which the simulation needs
             raise Busy(f"A simulation is running ({sim}), so I don’t load a language model beside it.")

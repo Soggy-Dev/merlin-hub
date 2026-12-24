@@ -18,7 +18,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from briefing import machine
 
-from . import db
+from . import config, db
 
 QUIET = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
@@ -31,6 +31,19 @@ def _post(url: str, body: Dict[str, Any], timeout: float = 10) -> Any:
 def _get(url: str, timeout: float = 3) -> Any:
     with urllib.request.urlopen(url, timeout=timeout) as r:
         return json.loads(r.read())
+
+
+def ask_for_gemma() -> str:
+    """For the briefing, before it uses its own model: why it can't have the card now. Empty when it can, and when the service is away or the old routing is on."""
+    if config.secret("MERLIN_ROUTING").lower() == "v1":
+        return ""
+    try:
+        s = config.load()["service"]
+        ask = urllib.request.Request(f"http://{s['host']}:{s['port']}/gpu/gemma", b"{}", {"Content-Type": "application/json", "X-Merlin-Secret": config.secret(s["secret_env"])})
+        with urllib.request.urlopen(ask, timeout=12) as r:
+            return str(json.loads(r.read()).get("why") or "")
+    except (OSError, ValueError, KeyError, config.Wrong):
+        return ""
 
 
 class Windows:

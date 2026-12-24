@@ -8,7 +8,7 @@ $Data = Join-Path $env:LOCALAPPDATA 'MERLIN'
 $Profile_ = Join-Path $Data 'edge'
 $BootFile = Join-Path $Data 'boot.json'
 $Log = Join-Path $Data 'launcher.log'
-$HallPort = 3100; $EyePort = 4173; $HubPort = 8000; $BriefPort = 8787
+$HallPort = 3100; $EyePort = 4173; $HubPort = 8000; $BriefPort = 8787; $RouterPort = 8790
 $Hall = "http://localhost:$HallPort/hall"
 New-Item -ItemType Directory -Force $Data | Out-Null
 Add-Type -AssemblyName System.Windows.Forms
@@ -61,6 +61,8 @@ if ($Stop) {
     $h = Get-Listener $HallPort; if (Test-Ours $h $Front 'next') { Stop-Process -Id $h.ProcessId -Force }
     $eye = Get-EyeDir; if ($eye) { $e = Get-Listener $EyePort; if (Test-Ours $e $eye 'vite') { Stop-Process -Id $e.ProcessId -Force } }
     $b = Get-Listener $BriefPort; if (Test-Ours $b $Root 'briefing') { Stop-Process -Id $b.ProcessId -Force }
+    $r = Get-Listener $RouterPort; if (Test-Ours $r $Root 'router') { Stop-Process -Id $r.ProcessId -Force }
+    $q = Get-Listener 8080; if ($q -and $q.CommandLine -and $q.CommandLine.Contains('llama-server') -and $q.CommandLine.Contains('--sleep-idle-seconds')) { Stop-Process -Id $q.ProcessId -Force } # Qwen's server, started by the router
     $said = 'M.E.R.L.I.N. has stopped. Your entries are kept.'
     $docker = Get-Command docker -ErrorAction SilentlyContinue
     if ($docker -and (Invoke-Quiet $docker.Source 'info' $Root 'docker-info' 15) -eq 0) {
@@ -129,6 +131,12 @@ try {
     }
     $cad = Join-Path $Root 'local\cadenv\Scripts\python.exe'
     if (Test-Path $cad) { [void](Start-Quiet $cad "`"$(Join-Path $Root 'tools\drone\update.py')`"" $Root 'drone') }
+
+    # The router: checks what leaves this computer, keeps the ledger, and gives the graphics card to games. Without it nothing goes to Gemini.
+    if (-not (Test-Port $RouterPort)) {
+        $py = Join-Path $Root 'local\briefenv\Scripts\python.exe'; if (-not (Test-Path $py)) { $py = (Get-Command python -ErrorAction SilentlyContinue).Source }
+        if ($py) { [void](Start-Quiet $py "`"$(Join-Path $Root 'router\start.py')`" serve" $Root 'router'); Write-Log 'Started the router' } else { Write-Log 'Python was not found, so there is no router and nothing is sent to Gemini' }
+    }
 
     if (-not (Test-Port $HubPort) -or -not (Test-Url "http://127.0.0.1:$HubPort/api/health" 3)) {
         $docker = Get-Command docker -ErrorAction SilentlyContinue

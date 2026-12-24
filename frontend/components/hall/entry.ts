@@ -1,3 +1,4 @@
+import { staysHere, type Guarded } from "../guard";
 import type { Reply } from "../reply";
 
 /** Turns a stored entry into what the results view shows. Everything here is picked or trimmed from the record; nothing is worked out or invented. */
@@ -17,7 +18,7 @@ export interface WorkedOut {
 /** A file that came in chunks (backend/big_files.py). It is kept with the entry and never audited. */
 export interface LargeFile { id: string; name: string; size_bytes: number }
 export const sizeOf = (bytes: number) => { const [n, unit] = bytes >= 1024 ** 3 ? [bytes / 1024 ** 3, "GB"] : bytes >= 1024 ** 2 ? [bytes / 1024 ** 2, "MB"] : [Math.max(1, bytes / 1024), "KB"]; return `${n < 10 ? Math.round(n * 10) / 10 : Math.round(n)} ${unit}`; };
-export interface Entry {
+export interface Entry extends Guarded {
   rating: Rating | ""; rated_by: string; short_title: string; preview: string; asks: string; why: string; details: Details; worked_out: WorkedOut; on_board: boolean; doubts: { assumption: string; intentional: boolean }[];
   id: string; created_at: string | null; source_agent: string; domain: string; title: string; summary: string; audit_status: string; audit_model?: string; audit_tries?: { model: string; problem: string }[]; executive_summary: string;
   audit_light?: boolean; audit_route?: "" | "private" | "drone" | "general"; audit_note?: string; audit_ask_usd?: number; audit_ask_neon?: boolean; audit_cost_usd?: number; unconfirmed?: string[];
@@ -41,7 +42,8 @@ export function toneOf(e: Pick<Entry, "audit_status" | "doubts" | "audit_light">
   return v.tone === "red" && e.doubts?.length > 0 && e.doubts.every((d) => d.intentional) ? { say: "Check this", tone: "amber", audited: true } : v;
 }
 /** Can it be audited (again)? What one good audit has settled needs no other, and private finances never go out. */
-export const canAudit = (e: Entry) => e.audit_route !== "private" && (!verdictOf(e.audit_status).audited || e.audit_status === "UNVERIFIED" || !!e.audit_light);
+/** What is export controlled, or may be, doesn’t either. */
+export const canAudit = (e: Entry) => !staysHere(e) && e.audit_route !== "private" && (!verdictOf(e.audit_status).audited || e.audit_status === "UNVERIFIED" || !!e.audit_light);
 /** What the owner should do, in the auditor's or the sender's own words; nothing is made up here. */
 export function stepsOf(e: Entry): string[] {
   if (verdictOf(e.audit_status).audited && e.next_steps.length) return e.next_steps;

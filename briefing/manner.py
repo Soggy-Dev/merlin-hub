@@ -35,6 +35,7 @@ LINES: Dict[str, Dict[str, List[str]]] = {
     "unknown": {"merlin": ["I have nothing on that, Sir."], "banker": ["I regret that I have nothing on the matter, Sir."]},
     "found": {"merlin": ["This is what I have on that, Sir."], "banker": ["This is what I hold on the matter, Sir."]},
     "simulation": {"merlin": ["A simulation is running, Sir, so I’m leaving the heavy thinking for later."], "banker": ["A simulation is under way, Sir. The more laborious thinking must wait."]},
+    "card_taken": {"merlin": ["The graphics card is spoken for, Sir, so I’m leaving the heavy thinking for later."], "banker": ["The graphics card is otherwise engaged, Sir. The more laborious thinking must wait."]},
     "no_brain": {"merlin": ["I can’t think that through just now, Sir. The language model isn’t available."], "banker": ["I am unable to think that through at present, Sir."]},
     "opens_with": {"merlin": ["It begins like this, word for word: {text}"], "banker": ["It begins as follows, word for word: {text}"]},
     "no_sum": {"merlin": ["I read it, Sir, but my summary didn’t survive the checking, so I won’t offer it. The link is up."], "banker": ["I have read it, Sir, but my summary did not hold up to checking. The link is there for you."]},

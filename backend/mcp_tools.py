@@ -9,7 +9,7 @@ from typing import Any, Dict, List
 import big_files
 import topics
 from artifacts import path_for
-from db import ack_handoff, ack_reply, get_latest_handoff, get_submission, list_submissions, pending_replies
+from db import ack_handoff, ack_reply, export_topics, get_latest_handoff, get_submission, list_submissions, pending_replies
 
 DIVISIONS = topics.IDS
 _HEX = re.compile(r"^[0-9a-fA-F]+$")
@@ -200,6 +200,7 @@ def call_read_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
             limit=limit,
             archived=bool(args.get("archived", False)),
             include_test=bool(args.get("include_test", False)),
+            may_leave=True,
         )
         return {"count": len(rows), "submissions": [_brief(r) for r in rows]}
 
@@ -208,6 +209,8 @@ def call_read_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
         item = get_submission(sub_id)
         if not item or item.get("deleted_at"):
             raise ToolError(f"No submission with ID {sub_id}.")
+        if item["export_state"] in ("held", "controlled"):
+            raise ToolError(f"Submission {sub_id} may be export controlled, so it is only shown on the owner's own PC.")
         return _detail(item)
 
     if name == "get_latest_handoff":
@@ -215,6 +218,9 @@ def call_read_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
         if not division:
             raise ToolError(f"'division' must be one of {', '.join(DIVISIONS)}.")
         handoff = get_latest_handoff(division)
+        entry = get_submission(handoff["submission_id"]) if handoff and handoff.get("submission_id") else None
+        if handoff and (division in export_topics() or (entry and entry["export_state"] in ("held", "controlled"))):
+            raise ToolError("This hand-off may be export controlled, so it is only shown on the owner's own PC.")
         return {"handoff": _handoff_view(handoff) if handoff else None, "division": division}
 
     if name == "ack_handoff":

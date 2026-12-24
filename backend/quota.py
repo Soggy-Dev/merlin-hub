@@ -16,6 +16,7 @@ import httpx
 import openai
 from sqlalchemy.exc import SQLAlchemyError
 
+import merlin_router
 import usage
 
 
@@ -58,7 +59,8 @@ MAX_429_WAIT_SECONDS = float(os.getenv("AUDIT_429_MAX_WAIT_SECONDS", "20"))
 MAX_429_RETRIES_PER_MODEL = int(os.getenv("AUDIT_429_RETRIES_PER_MODEL", "1"))
 DEFAULT_COOLDOWN_SECONDS = float(os.getenv("AUDIT_COOLDOWN_SECONDS", "900"))
 # The only models that run on the paid key: Helium, and Neon when the owner presses its button. Neither is ever swapped for another.
-PAID_MODEL, PAID_BEST = "gemini-helium", "gemini-4-neon"
+_PAID = merlin_router.SETTINGS.get("metered_api", {})  # under v2 they are named in config/merlin.toml
+PAID_MODEL, PAID_BEST = _PAID.get("model", "gemini-helium"), _PAID.get("best_model", "gemini-4-neon")
 
 _PACIFIC = ZoneInfo("America/Los_Angeles")  # with summer time, as Google counts
 
@@ -185,7 +187,7 @@ class ModelBudget:
     """Daily caps and cooldowns. The counts are in the database; when it cannot be reached, nothing may be sent."""
 
     def __init__(self, counts: Optional[usage.Counts] = None) -> None:
-        self._counts = counts or usage.Counts()
+        self._counts = counts or (usage.RouterCounts() if merlin_router.V2 else usage.Counts())
         self._cooldown_until: Dict[str, float] = {}  # model -> monotonic deadline
 
     def _ask(self, what, *args):
@@ -194,6 +196,8 @@ class ModelBudget:
         except SQLAlchemyError as exc:
             print(f"[quota] the daily count is not available: {type(exc).__name__}", flush=True)
             raise QuotaDeferred("the daily request count could not be read, so nothing was sent") from exc
+        except (merlin_router.Away, merlin_router.No) as exc:
+            raise QuotaDeferred(str(exc)) from exc
 
     def take(self, model: ModelChoice) -> Optional[str]:
         """Counts one request, before it is sent. Returns the day it counts for, or None when the cap is reached."""

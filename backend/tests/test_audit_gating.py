@@ -18,6 +18,7 @@ from sqlalchemy.pool import StaticPool  # noqa: E402
 
 import auditor  # noqa: E402
 import db  # noqa: E402
+import fake_router  # noqa: E402
 import quota  # noqa: E402
 import usage  # noqa: E402
 
@@ -103,6 +104,7 @@ class ClassificationTests(unittest.TestCase):
 
 class ChainTests(unittest.TestCase):
     def setUp(self):
+        self.router = fake_router.use(self)
         quota.budget = quota.ModelBudget(counts())
         auditor.quota.budget = quota.budget
         self.chain = [quota.ModelChoice("primary", vision=True), quota.ModelChoice("fb-text", vision=False)]
@@ -216,6 +218,7 @@ class ProcessSubmissionTests(unittest.TestCase):
     """Drives process_submission end to end with a recording save_submission."""
 
     def setUp(self):
+        self.router = fake_router.use(self)
         quota.budget = quota.ModelBudget(counts())
         auditor.quota.budget = quota.budget
         self.saved = []
@@ -228,6 +231,7 @@ class ProcessSubmissionTests(unittest.TestCase):
         self.patches = [
             mock.patch.object(auditor, "save_submission", side_effect=lambda d: (self.saved.append(d), d)[1]),
             mock.patch.object(auditor, "find_duplicate", return_value=None),
+            mock.patch.object(auditor, "get_submission", return_value=None),
             mock.patch.object(auditor, "get_recent_history_for_trends", return_value=[]),
             mock.patch.object(auditor, "note_audit", return_value=None),
             mock.patch.object(auditor, "rate_entry", mock.AsyncMock()),  # see test_rating.py

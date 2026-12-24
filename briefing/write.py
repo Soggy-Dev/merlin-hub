@@ -177,7 +177,7 @@ def answer(cfg: Dict[str, Any], store, brain, question: str, style: str = manner
     try:
         text = clean(brain.ask(system, f"{brains.notes(listed)}\n\nQuestion: {dated(question)}", most=380, stay=stay))
     except brains.Unavailable as e:
-        return {"answer": "", "why": f"{e} Here is what fits your words.", "notes": all_cards[:8], "by": "search", "busy": isinstance(e, brains.Busy)}
+        return {"answer": "", "why": f"{e} Here is what fits your words.", "notes": all_cards[:8], "by": "search", "busy": getattr(e, "line", "")}
     if re.match(r"\W*NOTHING\b", text) or not text:
         return nothing
     text = re.sub(r"\[([\d,\s]+)\]", lambda m: "".join(f"[{n}]" for n in re.findall(r"\d+", m.group(1)) if 1 <= int(n) <= len(found)), text)

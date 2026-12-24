@@ -1,0 +1,48 @@
+"""Stands in for the router on Windows (router/service.py), so that no test needs it."""
+from unittest import mock
+
+import merlin_router
+
+
+class FakeRouter:
+    def __init__(self):
+        self.asked, self.kinds, self.card, self.away, self.spent, self.rows = [], [], "", False, 0, {}
+
+    def ask(self, path, body=None, seconds=6):
+        body = body or {}
+        self.asked.append((path, body))
+        if self.away:
+            raise merlin_router.Away(merlin_router.AWAY)
+        if path == "/dlp":
+            kinds = [k for k in self.kinds if not (k == "cad" and body["destination"] == merlin_router.PAID) and not (k == "export" and body.get("cleared"))]
+            return {"ok": not kinds, "reasons": [f"It holds {k}" for k in kinds], "kinds": kinds}
+        if path == "/gpu/gemma":
+            return {"why": self.card}
+        if path == "/spend/reserve":
+            if self.spent + body["before"] + body["worst"] > 5_000_000:
+                raise merlin_router.No("only little of this month is left")
+            self.rows[len(self.rows) + 1] = body["worst"]
+            self.spent += body["worst"]
+            return {"row": len(self.rows)}
+        if path in ("/spend/settle", "/spend/keep", "/spend/release"):
+            had = self.rows[body["row"]]
+            now = had if path == "/spend/keep" else 0 if path == "/spend/release" else round(body["tokens_in"] * 1.5 + max(body["tokens_out"], body["total"] - body["tokens_in"]) * 7.5)
+            self.spent += now - had
+            self.rows[body["row"]] = now
+            return {"micros": now}
+        if path == "/spend":
+            spent = self.spent + body["before"]
+            return {"month": __import__("spend").month(), "since": "", "spent_micros": spent, "spent_usd": spent / 1e6, "cap_usd": 5.0, "stop_usd": 4.5, "stopped": spent >= 4_500_000, "requests": len(self.rows)}
+        raise AssertionError(path)
+
+    def dlp(self):
+        return [b for p, b in self.asked if p == "/dlp"]
+
+
+def use(case) -> FakeRouter:
+    fake = FakeRouter()
+    for name, new in (("ask", fake.ask), ("V2", True)):
+        p = mock.patch.object(merlin_router, name, new)
+        p.start()
+        case.addCleanup(p.stop)
+    return fake

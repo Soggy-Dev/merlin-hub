@@ -22,6 +22,8 @@ import main  # noqa: E402
 import quota  # noqa: E402
 import routing  # noqa: E402
 import spend  # noqa: E402
+import fake_router  # noqa: E402
+import merlin_router  # noqa: E402
 from test_audit_gating import GOOD_REPLY, OTHER_WORK, FakeAPIError, counts, run  # noqa: E402
 
 BUSY = FakeAPIError(503, "high demand")
@@ -54,7 +56,7 @@ class Base(unittest.TestCase):
         engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
         db.Base.metadata.create_all(engine)
         self.free, self.paid, self.gemma, self.events = Api(), Api(), Api(*[OTHER_WORK] * 50), []
-        self.slept = mock.AsyncMock()
+        self.slept, self.router = mock.AsyncMock(), fake_router.use(self)
         for what, name, new in (
             (db, "SessionLocal", sessionmaker(autocommit=False, autoflush=False, bind=engine)), (quota, "budget", quota.ModelBudget(counts())), (spend, "spending", spend.Spending(engine)),
             (auditor, "gemini_client", self.free), (auditor, "paid_client", self.paid), (auditor, "PAID_PROBLEM", ""), (auditor, "ollama_client", self.gemma), (auditor, "GEMINI_MODEL", "gemini-helium"),

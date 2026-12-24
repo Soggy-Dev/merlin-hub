@@ -60,6 +60,8 @@ class SubmissionRow(Base):
     unconfirmed_json = Column(Text, default="[]")  # what the audit could not confirm
     auto_state = Column(String(8), nullable=False, default="", server_default="")  # auto-audit: waiting, retry or done; empty: it never audits this one
     auto_after = Column(DateTime(timezone=True))  # not before this moment
+    export_state = Column(String(10), nullable=False, default="", server_default="")  # export control: held (waits for the owner), cleared or controlled (never leaves this PC); empty: nothing to ask
+    export_words = Column(Text, default="")  # why it is held
     executive_summary = Column(Text, default="")
     metrics_json = Column(Text, default="[]")
     discrepancies_json = Column(Text, default="[]")
@@ -86,19 +88,28 @@ class SubmissionRow(Base):
     doubts_json = Column(Text, default="[]")  # per discrepancy: what it rests on, and whether it could be intentional
     deleted_at = Column(DateTime(timezone=True))  # in the trash since then; removed for good after TRASH_DAYS
 
+    def words(self) -> str:
+        """All its words and those of its files."""
+        return "\n".join(filter(None, [self.title, self.summary, self.local_visual_notes, self.metrics_json, self.files_json, self.details_json, self.context_json]))
+
     def to_dict(self) -> Dict[str, Any]:
         given = json.loads(self.details_json or "{}")
         model = self.audit_model or noted_model(self.executive_summary)
-        words = "\n".join(filter(None, [self.title, self.summary, self.local_visual_notes, self.metrics_json, self.files_json, self.details_json, self.context_json]))
+        words = self.words()
+        export = export_of(self.domain, self.export_state)
+        waits = export == "held" and not self.archived
         return {
+            "export_state": export,
+            "export_topic": self.domain in _export_topics,  # its whole project is export controlled
+            "export_words": self.export_words or "" if export == "held" else "",
             "details": given,
             "worked_out": details.worked_out(given),
-            "rating": self.rating or "",
+            "rating": "needs_you" if waits else self.rating or "",
             "rated_by": self.rated_by or "",
             "short_title": self.short_title or rating.short_title("", self.title),
             "preview": self.preview or "",
-            "asks": self.asks or "",
-            "why": self.why or "",
+            "asks": "Say whether it is export controlled" if waits else self.asks or "",
+            "why": f"It mentions {self.export_words}. Until you say, no cloud model sees it." if waits else self.why or "",
             "on_board": bool(self.on_board),
             "doubts": json.loads(self.doubts_json or "[]"),
             "deleted_at": self.deleted_at.isoformat() if self.deleted_at else None,
@@ -136,6 +147,66 @@ class SubmissionRow(Base):
             "is_test": self.is_test,
             "is_baseline": self.is_baseline,
         }
+
+
+class ExportTopicRow(Base):
+    """A project (a topic of topics.json) whose work is all export controlled. No rows: none is."""
+
+    __tablename__ = "export_topics"
+
+    topic = Column(String(32), primary_key=True)
+    since = Column(DateTime(timezone=True), nullable=False)
+
+
+_export_topics: set = set()  # the same, read once and kept up to date: there is one backend
+
+
+def export_of(topic: str, state: Optional[str]) -> str:
+    """What holds for an entry: its project's switch goes before its own."""
+    return "controlled" if topic in _export_topics else state or ""
+
+
+def export_topics() -> List[str]:
+    return sorted(_export_topics)
+
+
+def set_export_topic(topic: str, on: bool) -> List[str]:
+    db = SessionLocal()
+    try:
+        row = db.get(ExportTopicRow, topic)
+        if on and not row:
+            db.add(ExportTopicRow(topic=topic, since=datetime.now(timezone.utc)))
+        elif row and not on:
+            db.delete(row)
+        db.commit()
+    finally:
+        db.close()
+    (_export_topics.add if on else _export_topics.discard)(topic)
+    return export_topics()
+
+
+def read_export_topics() -> None:
+    db = SessionLocal()
+    try:
+        _export_topics.clear()
+        _export_topics.update(r.topic for r in db.query(ExportTopicRow).all())
+    finally:
+        db.close()
+
+
+def set_export(sub_id: str, state: str, words: str = "") -> Optional[Dict[str, Any]]:
+    """held, cleared, controlled, or empty for nothing."""
+    db = SessionLocal()
+    try:
+        row = db.query(SubmissionRow).filter(SubmissionRow.id == sub_id).with_for_update().first()
+        if not row:
+            return None
+        row.export_state, row.export_words = state, words or row.export_words or ""
+        db.commit()
+        db.refresh(row)
+        return row.to_dict()
+    finally:
+        db.close()
 
 
 _TEST_TITLE = re.compile(r"^\s*\[(test|smoke)\]|\bsmoke[ _-]?test\b", re.IGNORECASE)
@@ -291,6 +362,8 @@ def init_db():
             ("unconfirmed_json", "TEXT DEFAULT '[]'"),
             ("auto_state", "VARCHAR(8) NOT NULL DEFAULT ''"),
             ("auto_after", "TIMESTAMPTZ"),
+            ("export_state", "VARCHAR(10) NOT NULL DEFAULT ''"),
+            ("export_words", "TEXT DEFAULT ''"),
         ):
             conn.execute(text(f"ALTER TABLE submissions ADD COLUMN IF NOT EXISTS {column} {kind}"))
         conn.execute(text("ALTER TABLE submissions ADD COLUMN IF NOT EXISTS artifacts_json TEXT DEFAULT '[]'"))
@@ -319,6 +392,7 @@ def init_db():
             text("CREATE UNIQUE INDEX IF NOT EXISTS ux_handoffs_run ON handoffs (revision, run_id) WHERE revision IS NOT NULL")
         )
         _rename_older_topics(conn)
+    read_export_topics()
 
 
 def _rename_older_topics(conn) -> None:
@@ -459,7 +533,8 @@ def save_submission(data: Dict[str, Any]) -> Dict[str, Any]:
     db = SessionLocal()
     try:
         row = db.query(SubmissionRow).filter(SubmissionRow.id == data["id"]).first()
-        if not row:
+        new = row is None
+        if new:
             # Tags are set once at creation (explicit flag or title convention); later changes go through set_flags.
             row = SubmissionRow(
                 id=data["id"],
@@ -502,6 +577,9 @@ def save_submission(data: Dict[str, Any]) -> Dict[str, Any]:
         if data.get("artifacts"):  # a re-audit without them must never erase what was stored
             row.artifacts_json = json.dumps(data["artifacts"])
 
+        if new and not row.is_test and (found := routing.mentions_export(row.words())):  # nothing reads it before the owner has answered
+            row.export_state, row.export_words = "held", ", ".join(found)
+
         sure = rating.by_rule({"is_test": row.is_test, "audit_status": row.audit_status, "executive_summary": row.executive_summary})
         if sure and row.rated_by != "you":
             row.rating, row.rated_by = sure, "rule"
@@ -524,10 +602,13 @@ def list_submissions(
     include_test: bool = True,
     only_test: bool = False,
     trashed: bool = False,
+    may_leave: bool = False,
 ) -> List[Dict[str, Any]]:
+    """`may_leave`: without what is export controlled or waits for the owner's answer about that, for readers outside this PC."""
     db = SessionLocal()
     try:
         q = db.query(SubmissionRow)
+        q = q.filter(~SubmissionRow.export_state.in_(["held", "controlled"]), ~SubmissionRow.domain.in_(export_topics())) if may_leave else q
         q = q.filter(SubmissionRow.deleted_at.isnot(None)) if trashed else q.filter(SubmissionRow.deleted_at.is_(None), SubmissionRow.archived == archived)
         if only_test:
             q = q.filter(SubmissionRow.is_test.is_(True))
@@ -673,6 +754,7 @@ def pending_replies(agent: str, limit: int = 50) -> List[Dict[str, Any]]:
     try:
         q = db.query(ReplyRow, SubmissionRow.title).join(SubmissionRow, SubmissionRow.id == ReplyRow.submission_id)
         q = q.filter(ReplyRow.agent == agent, ReplyRow.picked_up_at.is_(None), SubmissionRow.deleted_at.is_(None))
+        q = q.filter(~SubmissionRow.export_state.in_(["held", "controlled"]), ~SubmissionRow.domain.in_(export_topics()))  # the agents are cloud models
         return [
             {"reply_id": r.id, "submission_id": r.submission_id, "title": title, "approved_at": r.approved_at.isoformat(), "text": r.text}
             for r, title in q.order_by(ReplyRow.approved_at).limit(limit).all()
@@ -785,6 +867,7 @@ def list_auto(now: datetime, limit: int = 5) -> List[Dict[str, Any]]:
             SubmissionRow.archived.is_(False),
             SubmissionRow.is_test.is_(False),
             SubmissionRow.created_at > now - timedelta(days=AUTO_DAYS),
+            SubmissionRow.export_state != "held",
             (SubmissionRow.auto_state == "waiting") | ((SubmissionRow.auto_state == "retry") & (SubmissionRow.auto_after <= now)),
         )
         return [r.to_dict() for r in q.order_by(SubmissionRow.created_at.asc()).limit(limit).all()]

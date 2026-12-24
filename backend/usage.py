@@ -4,6 +4,7 @@ from typing import Dict, Optional, Tuple
 from sqlalchemy import text
 
 import db
+import merlin_router
 
 _TAKE = text(
     "INSERT INTO model_calls (day, model, calls, failed) VALUES (:day, :model, 1, 0) "
@@ -30,3 +31,23 @@ class Counts:
         """{model: (requests, how many of them failed)}"""
         with self._engine.connect() as conn:
             return {m: (c, f) for m, c, f in conn.execute(text("SELECT model, calls, failed FROM model_calls WHERE day = :day"), {"day": day})}
+
+
+class RouterCounts(Counts):
+    """Counts here as before, and in the router too: its own tasks use the same paid key, so both must fit under the day's cap. Raises when the router is away, and then nothing is sent."""
+
+    def take(self, day: str, model: str, cap: Optional[int]) -> bool:
+        if cap is not None and not merlin_router.ask("/calls/take", {"day": day, "model": model, "cap": cap, "at_least": super().on(day).get(model, (0, 0))[0]})["ok"]:
+            return False
+        return super().take(day, model, cap)
+
+    def failed(self, day: str, model: str) -> None:
+        super().failed(day, model)
+        try:
+            merlin_router.ask("/calls/failed", {"day": day, "model": model})
+        except (merlin_router.Away, merlin_router.No):
+            pass  # only for the overview
+
+    def on(self, day: str) -> Dict[str, Tuple[int, int]]:
+        here, there = super().on(day), merlin_router.ask("/calls/on", {"day": day})
+        return {m: tuple(max(a, b) for a, b in zip(here.get(m, (0, 0)), there.get(m, (0, 0)))) for m in {*here, *there}}

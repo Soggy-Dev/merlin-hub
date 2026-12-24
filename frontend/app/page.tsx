@@ -22,6 +22,7 @@ import ReplyPanel from "@/components/ReplyPanel";
 import type { Reply } from "@/components/reply";
 import { sizeOf, type LargeFile } from "@/components/hall/entry";
 import { topicName, useTopics } from "@/components/topics";
+import { ASK_EXPORT, cardLine, readCard, setExport, setExportTopic, staysHere, switchCard, type Card, type Guarded } from "@/components/guard";
 import CouncilStage from "@/components/CouncilStage";
 import { auditedBy, statusStyle } from "@/components/status";
 import Undo, { type Note } from "@/components/Undo";
@@ -30,7 +31,7 @@ const SECRET_KEY = "merlin-ingest-secret"; // kept in this browser only, for upl
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 const WS_URL = process.env.NEXT_PUBLIC_WS_URL || "ws://localhost:8000/ws";
 
-interface Submission {
+interface Submission extends Guarded {
   id: string;
   created_at?: string;
   source_agent: string;
@@ -95,6 +96,7 @@ export default function MerlinDashboard() {
   const [drawerOpen, setDrawerOpen] = useState(false); // the hall is the hero; details open on demand
   const [feedOpen, setFeedOpen] = useState(true);
   const [auditInfo, setAuditInfo] = useState<AuditInfo | null>(null);
+  const [card, setCard] = useState<Card | null>(null); // who has the graphics card; null while the hub or the router is away
   // The WebSocket handler is bound once, so it reads the current view from a ref.
   const viewRef = useRef({ place: "active" as Place, testView: "hide" as TestView });
 
@@ -168,10 +170,27 @@ export default function MerlinDashboard() {
     refreshSubmissions();
   }, [place, testView]);
 
+  useEffect(() => {
+    let gone = false;
+    const read = () => void readCard().then((c) => { if (!gone) setCard(c); }, () => { if (!gone) setCard(null); });
+    read();
+    const t = setInterval(read, 10_000);
+    return () => { gone = true; clearInterval(t); };
+  }, []);
+
   // Read-only: reports gating and quota state, never starts an audit.
   async function refreshAuditInfo() {
     const info = await readAuditInfo();
     if (info) setAuditInfo(info); // none while the backend is still starting up
+  }
+
+  // The owner's own switches: export control, and the local models' place on the graphics card.
+  async function guard(what: Promise<unknown>) {
+    try { await what; } catch (e) { tell((e as Error).message); }
+    await refreshSubmissions();
+  }
+  async function pauseCard() {
+    try { setCard(await switchCard(card?.manual === "paused" ? "auto" : "paused")); } catch (e) { tell((e as Error).message); }
   }
 
   async function runAudit(id: string, wish?: AuditWish) {
@@ -348,6 +367,11 @@ export default function MerlinDashboard() {
             >
               <ShieldCheck className="h-3.5 w-3.5" /> Auto-audit {auditInfo.auto_audit_enabled ? "ON" : "PAUSED"}
             </span>
+          )}
+          {card && (
+            <button onClick={pauseCard} aria-pressed={card.manual === "paused"} data-tip={`${cardLine(card)}\nGames and simulations pause them by themselves.`} className={`px-3 py-1.5 rounded-full border ${card.free ? "border-slate-700 text-slate-200" : "border-amber-500/50 text-amber-300"} hover:bg-slate-700`}>
+              {card.manual === "paused" ? "Resume local models" : card.free ? "Pause local models" : "Local models wait"}
+            </button>
           )}
           <span
             className={`px-3 py-1.5 rounded-full border flex items-center gap-1.5 ${
@@ -616,7 +640,7 @@ export default function MerlinDashboard() {
               </div>
 
               <div className="flex flex-wrap gap-2 text-xs">
-                {(statusStyle(active.audit_status).needsAudit || active.audit_light) && active.audit_route !== "private" && !active.archived && !active.deleted_at && (
+                {(statusStyle(active.audit_status).needsAudit || active.audit_light) && active.audit_route !== "private" && !staysHere(active) && !active.archived && !active.deleted_at && (
                   <>
                     <button onClick={() => runAudit(active.id)} data-tip={auditInfo ? moneyLine(auditInfo) : "Audits this one entry"} className="px-3 py-1.5 rounded-lg border border-sky-500/50 text-sky-300 hover:bg-sky-500/10">
                       Run audit
@@ -644,6 +668,14 @@ export default function MerlinDashboard() {
                   className="px-3 py-1.5 rounded-lg border border-slate-700 hover:bg-slate-800"
                 >
                   {active.is_test ? "Remove test tag" : "Tag as test"}
+                </button>
+                {active.export_state !== "held" && !active.export_topic && (
+                  <button aria-pressed={active.export_state === "controlled"} onClick={() => guard(setExport(active.id, active.export_state === "controlled" ? "cleared" : "controlled"))} data-tip="When on, it stays on this PC and no cloud model sees it." className={`px-3 py-1.5 rounded-lg border hover:bg-slate-800 ${active.export_state === "controlled" ? "border-amber-500/50 text-amber-300" : "border-slate-700"}`}>
+                    Export controlled: {active.export_state === "controlled" ? "on" : "off"}
+                  </button>
+                )}
+                <button aria-pressed={!!active.export_topic} onClick={() => guard(setExportTopic(active.domain, !active.export_topic))} data-tip={`When on, everything under ${topicName(topics, active.domain)} stays on this PC, also what is still to come.`} className={`px-3 py-1.5 rounded-lg border hover:bg-slate-800 ${active.export_topic ? "border-amber-500/50 text-amber-300" : "border-slate-700"}`}>
+                  All of {topicName(topics, active.domain)} export controlled: {active.export_topic ? "on" : "off"}
                 </button>
                 {active.deleted_at ? (
                   <button onClick={() => changeMany([active.id], "restore")} className="px-3 py-1.5 rounded-lg border border-slate-700 hover:bg-slate-800">
@@ -678,6 +710,12 @@ export default function MerlinDashboard() {
                   <h3 className="text-xs uppercase tracking-wider text-amber-300 mb-2">What you need to do</h3>
                   <p>{active.asks || "Nothing."}</p>
                   {active.why && active.rated_by !== "you" && <p className="mt-1 text-slate-400">{active.why}</p>}
+                  {active.export_state === "held" && (
+                    <div className="mt-3 flex flex-wrap gap-2 text-xs">
+                      <button onClick={() => guard(setExport(active.id, "cleared"))} className="px-3 py-1.5 rounded-lg border border-sky-500/50 text-sky-300 hover:bg-sky-500/10">{ASK_EXPORT.no}</button>
+                      <button onClick={() => guard(setExport(active.id, "controlled"))} className="px-3 py-1.5 rounded-lg border border-slate-700 hover:bg-slate-800">{ASK_EXPORT.yes}</button>
+                    </div>
+                  )}
                 </div>
               )}
               <ReplyPanel key={active.id} entry={active} agents={agents} onApproved={() => void refreshSubmissions()} />

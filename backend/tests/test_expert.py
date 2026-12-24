@@ -12,6 +12,7 @@ from pydantic import ValidationError  # noqa: E402
 
 import auditor  # noqa: E402
 import expert  # noqa: E402
+import fake_router  # noqa: E402
 import main  # noqa: E402
 import public_page  # noqa: E402
 import quota  # noqa: E402
@@ -22,6 +23,7 @@ STORY = {"title": "Demo drone", "site": "Demo Wire", "day": "2026-12-22", "text"
 
 class ExpertTests(unittest.TestCase):
     def setUp(self):
+        self.router = fake_router.use(self)
         self.client, self.sent = fake_client(['{"answer": "It flew 48 miles."}'] * 9)
         for what, name, new in ((auditor, "gemini_client", self.client), (quota, "budget", quota.ModelBudget(counts())), (main, "INGEST_SECRET", "s" * 40)):
             p = mock.patch.object(what, name, new)

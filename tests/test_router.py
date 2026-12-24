@@ -160,6 +160,9 @@ def test_the_owners_answer_opens_only_export_words(cfg):
     gate = dlp_gate.Gate(cfg)
     assert gate.check("Drone for a military use.", dlp_gate.PAID, audit=True, cleared=True).ok
     assert gate.check("The army closed the border.", dlp_gate.FREE, public=True).ok
+    money = "Your bank statement: checking account balance, credit card payment and routing number."
+    assert "finance" in gate.check(money, dlp_gate.FREE).kinds
+    assert gate.check(money, dlp_gate.FREE, public=True).ok  # a published article about banks
     assert not gate.check("Military use, and my savings account.", dlp_gate.PAID, audit=True, cleared=True).ok
 
 

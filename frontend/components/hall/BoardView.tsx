@@ -9,6 +9,7 @@ import { topicName, type Topic } from "../topics";
 import { BOARDS, boardFor, onGreat, slateOn, waits, type BoardId } from "./board";
 import { AskLine, BriefPage, useBriefing } from "./Briefing";
 import Chart from "./Chart";
+import { ASK_EXPORT, setExport, setExportTopic } from "../guard";
 import { ago, canAudit, isHeavy, RATINGS, sizeOf, stepsOf, toneOf, type Entry, type Rating, type Series, type WorkedOut } from "./entry";
 import { chartOf, pretty } from "./figure";
 import { Badge } from "./OrbView";
@@ -112,8 +113,23 @@ function AuditMoney({ after }: { after: unknown }) {
   return info && <small className={css.money} data-stopped={info.paid.stopped}>{moneyLine(info)}</small>;
 }
 
+/** Export control: the question about an entry that mentions it, and the switches for this entry and for its whole project. */
+function ExportPart({ entry, topic, question, onDone }: { entry: Entry; topic: string; question?: boolean; onDone: () => void }) {
+  const [wrong, setWrong] = useState(""), state = entry.export_state;
+  const go = async (what: Promise<unknown>) => { try { await what; setWrong(""); onDone(); } catch (e) { setWrong((e as Error).message); } };
+  if (question) return state === "held" ? <div className={css.audit}><button type="button" className={css.main} onClick={() => go(setExport(entry.id, "cleared"))}>{ASK_EXPORT.no}</button><button type="button" onClick={() => go(setExport(entry.id, "controlled"))}>{ASK_EXPORT.yes}</button>{wrong && <p role="alert">{wrong}</p>}</div> : null;
+  return (
+    <div className={css.export}>
+      <label><input type="checkbox" role="switch" checked={state === "controlled"} disabled={!!entry.export_topic} onChange={(e) => go(setExport(entry.id, e.target.checked ? "controlled" : "cleared"))} />Export controlled</label>
+      <label><input type="checkbox" role="switch" checked={!!entry.export_topic} onChange={(e) => go(setExportTopic(entry.domain, e.target.checked))} />All of {topic}</label>
+      <small>{state === "controlled" ? "It stays on this PC. No cloud model sees it." : "When on, it stays on this PC and no cloud model sees it."}</small>
+      {wrong && <p role="alert">{wrong}</p>}
+    </div>
+  );
+}
+
 /** One entry in the order it is needed: what it is, what the owner must do, its numbers. The words it came with are folded away underneath. */
-function EntryPage({ entry, who, still, onAudit, auditing, trouble, reply }: { entry: Entry; who: string; still: boolean; onAudit: ((wish?: AuditWish) => void) | null; auditing: boolean; trouble: string; reply: React.ReactNode }) {
+function EntryPage({ entry, who, topic, still, onAudit, onDone, auditing, trouble, reply }: { entry: Entry; who: string; topic: string; onDone: () => void; still: boolean; onAudit: ((wish?: AuditWish) => void) | null; auditing: boolean; trouble: string; reply: React.ReactNode }) {
   const v = toneOf(entry), steps = stepsOf(entry), figure = useMemo(() => chartOf(entry), [entry]), nums = entry.metrics.filter((m) => m.label), big = nums.length <= 6 ? nums : [], sure = entry.details?.confidence, open = entry.unconfirmed ?? [], ask = entry.audit_ask_usd ?? 0, neon = entry.audit_route === "drone", cfd = entry.details?.cfd, wrong = entry.discrepancies.length, mine = waits(entry);
   return (
     <>
@@ -122,6 +138,7 @@ function EntryPage({ entry, who, still, onAudit, auditing, trouble, reply }: { e
         <h3>What you need to do</h3>
         {mine ? <p className={css.short}>{entry.asks ? sentence(entry.asks) : entry.rated_by === "you" ? "You marked this as needing you." : "The audit found something wrong. Look at it below."}</p> : <p className={css.short}>Nothing.</p>}
         {entry.why && entry.rated_by !== "you" && <p className={css.note}>{mine && "Why: "}{entry.why}</p>}
+        <ExportPart entry={entry} topic={topic} question onDone={onDone} />
       </section>
       {reply}
       <section>
@@ -134,6 +151,7 @@ function EntryPage({ entry, who, still, onAudit, auditing, trouble, reply }: { e
         {onAudit && ask > 0 && !auditing && <p role="alert"><strong>This audit could cost up to {dollars(ask)}.</strong> <button type="button" className={css.main} onClick={() => onAudit({ neon: entry.audit_ask_neon, approve_usd: ask })}>Run it anyway</button></p>}
         {onAudit && <div className={css.audit}><button type="button" className={css.main} onClick={() => onAudit()} disabled={auditing}>{auditing ? "Auditing…" : "Run audit"}</button>{neon && !auditing && <button type="button" onClick={() => onAudit({ neon: true })}>Audit with Neon</button>}<AuditMoney after={auditing} /></div>}
         {trouble && <p role="alert"><strong>{trouble}</strong></p>}
+        <ExportPart entry={entry} topic={topic} onDone={onDone} />
       </section>
       {big.length > 0 && <section><h3>Figures</h3><dl className={css.figures}>{big.map((m, i) => <div key={i}><dd>{typeof m.value === "number" ? amount(m.value, m.unit) : `${m.value} ${m.unit ?? ""}`}</dd><dt>{m.label}</dt></div>)}</dl></section>}
       {figure && <section className={css.whole}><h3>{figure.title || "Chart"}</h3><Chart className={css.chart} still={still} label={figure.describe} draw={(pen, box, ink, size) => sketchFigure(pen, figure.panels, box, ink, size)} /></section>}
@@ -283,7 +301,7 @@ export default function BoardView({ open, there, records, all, agents, topics, s
             <button type="button" className={css.burn} onClick={() => onAway(entry, "trash")}>Delete</button><span role="status">{said || trouble}</span>
           </div>) : brief ? <><AskLine onAsk={news.ask} busy={!!news.said?.busy} /><div className={css.does}><button type="button" onClick={() => onOpen({ board: "needs", entry: null })}>What needs you</button></div></>
           : open.board !== "great" ? <div className={css.does}>{open.board === "needs" && <button type="button" onClick={() => onOpen({ board: "needs", entry: null, brief: true })}>Morning brief</button>}<button type="button" onClick={() => onOpen({ board: "great", entry: null })}>Go to the Great Board</button><AuditMoney after={records} /></div> : <div className={css.does}><AuditMoney after={records} /></div>}>
-          {entry ? <EntryPage entry={entry} who={who} still={still} onAudit={canAudit(entry) ? audit : null} auditing={running} trouble={run?.id === id ? run?.why ?? "" : ""} reply={app ? <ReplyPart entry={entry} who={who} app={app} mail={mail} /> : null} />
+          {entry ? <EntryPage entry={entry} who={who} topic={topicName(topics, entry.domain)} onDone={onChanged} still={still} onAudit={canAudit(entry) ? audit : null} auditing={running} trouble={run?.id === id ? run?.why ?? "" : ""} reply={app ? <ReplyPart entry={entry} who={who} app={app} mail={mail} /> : null} />
             : id ? <p className={css.none}>{all ? "This entry is no longer here." : "Can’t reach the hub, so this entry can’t be shown."}</p>
             : brief ? <BriefPage {...news} onEntry={(e) => onOpen({ board: "needs", entry: e, listed: true, brief: true })} />
             : <ListPage board={open.board} records={records} agents={agents} onOpen={(e) => onOpen({ board: open.board, entry: e, listed: true })} />}

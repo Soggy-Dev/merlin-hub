@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import re
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Set, Tuple
 
@@ -14,12 +15,16 @@ import agents
 import checks
 import details
 import light
+import merlin_router
 import quota
 import rating
 import routing
 import spend
 import topics
 from db import (
+    export_of,
+    get_submission,
+    set_export,
     find_duplicate,
     get_context,
     get_recent_history_for_trends,
@@ -63,6 +68,8 @@ gemini_client = (
 # The paid key is the only one that may see drone and engineering work. It never stands in for the free one, nor the free one for it.
 GEMINI_PAID_API_KEY = os.getenv("GEMINI_PAID_API_KEY", "").strip()
 PAID_PROBLEM = "there is no paid Gemini key yet" if not GEMINI_PAID_API_KEY else "the paid key in .env is the same as the free one" if GEMINI_PAID_API_KEY == GEMINI_API_KEY else ""
+if not PAID_PROBLEM and merlin_router.V2 and not merlin_router.SETTINGS.get("metered_api", {}).get("enabled"):
+    PAID_PROBLEM = "it isn't switched on yet (metered_api.enabled in config/merlin.toml)"
 paid_client = AsyncOpenAI(base_url=GEMINI_BASE_URL, api_key=GEMINI_PAID_API_KEY, max_retries=0, timeout=quota.TIMEOUT_SECONDS) if not PAID_PROBLEM else None
 LONGEST_ANSWER = 24_000  # tokens, with what the model thinks: this is what bounds the price of one audit
 PAID_RETRY_SECONDS = 20.0  # Google's "try again later" is not billed, so a paid audit asks once more after this
@@ -354,8 +361,25 @@ SEE = ("Describe the attached pictures in 2 or 3 short sentences: what they show
        'If they show somebody\'s own bank account, investments or spending, say "personal finances". Reply with only JSON: {"notes": "..."}')
 
 
+class CardTaken(Exception):
+    """A game has the graphics card, or the owner paused the local models."""
+
+
+CARD_SECONDS, CARD_HOURS = 15, 12
+
+
+async def _card(wait: bool = False) -> None:
+    """Asks for the graphics card before the local model is used. `wait`: an audit that the owner started waits until the game is over; other work is tried again later by its own loop."""
+    until = time.monotonic() + CARD_HOURS * 3600
+    while why := await merlin_router.card_taken():
+        if not wait or time.monotonic() > until:
+            raise CardTaken(why)
+        await asyncio.sleep(CARD_SECONDS)
+
+
 async def describe_images(images: List[Dict[str, Any]]) -> str:
     """What the local model sees in the pictures. Empty when it is away or gives nothing usable; then they are not sent anywhere."""
+    await _card(wait=True)
     async with _sorting:
         answer = await ollama_client.chat.completions.create(
             model=LOCAL_VISION_MODEL, messages=[{"role": "user", "content": _build_multimodal_content(SEE, images)}], temperature=0, max_tokens=260, reasoning_effort="none", timeout=120
@@ -370,6 +394,7 @@ async def choose_route(topic: str, words: str, unseen: bool = False) -> str:
         return sure or "drone"
     parts = routing.pieces(words)
     try:
+        await _card(wait=True)
         said = [{**await _ask_gemma(routing.ASK, part, 60), **await _ask_gemma(routing.ASK_MONEY, part, 30)} for part in parts]
     except Exception as exc:
         print(f"[auditor] the local model could not say what an entry is about, so it counts as drone work: {type(exc).__name__}", flush=True)
@@ -466,18 +491,8 @@ async def process_submission(
             await rate_entry(record, event_cb)
         return record
 
-    # Step 1: what the pictures show, and which key may see it
-    await _emit(event_cb, sub_id, "GEMMA4_LOCAL", domain, "TRIAGING", f"Gemma looks at '{title}' before it goes anywhere.")
-    notes = warning = ""
-    if images:
-        try:
-            notes = await describe_images(images)
-        except Exception as exc:
-            print(f"[auditor] {sub_id}: pictures not described: {type(exc).__name__}", flush=True)
-        if not notes:
-            warning = f"The local model ({LOCAL_VISION_MODEL}) could not describe the {'picture' if len(images) == 1 else 'pictures'}, so nothing in {'it' if len(images) == 1 else 'them'} was checked."
-    route = await choose_route(domain, routing.everything(title, summary, unpacked, reported_metrics, notes), bool(images) and not notes)
-    await _emit(event_cb, sub_id, "GEMMA4_LOCAL", domain, "TRIAGED", f"'{title}' is ready for its audit.", {"domain": domain, "visual_notes": notes, "triage_warning": warning})
+    now = get_submission(sub_id) or {}
+    route, notes, warning = now.get("audit_route") or "", "", ""
 
     async def put_off(why: str, status: str = "AUDIT_DEFERRED", ask: int = 0, tries: Optional[List[Dict[str, str]]] = None) -> Dict[str, Any]:
         why = (why if why.startswith("gem") else why[:1].upper() + why[1:]).rstrip(".") + "."  # a model's name stays as it is
@@ -490,6 +505,31 @@ async def process_submission(
             audit_route=route, audit_tries=tries or [], audit_ask_micros=ask, audit_ask_best=bool(ask and best), local_visual_notes=notes, triage_warning=warning,
         )
 
+    # Step 0: export control. The owner's switch and the owner's answer decide, never a model
+    export = export_of(domain, now.get("export_state"))
+    if not export and (found := routing.mentions_export(routing.everything(title, summary, unpacked, reported_metrics))):  # from before entries were looked at as they came in
+        set_export(sub_id, "held", ", ".join(found))
+        export = "held"
+    if export == "controlled":
+        return await put_off("It is export controlled, so it stays on this PC and no cloud model sees it", "AUDIT_SKIPPED")
+    if export == "held":
+        return await put_off("It mentions export control or a military use, so it waits until you say whether it is export controlled")
+
+    # Step 1: what the pictures show, and which key may see it
+    await _emit(event_cb, sub_id, "GEMMA4_LOCAL", domain, "TRIAGING", f"Gemma looks at '{title}' before it goes anywhere.")
+    if images:
+        try:
+            notes = await describe_images(images)
+        except Exception as exc:
+            print(f"[auditor] {sub_id}: pictures not described: {type(exc).__name__}", flush=True)
+        if not notes:
+            warning = f"The local model ({LOCAL_VISION_MODEL}) could not describe the {'picture' if len(images) == 1 else 'pictures'}, so nothing in {'it' if len(images) == 1 else 'them'} was checked."
+    route = await choose_route(domain, routing.everything(title, summary, unpacked, reported_metrics, notes), bool(images) and not notes)
+    await _emit(event_cb, sub_id, "GEMMA4_LOCAL", domain, "TRIAGED", f"'{title}' is ready for its audit.", {"domain": domain, "visual_notes": notes, "triage_warning": warning})
+
+    payload = json.dumps(audit_payload(source_agent, domain, title, summary, notes, reported_metrics, unpacked), indent=1, ensure_ascii=False, default=str)
+    if route == "general" and gemini_client is not None and "cad" in (await merlin_router.dlp(payload, merlin_router.FREE, cleared=True))["kinds"]:
+        route = "drone"  # it holds a part number or a piece of a CAD file
     if route == "private":
         return await put_off("This is about your own finances, so it is never sent to Gemini", "AUDIT_SKIPPED")
     paid = route == "drone"
@@ -498,9 +538,16 @@ async def process_submission(
     if paid and paid_client is None:
         return await put_off(f"This counts as drone work, which only goes to the paid key, and {PAID_PROBLEM}")
 
-    # Step 2: the audit
+    # Step 2: the check of everything that would leave, and the audit
+    entry = routing.everything(title, summary, unpacked, reported_metrics, notes)
+    seen_out = {"ok": True}
+    if paid or gemini_client is not None:  # without any key the local model does the audit, and then nothing leaves
+        seen_out = await merlin_router.dlp(f"{payload}\n{entry}", merlin_router.PAID if paid else merlin_router.FREE, engineering=paid, cleared=export == "cleared", ref=sub_id)
+    if not seen_out["ok"]:
+        if "export" in seen_out["kinds"]:  # in what the local model read in a picture, or a marking that only the scanner knows
+            set_export(sub_id, "held", "export control in its pictures or files")
+        return await put_off(". ".join(seen_out["reasons"]), "AUDIT_SKIPPED" if "finance" in seen_out["kinds"] else "AUDIT_DEFERRED")
     chain = quota.paid_chain(best) if paid else quota.build_chain(GEMINI_MODEL, gemini_client is not None, LOCAL_VISION_MODEL)
-    payload = json.dumps(audit_payload(source_agent, domain, title, summary, notes, reported_metrics, unpacked), indent=1, ensure_ascii=False, default=str)
     seen = images[:4] if notes else []  # a picture nobody could describe might show anything, so it stays here
     if paid:
         worst = spend.most(chain[0].name, checks.AUDIT_SYSTEM + payload, len(seen), LONGEST_ANSWER)
@@ -577,7 +624,7 @@ async def process_submission(
 
 def _stopped() -> bool:
     try:
-        return spend.spending.spent() >= spend.STOP
+        return bool(spend.spending.summary()["stopped"])
     except spend.Stopped:
         return False
 
@@ -601,6 +648,7 @@ async def ask_topic(title: str, summary: str, files: List[str]) -> str:
         f"Title: {title}\nSummary: {(summary or '')[:700]}\nFiles: {', '.join(files[:12])}\n\n"
         'Reply with only JSON: {"topic": "ONE_TOPIC"}'
     )
+    await _card()
     async with _sorting:  # one at a time: it shares the graphics card with the hall
         reply = await ollama_client.chat.completions.create(
             model=LOCAL_VISION_MODEL, messages=[{"role": "user", "content": prompt}], temperature=0, max_tokens=200, reasoning_effort="none", timeout=90
@@ -632,6 +680,7 @@ async def sort_entry(record: Dict[str, Any], event_cb: EventCallback = None) -> 
 
 async def _ask_gemma(system: str, user: str, most: int) -> Dict[str, Any]:
     """One question to the local model, answered in JSON. {} when the answer cannot be read; raises when the model is not there."""
+    await _card()
     async with _sorting:
         answer = await ollama_client.chat.completions.create(
             model=LOCAL_VISION_MODEL,

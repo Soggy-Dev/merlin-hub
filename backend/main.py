@@ -25,6 +25,7 @@ import details
 import expert
 import light
 import handoffs
+import merlin_router
 import mcp_tools
 import quota
 import room
@@ -40,6 +41,7 @@ from db import (
     change_many,
     create_handoff,
     delete_submission,
+    export_topics,
     get_handoff,
     get_submission,
     init_db,
@@ -47,6 +49,8 @@ from db import (
     list_submissions,
     newest_replies,
     past_trash_time,
+    set_export,
+    set_export_topic,
     set_flags,
     set_rating,
     set_topic,
@@ -311,6 +315,16 @@ class FlagsRequest(BaseModel):
     is_baseline: Optional[bool] = None
     rating: Optional[Literal["needs_you", "result", "noise"]] = None
     on_board: Optional[bool] = None
+    export: Optional[Literal["cleared", "controlled"]] = None  # the owner's word on export control
+
+
+class ExportTopicRequest(BaseModel):
+    topic: str
+    on: bool
+
+
+class GpuRequest(BaseModel):
+    to: Literal["paused", "auto"]
 
 
 class ManyRequest(BaseModel):
@@ -444,8 +458,51 @@ async def api_reply_tool(name: str, req: ReplyToolRequest, x_merlin_secret: Opti
         raise HTTPException(status_code=404, detail=str(exc))
 
 
+def _owner_only(request: Request, what: str) -> None:
+    if (request.headers.get("origin") or "").lower() not in ALLOWED_ORIGINS:
+        raise HTTPException(status_code=403, detail=f"Only the hall or the dashboard may {what}")
+
+
+@app.get("/api/export-topics")
+async def api_export_topics():
+    """The projects whose work is all export controlled, so that no cloud model sees it."""
+    return {"topics": export_topics()}
+
+
+@app.post("/api/export-topics")
+async def api_set_export_topic(req: ExportTopicRequest, request: Request):
+    _owner_only(request, "change what is export controlled")
+    now = set_export_topic(_topic(req.topic), req.on)
+    await broadcast_event({"type": "EXPORT_TOPICS", "topics": now})
+    return {"topics": now}
+
+
+async def _router(path: str, body: Optional[dict] = None) -> dict:
+    try:
+        return await asyncio.to_thread(merlin_router.ask, path, body, 45)
+    except (merlin_router.Away, merlin_router.No):
+        raise HTTPException(status_code=503, detail="The router on this PC isn't running")
+
+
+@app.get("/api/gpu")
+async def api_gpu():
+    """Who has the graphics card, and the owner's switch."""
+    return await _router("/gpu")
+
+
+@app.post("/api/gpu")
+async def api_gpu_switch(req: GpuRequest, request: Request):
+    """paused: the local models leave the graphics card and stay away. auto: they come and go as games and solvers allow."""
+    _owner_only(request, "pause the local models")
+    return await _router("/gpu/switch", {"to": req.to})
+
+
 @app.patch("/api/submissions/{sub_id}")
-async def api_update_submission(sub_id: str, req: FlagsRequest):
+async def api_update_submission(sub_id: str, req: FlagsRequest, request: Request):
+    if req.export is not None:
+        _owner_only(request, "say whether it is export controlled")
+        if not set_export(sub_id, req.export):
+            raise HTTPException(status_code=404, detail="Submission not found")
     if req.domain is not None and not set_topic(sub_id, _topic(req.domain), "you"):
         raise HTTPException(status_code=404, detail="Submission not found")
     if req.rating is not None:
@@ -469,9 +526,9 @@ def _paid_open(best: bool) -> str:
     """Why nothing can go out on the paid key right now. Empty when something can."""
     if auditor.paid_client is None:
         return f"Drone and engineering work only goes to the paid key, and {auditor.PAID_PROBLEM}."
-    spent = spend.spending.spent()
-    if spent >= spend.STOP:
-        return f"The paid audits have used {spend.usd(spent)} of this month's {spend.usd(spend.CAP)}, so they are stopped until next month."
+    money = spend.spending.summary()
+    if money["stopped"]:
+        return f"The paid audits have used {spend.usd(money['spent_usd'] * 1e6)} of this month's {spend.usd(money['cap_usd'] * 1e6)}, so they are stopped until next month."
     chain = quota.paid_chain(best)
     return "" if quota.budget.usable(chain) else quota.budget.why_not(chain)
 
@@ -490,6 +547,8 @@ async def api_run_audit(sub_id: str, request: Request, req: Optional[AuditReques
     if sub_id in auditor.IN_FLIGHT:
         raise HTTPException(status_code=409, detail="An audit is already running for this submission")
     route, chain, limits = item["audit_route"], _free_chain(), ""
+    if item.get("export_state") in ("held", "controlled"):
+        raise HTTPException(status_code=409, detail="It is export controlled, so it stays on this PC and no cloud model sees it" if item["export_state"] == "controlled" else "First say whether it is export controlled")
     if route == "private":
         raise HTTPException(status_code=409, detail="This is about your own finances, so it is never sent to Gemini")
     if req.neon and route != "drone":
@@ -620,7 +679,7 @@ async def api_audit_status():
         raise HTTPException(status_code=503, detail=str(exc))
     left = lambda rows: sum(max(0, m["daily_cap"] - m["calls_today"]) for m in rows if m["daily_cap"] is not None)  # noqa: E731
     one = spend.price(quota.PAID_MODEL, 5000, auditor.LONGEST_ANSWER)  # so many still fit in the month if each cost the most
-    fit = 0 if money["stopped"] or not paid else int((spend.CAP - money["spent_usd"] * 1e6) // one)
+    fit = 0 if money["stopped"] or not paid else int((money["cap_usd"] - money["spent_usd"]) * 1e6 // one)
     return {
         "auto_audit_enabled": quota.AUTO_AUDIT_ENABLED,
         "gemini_configured": not free[0].local,

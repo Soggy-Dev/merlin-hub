@@ -90,7 +90,7 @@ class Gate:
         return [(kinds.get(r, "secret"), r) for r in found]
 
     def check(self, text: str, destination: str, audit: bool = False, engineering: bool = False, cleared: bool = False, public: bool = False) -> Verdict:
-        """May this text go there? `cleared`: the owner said that what sounds like export control isn't. `public`: a published article, whose words about armies or drones are no secret."""
+        """May this text go there? `cleared`: the owner said that what sounds like export control isn't. `public`: a published article: it may be about armies, drones or money, and only a key in it stops it."""
         if destination == LOCAL:
             return Verdict(True)
         try:
@@ -102,7 +102,7 @@ class Gate:
         kinds: Dict[str, str] = {}
         if any(k == "secret" for k, _ in found):
             kinds["secret"] = "It holds something that looks like a key or a password (" + ", ".join(sorted({r for k, r in found if k == "secret"})) + ")"
-        if finance(text, self.cfg) or any(k == "finance" for k, _ in found):
+        if not public and (finance(text, self.cfg) or any(k == "finance" for k, _ in found)):
             kinds["finance"] = "It is about your own finances"
         if not public:
             words = WORDS.mentions_export(text) if self.cfg["export_control"]["hold_when_mentioned"] else []

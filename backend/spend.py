@@ -13,12 +13,18 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
 import db
+import merlin_router
 
 CAP = 5_000_000  # millionths of a dollar a month: never passed, not even by the dearest answer
 STOP = 4_500_000  # from here on no new paid audit starts
 ASK = 250_000  # what could cost more than this waits for the owner's OK
 # Dollars per million tokens, in and out; what the model thinks counts as out. From aistudio.google.com/docs/pricing, 23 December 2026.
 PRICES = {"gemini-helium": (1.50, 7.50), "gemini-4-neon": (3.00, 15.00)}
+if merlin_router.SETTINGS:  # under v2 there is one home for these: config/merlin.toml
+    _cap = merlin_router.SETTINGS["api_cap"]
+    CAP, ASK = round(_cap["monthly_hard_cap_usd"] * 1e6), round(_cap["ask_above_usd"] * 1e6)
+    STOP = CAP * _cap["kill_switch_pct"] // 100
+    PRICES = {k: tuple(v) for k, v in merlin_router.SETTINGS["prices"].items()}
 _one = threading.Lock()  # one backend process: two audits can't both take the last of the money
 
 
@@ -99,4 +105,56 @@ class Spending:
         return {"month": month(), "since": f"{month()}-01", "spent_usd": round(spent / 1e6, 4), "cap_usd": CAP / 1e6, "stop_usd": STOP / 1e6, "stopped": spent >= STOP, "requests": n}
 
 
-spending = Spending()
+
+class RouterSpending(Spending):
+    """The same, with the router's ledger (data/merlin.db, api_spend_ledger) as the one that counts. The table here keeps one line, state "mirror", with what was spent there,
+    so that the old routing knows it if you switch back; and what the table had counted before goes along to the router."""
+
+    def _tell(self, path: str, **body: Any) -> Dict[str, Any]:
+        try:
+            return merlin_router.ask(path, body)
+        except (merlin_router.No, merlin_router.Away) as exc:
+            raise Stopped(str(exc)) from exc
+
+    def _before(self) -> int:
+        return int(self._do("SELECT COALESCE(SUM(micros), 0) FROM audit_spend WHERE month = :m AND state != 'mirror'", m=month())[0])
+
+    def _look(self) -> Dict[str, Any]:
+        before = self._before()
+        got = self._tell("/spend", before=before)
+        with _one:
+            there = got["spent_micros"] - before
+            if not self._do("UPDATE audit_spend SET micros = :c, at = :at WHERE month = :m AND state = 'mirror' RETURNING id", c=there, at=datetime.now(timezone.utc), m=got["month"]) and there:
+                self._do("INSERT INTO audit_spend (month, at, submission_id, model, micros, state) VALUES (:m, :at, 'router', 'various', :c, 'mirror')", m=got["month"], at=datetime.now(timezone.utc), c=there)
+        return got
+
+    def spent(self) -> int:
+        return int(self._look()["spent_micros"])
+
+    def reserve(self, sub_id: str, model: str, worst: int) -> int:
+        row = int(self._tell("/spend/reserve", ref=sub_id, model=model, worst=worst, before=self._before())["row"])
+        self._look()
+        return row
+
+    def _end(self, path: str, **body: Any) -> int:
+        cost = int(self._tell(path, **body)["micros"])
+        self._look()
+        return cost
+
+    def settle(self, row: int, model: str, usage: Any) -> int:
+        given, said, total = (int(getattr(usage, k, 0) or 0) for k in ("prompt_tokens", "completion_tokens", "total_tokens"))
+        return self._end("/spend/settle", row=row, model=model, tokens_in=given, tokens_out=said, total=total)
+
+    def keep(self, row: int) -> int:
+        return self._end("/spend/keep", row=row)
+
+    def release(self, row: int) -> None:
+        self._end("/spend/release", row=row)
+
+    def summary(self) -> Dict[str, Any]:
+        got = self._look()
+        n = int(self._do("SELECT COUNT(*) FROM audit_spend WHERE month = :m AND state IN ('done', 'unknown')", m=month())[0])
+        return {**{k: got[k] for k in ("month", "since", "spent_usd", "cap_usd", "stop_usd", "stopped")}, "requests": got["requests"] + n}
+
+
+spending = RouterSpending() if merlin_router.V2 else Spending()

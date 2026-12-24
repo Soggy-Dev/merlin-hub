@@ -34,12 +34,16 @@ services:
       - MERLIN_AUTO_AUDIT=${MERLIN_AUTO_AUDIT:-false}
       # Gemma sorts new entries by topic on this computer, also while audits are paused.
       - MERLIN_LOCAL_SORT=${MERLIN_LOCAL_SORT:-true}
+      # v2: the router on Windows checks what leaves and keeps the ledger. v1: as it was before (see README).
+      - MERLIN_ROUTING=${MERLIN_ROUTING:-v2}
+      - MERLIN_ROUTER_URL=${MERLIN_ROUTER_URL:-http://host.docker.internal:8790}
       - GEMINI_FALLBACK_MODELS=${GEMINI_FALLBACK_MODELS:-gemini-4-hydrogen}
       - MODEL_DAILY_CAPS=${MODEL_DAILY_CAPS:-gemini-helium=20,gemini-4-hydrogen=20}
     volumes:
       - ./uploads:/app/uploads
       - ./inbox:/app/inbox
       - ./handoffs:/app/handoffs
+      - ./config:/config:ro  # merlin.toml: models, prices and caps; restart after a change
       - ./frontend/public/agents.json:/app/agents.json:ro  # who may submit or read; restart after a change
       - ./frontend/public/topics.json:/app/topics.json:ro  # what entries are sorted into; restart after a change
     depends_on:

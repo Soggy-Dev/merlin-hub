@@ -709,7 +709,7 @@ class Talk:
             said = article.explain(brain, self.who, got)
         except brains.Unavailable as e:
             first = " ".join(re.split(r"(?<=[.!?])\s+", got["text"].replace("\n", " "))[:2])[:420]
-            return {"said": f"{self.say('simulation' if isinstance(e, brains.Busy) else 'no_brain')} {self.say('opens_with', text=first)}", "sources": cards}
+            return {"said": f"{self.say(getattr(e, 'line', 'no_brain'))} {self.say('opens_with', text=first)}", "sources": cards}
         if not said:
             return {"said": self.say("no_sum"), "sources": cards}
         self.turns[-1]["told"] = [said]
@@ -736,7 +736,7 @@ class Talk:
                 raise brains.Unavailable("")
             said = article.ask(brain, self.who, got, question, last["told"])
         except brains.Unavailable as e:
-            return {"said": self.say("simulation" if isinstance(e, brains.Busy) else "no_brain"), "sources": cards}
+            return {"said": self.say(getattr(e, "line", "no_brain")), "sources": cards}
         if said:
             last["told"].append(said)
             last["at"] = time.time()
@@ -805,7 +805,7 @@ class Talk:
             return {"said": self.say("unknown")}
         said = re.sub(r"\s*\[\d+\]", "", a["answer"]).strip()
         if not said:
-            return {"said": f"{self.say('simulation')} {self.say('found')}" if a.get("busy") else self.say("found"), "sources": cards}
+            return {"said": f"{self.say(a['busy'])} {self.say('found')}" if a.get("busy") else self.say("found"), "sources": cards}
         return {"said": said, "sources": cards}
 
 

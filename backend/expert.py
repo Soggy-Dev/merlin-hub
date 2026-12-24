@@ -7,6 +7,7 @@ import json
 import os
 import re
 
+import merlin_router
 import public_page
 import quota
 
@@ -35,6 +36,11 @@ async def ask(url: str, question: str) -> dict:
         if not quota.budget.usable(chain):
             raise Refused(429, "Gemini’s limit for today is used up, so nothing was sent.")
         got = await asyncio.to_thread(public_page.article, url)
+        text = f"{got['title']}\n{got['text'][:LONGEST]}"
+        for words, public in ((question, False), (text, True)):  # the owner's own words, and a page that anybody can read
+            seen = await merlin_router.dlp(words, merlin_router.FREE, public=public, cleared=True, ref="expert")
+            if not seen["ok"]:
+                raise Refused(422, f"{'. '.join(seen['reasons'])}. Nothing was sent to Gemini.")
         if not quota.budget.take_named("expert", PER_DAY):
             raise Refused(429, f"That’s all {PER_DAY} questions to Gemini for today, so nothing was sent.")
         payload = json.dumps({"question": question, "article": {"title": got["title"], "site": got["site"], "day": got["day"], "text": got["text"][:LONGEST]}}, ensure_ascii=False)

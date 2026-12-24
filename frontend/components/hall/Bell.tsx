@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { cardLine, readCard, switchCard, type Card } from "../guard";
 import { readManner, speak, stop, tune, useVoice, type Who } from "./voice";
 import { get, post, when } from "./vault/api";
 import css from "./vault/vault.module.css";
@@ -44,6 +45,21 @@ function Later({ onDone }: { onDone: (s: string) => void }) {
   const off = async (url: string) => { try { onDone((await post("later", { url })).said ?? ""); } catch (e) { onDone((e as Error).message); } void read(); };
   if (!rows?.length) return <p className={css.quiet}>Empty. Say “Save that for later” about an article.</p>;
   return <ul className={css.list}>{rows.map((n) => <li key={n.url} className={css.saved}><span><a href={n.url} target="_blank" rel="noopener noreferrer">{n.title}</a><small>{n.from}, saved {when(n.at)}</small></span><button type="button" aria-label={`Take “${n.title}” off the list`} onClick={() => off(n.url)}>Remove</button></li>)}</ul>;
+}
+
+/** The graphics card: games and solvers go before the local models by themselves, and this is the switch by hand. */
+function GraphicsCard() {
+  const [card, setCard] = useState<Card | null>(null), [why, setWhy] = useState("");
+  const read = useCallback(async () => { try { setCard(await readCard()); setWhy(""); } catch (e) { setWhy((e as Error).message); } }, []);
+  useEffect(() => { void read(); const t = setInterval(read, 5000); return () => clearInterval(t); }, [read]);
+  const put = async (paused: boolean) => { try { setCard(await switchCard(paused ? "paused" : "auto")); setWhy(""); } catch (e) { setWhy((e as Error).message); } };
+  return (
+    <div className={css.rules}>
+      <p role={why ? "alert" : undefined}>{why || (card ? cardLine(card) : "One moment…")}</p>
+      <label><input type="checkbox" role="switch" checked={card?.manual === "paused"} disabled={!card} onChange={(e) => void put(e.target.checked)} />Pause the local models</label>
+      <small>Games, full-screen 3D programs and simulations pause them without this. Work that needs them waits, and goes on two minutes after you close the game.</small>
+    </div>
+  );
 }
 
 function Where({ a, onDone }: { a: Around; onDone: (s: string) => void }) {
@@ -90,8 +106,9 @@ export default function Bell({ onLeave }: { onLeave: () => void }) {
             <section><h3>Where you are, and your topics</h3><Where key={a.topics.join()} a={a} onDone={(s) => { setSaid(s); void read(); }} /></section>
             <section><h3>Saved for later</h3><Later onDone={setSaid} /></section>
             <section><h3>How they talk</h3><Manner /></section>
+            <section><h3>Graphics card</h3><GraphicsCard /></section>
           </div>}
-          {!a && <section><h3>How they talk</h3><Manner /></section>}
+          {!a && <><section><h3>How they talk</h3><Manner /></section><section><h3>Graphics card</h3><GraphicsCard /></section></>}
         </div>
         <p role="status" className={css.said} data-shown={!!said}>{said}</p>
       </article>
