@@ -666,6 +666,12 @@ async def api_expert(req: ExpertRequest, x_merlin_secret: Optional[str] = Header
         raise HTTPException(status_code=e.code, detail=str(e))
 
 
+@app.get("/api/audit/running")
+async def api_audits_running():
+    """For a page that waits for an audit. It needs no router, so the wait ends too when the router stopped half-way."""
+    return {"audits_in_flight": sorted(auditor.IN_FLIGHT)}
+
+
 @app.get("/api/audit/status")
 async def api_audit_status():
     """What auto-audit does, how many audits are left today on each key and what the paid key has cost this month. No keys."""

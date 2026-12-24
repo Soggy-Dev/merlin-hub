@@ -61,6 +61,13 @@ class Gate(Base):
             self.assertIn("router on this PC isn't running", got["executive_summary"])
         self.nothing_sent()
 
+    def test_waiting_for_an_audit_ends_without_the_router(self):
+        self.router.away = True
+        with mock.patch.object(spend, "spending", spend.RouterSpending(spend.spending._engine)), self.assertRaises(HTTPException) as no:
+            run(main.api_audit_status())
+        self.assertEqual(no.exception.status_code, 503)
+        self.assertEqual(run(main.api_audits_running()), {"audits_in_flight": []})
+
     def test_a_part_number_makes_it_engineering_work(self):
         self.router.kinds, self.paid.script = ["cad"], [GOOD_REPLY]
         self.audit(**SHOP)

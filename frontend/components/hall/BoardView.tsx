@@ -254,7 +254,7 @@ export default function BoardView({ open, there, records, all, agents, topics, s
     let gone = false, timer: ReturnType<typeof setTimeout>;
     const ask = async () => {
       try {
-        if (!(await (await fetch(`${API_URL}/api/audit/status`)).json()).audits_in_flight.includes(run.id)) {
+        if (!(await (await fetch(`${API_URL}/api/audit/running`)).json()).audits_in_flight.includes(run.id)) {
           const e = (await (await fetch(`${API_URL}/api/submissions/${run.id}`)).json()) as Entry;
           if (gone) return;
           setRun(e.audit_ask_usd || (toneOf(e).audited && !e.audit_note) ? null : { id: run.id, why: e.audit_note || e.executive_summary || "The audit was put off." }); onChanged(); return;

@@ -110,7 +110,7 @@ def main() -> None:
                 t = time.monotonic()
                 try:
                     r = lightcheck.look(local, payload(e), entry=payload(e), reported=e["metrics"])
-                    row = {"status": r["status"], "looks_found": bool(re.search(e["found"], "\n".join(r["found"]), re.I)), "found": r["found"], "not_confirmed": r["not_confirmed"], "calculations": r["calculations"], "summary": r["summary"], "notes": r["notes"]}
+                    row = {"status": r["status"], "looks_found": bool(r["found"] and re.search(e["found"], "\n".join([*r["found"], r["summary"]]), re.I)), "found": r["found"], "not_confirmed": r["not_confirmed"], "calculations": r["calculations"], "summary": r["summary"], "notes": r["notes"]}
                 except (OSError, ValueError, KeyError) as exc:
                     row = {"status": "FAILED", "looks_found": False, "found": [], "problem": str(exc)}
                 speeds.append(local.last["timings"].get("predicted_per_second") or 0)
