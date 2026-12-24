@@ -160,11 +160,37 @@ class Talk:
 
     # ---------------------------------------------------------------- what was meant
 
+    def clear(self, text: str) -> bool:
+        """Whether words that name nobody are plainly a request: only those cut him short and are answered."""
+        t, _ = tidy(text)
+        return len(t.split()) > 1 and self.meant(t, {})[0] not in ("", "more", "thanks", "hi", "fine", "again")
+
     def answer(self, t: str, text: str, screen: Dict[str, str]) -> Dict[str, Any]:
+        if q := self.for_grok(t, text, screen):
+            self.remember("research")
+            return {"said": self.say("ask_grok"), "do": {"research": q}}
+        if m := re.match(r"(claude|chatgpt|codex|gemini|grok)\b[,.!:?]*\s*", t):  # one of the others was called: they have no voice, so what they sent is told for them
+            t = t[m.end():]
+            if not t or not self.meant(t, screen)[0] or re.search(r"\b(?:you|your|latest|last|newest)\b", t):
+                return self.do_theirs(m[1])
         act, extra = self.meant(t, screen)
         if act:
             return getattr(self, f"do_{act}")(t, screen, **extra)
         return self.soon(self.say("thinking"), lambda: self.sorted(t, text, screen))
+
+    def for_grok(self, t: str, text: str, screen: Dict[str, str]) -> str:
+        """The question Grok should look up: only after "ask Grok", or when it was called by its name. The router still checks it, and the hall sends it; nothing goes out from here."""
+        asked = re.search(r"^(?:can you |could you |please )?(?:ask|have|get|let|tell)\s+grok\b", t)
+        if not asked and not re.match(r"grok\b", t):
+            return ""
+        q = re.split(r"\bgrok\b", " ".join(text.split()), maxsplit=1, flags=re.I)[-1]
+        q = re.sub(r"^[\W_]*(?:(?:to|please|can you|could you|and|about|search for|look up|look for|research|find out|find)\b[\s,]*)*", "", q, flags=re.I).strip()
+        low = re.sub(r"[.!?]+$", "", q.lower().replace("’", "'"))
+        if len(low.split()) < 3 or len(q) < 8:
+            return ""
+        if not asked and (re.search(r"\b(?:you|your)\b|^(?:what'?s |what is |what was )?(?:the )?(?:latest|last|newest)(?: entry| one)?$", low) or self.meant(low, screen)[0] in ("stop", "close", "advice", "refuse", "thanks", "again", "fine", "hi")):
+            return ""
+        return q[0].upper() + q[1:]
 
     def meant(self, t: str, screen: Dict[str, str]) -> Tuple[str, Dict[str, Any]]:
         last = self.turns[-1] if self.turns else {}
@@ -239,6 +265,10 @@ class Talk:
         if has(r"\b(?:spend|spent|spending|expenses|income|earn(?:ed)?|money (?:in|come|came)|(?:did|do|have) i (?:make|made)|subscriptions?|money|finances)\b") and not has(r"\bstocks?|shares|portfolio|market\b"):
             return "spending", {}
         if has(r"\b(?:stocks?|portfolio|shares|investments?|holdings|market|s ?& ?p|s and p|etfs?|movers?|winners?|losers?|roth|ira)\b") or self.held(t):
+            return "stocks", {}
+        if has(r"\b(?:simulation|solver|fluent|cfd run|run)\b.*\b(?:finish(?:ed)?|done|complete[d]?|ready|running|over|through|converged?)\b|\b(?:finish(?:ed)?|running)\b.*\bsimulation\b"):
+            return "simulation", {}
+        if has(r"\baccounts?\b.*\b(?:up|down|doing|done|gain(?:ed)?|lost|perform\w*)\b|\b(?:up|down) .*\baccounts?\b"):
             return "stocks", {}
         if has(r"\b(?:news|headlines?|going on|happening|stories|articles?)\b"):
             return "news", {}
@@ -408,7 +438,7 @@ class Talk:
         if not a:
             return ask or {"said": self.say("no_article")}
         self.remember("open", [a])
-        return {"said": self.say("opened"), "sources": [self.card(a)]}
+        return {"said": self.say("opened"), "sources": [self.card(a)], "links": True}  # it opens with a click, so the link is shown even without captions
 
     def do_open_entry(self, t, screen):
         e = self.entry(t, screen)
@@ -423,6 +453,23 @@ class Talk:
             return {"said": self.say("no_entry")}
         self.remember("entry", [e])
         return {"do": {"read": e["id"]}}
+
+    def do_simulation(self, t, screen):
+        """Whether the solver is at work is known here; how it went is in the latest entry about it."""
+        if on := machine.simulation():
+            self.remember("simulation")
+            return {"said": self.say("sim_on", name=on)}
+        e = max((e for e in self.entries() if re.search(r"\b(?:simulations?|fluent|cfd|openfoam|mesh|solver)\b", e["title"].lower())), key=lambda e: e["at"] or 0, default=None)
+        self.remember("entry", [e] if e else [])
+        return {"said": self.say("sim_off") + (f" The latest entry on one is {spoken.whole(e['title'])}" if e else ""), "sources": [self.card(e)] if e else []}
+
+    def do_theirs(self, name: str) -> Dict[str, Any]:
+        shown = {"chatgpt": "ChatGPT"}.get(name, name.title())
+        e = max((e for e in self.entries() if re.sub(r"[^a-z]", "", e["from"].lower()).startswith(name)), key=lambda e: e["at"] or 0, default=None)
+        if not e:
+            return {"said": self.say("none_theirs", name=shown)}
+        self.remember("entry", [e])
+        return {"said": self.say("their_latest", name=shown, title=spoken.whole(e["title"])), "sources": [self.card(e)]}
 
     def do_needs(self, t, screen):
         rows = [e for e in self.entries() if e["needs"]]

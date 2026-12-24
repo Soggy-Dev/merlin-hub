@@ -2,16 +2,9 @@
 require("./load.cjs");
 globalThis.MutationObserver ??= window.MutationObserver; globalThis.cancelAnimationFrame ??= clearTimeout;
 const { test } = require("node:test"), assert = require("node:assert"), React = require("react"), { createRoot } = require("react-dom/client");
-const { Finder, FRAME, pcm } = require("../components/hall/ears.ts"), { onScreen, SCREEN } = require("../components/hall/screen.ts");
-let seed = 7; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647) * 2 - 1, frame = (level) => Float32Array.from({ length: FRAME }, () => rnd() * level * 1.73), feed = (f, level, n, quick) => { const out = []; for (let i = 0; i < n; i++) { const g = f.hear(frame(level), quick); if (g) out.push([i, g]); } return out; };
+const { FRAME, pcm } = require("../components/hall/ears.ts"), { onScreen, SCREEN } = require("../components/hall/screen.ts");
+let seed = 7; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647) * 2 - 1, frame = (level) => Float32Array.from({ length: FRAME }, () => rnd() * level * 1.73);
 
-test("speech is found, with the half second before it, and ends after a pause", () => {
-  const f = new Finder(); assert.equal(feed(f, 0.002, 60).length, 0);
-  const [[at, begun]] = feed(f, 0.08, 40); assert.equal(begun, "begun"); assert.ok(at * 32 <= 200, "his voice has to stop within half a second");
-  const [[, sound]] = feed(f, 0.002, 40); assert.ok(sound.length >= 55 && sound.length <= 90); assert.ok(!f.on);
-});
-test("a fan that starts becomes the room, and speech above it is still found", () => { const f = new Finder(); feed(f, 0.002, 30); feed(f, 0.02, 1200); assert.equal(feed(f, 0.02, 400).filter(([, g]) => g === "begun").length, 0); assert.equal(feed(f, 0.2, 10)[0][1], "begun"); });
-test("a click is not speech, and nobody is recorded for longer than twelve seconds", () => { const f = new Finder(); feed(f, 0.002, 30); assert.equal(feed(f, 0.3, 2).length, 0); feed(f, 0.002, 30); const all = feed(f, 0.2, 400); assert.equal(all[0][1], "begun"); assert.ok(all[1][1].length * FRAME / 16000 <= 12.1); });
 test("the sound is 16-bit and never runs over", () => { const p = pcm([new Float32Array(FRAME).fill(3), new Float32Array(FRAME).fill(-3)]); assert.equal(p.length, 2 * FRAME); assert.equal(p[0], 32767); assert.equal(p[FRAME], -32767); });
 test("a link that was opened long ago is no longer that article", () => { SCREEN.article = "https://a.example/1"; SCREEN.clicked = Date.now(); assert.equal(onScreen().article, "https://a.example/1"); SCREEN.clicked = Date.now() - 700_000; assert.equal(onScreen().article, ""); });
 
@@ -19,12 +12,34 @@ test("held, the light is on; let go, the microphone is off, also when the window
   const { act } = React; document.body.innerHTML = "<main data-ready='true'></main><div id='r'></div>";
   let live = 0, give; Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { addEventListener() {}, enumerateDevices: async () => [], getUserMedia: () => new Promise((ok) => { give = () => { live++; const t = { stop: () => { live--; }, label: "Demo microphone", getSettings: () => ({}) }; ok({ getTracks: () => [t], getAudioTracks: () => [t] }); }; }) } });
   globalThis.AudioContext = class { state = "running"; audioWorklet = { addModule: async () => {} }; createMediaStreamSource() { return { connect() {}, disconnect() {} }; } async close() {} async suspend() {} async resume() {} }; globalThis.AudioWorkletNode = class { port = {}; disconnect() {} }; globalThis.URL.createObjectURL = () => "blob:x"; globalThis.URL.revokeObjectURL = () => {};
-  globalThis.fetch = async (u) => ({ ok: true, json: async () => (/private\/voice/.test(u) ? { hears: true, here: true, wake: false } : {}) });
+  globalThis.fetch = async (u) => ({ ok: true, json: async () => (/private\/voice/.test(u) ? { hears: true, here: true, listen: false } : {}) });
   const Mic = require("../components/hall/Mic.tsx").default, root = createRoot(document.getElementById("r")), tick = () => act(async () => { await new Promise((r) => setTimeout(r, 20)); });
   await act(async () => root.render(React.createElement(Mic, { away: false, onDo() {}, onEntry() {} }))); const mic = () => document.querySelector("main button[aria-label='Hold to talk to Merlin']"), key = (type, on = window) => act(async () => { on.dispatchEvent(new window.KeyboardEvent(type, { key: " ", code: "Space", bubbles: true, cancelable: true })); });
   assert.ok(mic()); await key("keydown"); assert.match(document.querySelector("main").textContent, /Opening the microphone/); await act(async () => give()); await tick(); assert.equal(live, 1); await key("keyup"); await tick(); assert.equal(live, 0); assert.doesNotMatch(document.querySelector("main").textContent, /Listening/);
   await key("keydown"); await act(async () => window.dispatchEvent(new window.Event("blur"))); await act(async () => give()); await tick(); assert.equal(live, 0, "let go while the browser was still asking");
   const field = document.createElement("input"); document.body.append(field); field.focus(); give = null; await key("keydown", field); assert.equal(give, null, "a space in a field is a space"); await key("keyup", field); field.remove();
+  await act(async () => root.unmount());
+});
+
+test("he listens while the hall is open: the words stay hidden while they can be heard, and are shown when they can't", async () => {
+  const { act } = React; document.body.innerHTML = "<main data-ready='true'></main><div id='r'></div>"; let live = 0, node, say = true, next = {}; const asked = [], how = { hears: true, here: true, listen: true, muted: false, captions: false, volume: 80, banker_volume: 80 };
+  Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { addEventListener() {}, enumerateDevices: async () => [], getUserMedia: async () => { live++; const t = { stop: () => { live--; }, label: "Demo microphone", getSettings: () => ({}) }; return { getTracks: () => [t], getAudioTracks: () => [t] }; } } });
+  const part = () => ({ connect(x) { return x; }, disconnect() {}, gain: { value: 1, setTargetAtTime() {}, cancelScheduledValues() {} }, getByteTimeDomainData() {} });
+  Object.assign(globalThis.AudioContext.prototype, { createGain: part, createAnalyser: part, decodeAudioData: async () => ({}), createBufferSource() { const s = { connect() {}, stop() {}, start() { setTimeout(() => s.onended(), 5); } }; return s; } });
+  globalThis.AudioWorkletNode = class { constructor() { node = this; } port = {}; disconnect() {} }; globalThis.requestAnimationFrame ??= (f) => setTimeout(f, 16);
+  globalThis.fetch = async (u, o) => { u = String(u); asked.push(u); const j = (x) => ({ ok: true, json: async () => x, arrayBuffer: async () => new ArrayBuffer(8) });
+    if (/private\/voice/.test(u)) { if (o?.body) Object.assign(how, JSON.parse(o.body)); return j({ ...how }); }
+    if (/private\/listen/.test(u)) { const a = next; next = {}; return j({ speech: false, ...a }); }
+    if (/private\/talk/.test(u)) return j({ heard: "", who: "merlin", name: "Merlin", said: "It is noon, Sir.", parts: ["It is noon, Sir."], sources: [], do: {}, later: "" });
+    if (/private\/say/.test(u) && !say) return { ok: false, json: async () => ({ error: "The voice is gone." }) }; return j({}); };
+  const Mic = require("../components/hall/Mic.tsx").default, voice = require("../components/hall/voice.ts"); await voice.readManner();
+  const root = createRoot(document.getElementById("r")), wait = (n = 60) => act(async () => { await new Promise((r) => setTimeout(r, n)); }), hear = async (a) => { next = a; await act(async () => { for (let i = 0; i < 4; i++) node.port.onmessage({ data: new Float32Array(FRAME) }); }); await wait(); }, box = () => document.querySelector("aside[aria-label='Merlin']"), lamp = () => document.querySelector("[data-lamp]").dataset.lamp;
+  await act(async () => root.render(React.createElement(Mic, { away: false, onDo() {}, onEntry() {} }))); await wait(); assert.equal(live, 1); assert.equal(lamp(), "listening");
+  await hear({}); assert.ok(asked.some((u) => /listen\?id=.*open=0/.test(u))); assert.ok(!asked.some((u) => /talk/.test(u)), "nothing was asked of him");
+  await hear({ text: "what time is it?" }); assert.ok(asked.some((u) => /private\/say/.test(u))); assert.equal(box(), null, "heard, so not shown");
+  asked.length = 0; await hear({}); assert.ok(asked.some((u) => /open=1/.test(u)), "for a while no name is needed");
+  say = false; await hear({ text: "what time is it?" }); assert.match(box().textContent, /It is noon, Sir/); say = true;
+  await act(async () => document.querySelector("button[aria-label='Mute']").click()); await wait(); assert.equal(live, 0, "muted: the microphone is off"); assert.equal(lamp(), "off");
   await act(async () => root.unmount());
 });
 

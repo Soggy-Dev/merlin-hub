@@ -6,18 +6,20 @@ import re
 import threading
 import time
 import wave
+from collections import OrderedDict
 from pathlib import Path
 from typing import Any, Dict, List
 
 from .aloud import aloud
 
-STAY = 300  # seconds the voice stays in memory after it last spoke
+STAY = 300  # seconds the voice stays in memory after it last spoke, once the hall is closed
+FIRST = (42, 110, 190)  # letters in the first pieces: each is made while the one before is heard, and the first is waited for
 LONGEST = 700  # characters in one go; the hall asks sentence by sentence
 VOICES = {"george": ("George", {"bm_george": 1.0}, "en-gb"), "fable": ("Fable", {"bm_fable": 1.0}, "en-gb"), "blend": ("George and Fable", {"bm_george": 0.6, "bm_fable": 0.4}, "en-gb"),
           "lewis": ("Lewis", {"bm_lewis": 1.0}, "en-gb"), "daniel": ("Daniel", {"bm_daniel": 1.0}, "en-gb"), "michael": ("Michael, American", {"am_michael": 1.0}, "en-us")}
 FOR = {"merlin": ("blend", "george", "fable"), "banker": ("lewis", "daniel", "michael")}  # who may speak with which
 PACE = 1.0  # as the voice was recorded; stretched, it drags
-BREATH = 0.32  # seconds of silence after each piece, or the next sentence treads on its heels
+BREATH, COMMA = 0.32, 0.06  # seconds of silence after a sentence, or the next one treads on its heels, and after a part of one
 LEVEL = 0.085  # how loud speech is made, on average: one voice is recorded half as loud as another
 SAMPLE = {"merlin": "Good evening, Sir. It’s Tuesday, December 22, and the rain should clear by 9:30 PM. Nothing is on your calendar until tomorrow, and you’re up 2% today. The S&P managed 1.",
           "banker": "Good evening, Sir. I am pleased to report a rise of 14% over the last month. The market as a whole advanced 3%. The books are in order, and the vault is quiet."}
@@ -42,15 +44,35 @@ def spoken(text: str) -> str:
 
 
 def pieces(text: str, most: int = 260) -> List[str]:
-    """Sentences, short ones together, so that the first is heard soon."""
+    """Sentences, short ones together. The first pieces are short, also in the middle of a sentence, so that he is heard soon."""
     out: List[str] = []
-    for s in re.split(r"(?<=[.!?])\s+(?=[\"“(]?[A-Z0-9])", spoken(text)):
+    todo = [s for s in re.split(r"(?<=[.!?])\s+(?=[\"“(]?[A-Z0-9])", spoken(text)) if s.strip()]
+    while todo and len(out) < len(FIRST):
+        s, room = todo.pop(0).strip(), FIRST[len(out)]
+        while todo and len(s) + len(todo[0]) < room:
+            s += " " + todo.pop(0).strip()
+        cut = [m.start() for m in re.finditer(r"(?<=[,;:])\s|\s(?=(?:and|but|while|because|which|so|though|whereas|with|from|over|for|in|on|at|until)\s)", s) if 14 <= m.start() <= room and len(s) - m.start() > 12]
+        if len(s) > room and not cut:  # no clause in it that is short enough: then between any two words
+            cut = [m.start() for m in re.finditer(r"\s(?=(?:is|are|was|were|has|have|will|to|of|by|as)\s)", s) if 14 <= m.start() <= 2 * room and len(s) - m.start() > 12]
+        if len(s) > room and cut:
+            commas = [n for n in cut if s[n - 1] in ",;:"]
+            n = max([n for n in commas or cut if n <= room], default=(commas or cut)[0])
+            if sir := re.match(r"\s(?:good )?Sir[,;:.!?]", s[n:]):  # "…, Sir" is one breath
+                n += sir.end()
+            s, rest = s[:n], s[n:].strip()
+            todo.insert(0, rest)
+        out.append(s)
+        if len(s) > LONGEST:
+            todo.insert(0, out.pop())
+            break
+    early = len(out)
+    for s in todo:
         while len(s) > LONGEST:
             cut = max(s.rfind(c, 0, most * 2) for c in ",; ")
             cut = cut if cut > 0 else most * 2
             out.append(s[:cut + 1].strip())
             s = s[cut + 1:]
-        if out and (len(out) > 1 or len(out[0]) < 45) and len(out[-1]) + len(s) < most:  # a word or two alone sounds clipped
+        if len(out) > early and len(out[-1]) + len(s) < most:  # a word or two alone sounds clipped
             out[-1] += " " + s
         elif s.strip():
             out.append(s.strip())
@@ -63,6 +85,7 @@ class Voice:
         self.model, self.styles = folder / "kokoro-v1.0.onnx", folder / "voices-v1.0.bin"
         self.here = self.model.exists() and self.styles.exists() and importlib.util.find_spec("kokoro_onnx") is not None
         self._it, self._sounds, self._used, self._lock = None, {}, 0.0, threading.Lock()
+        self._made: "OrderedDict[Any, bytes]" = OrderedDict()  # the short lines he says all the time, ready before they are needed; in memory only
         self.lately: List[Any] = []  # (when, words) of the last half minute, so that he can tell his own voice from the owner's
 
     def _load(self):
@@ -93,31 +116,40 @@ class Voice:
         self.lately = [x for x in self.lately if time.time() - x[0] < 45]
         return [t for _, t in self.lately]
 
-    def say(self, text: str, voice: str = "blend", speed: float = 1.0) -> bytes:
-        """A WAV of it. Neither the text nor the sound is saved."""
+    def say(self, text: str, voice: str = "blend", speed: float = 1.0, keep: bool = False, aloud: bool = True) -> bytes:
+        """A WAV of it. Neither the text nor the sound is saved. `keep`: one of his fixed lines, held in memory for the next time. `aloud`: False while it is only made ready."""
         import numpy
-        text = spoken(text)[:LONGEST]
-        with self._lock:
-            self._load()
+        text, key = spoken(text)[:LONGEST], (text, voice, speed)
+        if aloud:
             self.own()
             self.lately.append((time.time(), text))
+        if keep and key in self._made:
+            return self._made[key]
+        with self._lock:
+            self._load()
             style = sum(self._it.get_voice_style(name) * part for name, part in VOICES[voice][1].items())
             sounds = self._spell(text, VOICES[voice][2])
             sound, rate = self._it.create(sounds or text, voice=style.astype("float32"), speed=PACE * speed, lang=VOICES[voice][2], is_phonemes=bool(sounds))
             self._used = time.time()
         loud = numpy.sqrt(numpy.mean(sound[numpy.abs(sound) > 0.01] ** 2)) if (numpy.abs(sound) > 0.01).any() else 1.0
         sound = sound * min(LEVEL / loud, 0.95 / max(1e-6, float(numpy.abs(sound).max())))
-        sound = numpy.concatenate([sound, numpy.zeros(int(rate * BREATH), sound.dtype)])
+        sound = numpy.concatenate([sound, numpy.zeros(int(rate * (BREATH if re.search(r"[.!?][\"”)]*$", text) else COMMA)), sound.dtype)])
         out = io.BytesIO()
         with wave.open(out, "wb") as w:
             w.setnchannels(1), w.setsampwidth(2), w.setframerate(rate)
             w.writeframes((numpy.clip(sound, -1, 1) * 32767).astype("<i2").tobytes())
+        if keep:
+            self._made[key] = out.getvalue()
+            while len(self._made) > 60:
+                self._made.popitem(last=False)
         return out.getvalue()
 
-    def rest(self) -> None:
-        if self._it is not None and self._lock.acquire(blocking=False):
+    def rest(self, keep: bool = False) -> None:
+        """`keep`: the hall is open, so he stays ready."""
+        if not keep and self._it is not None and self._lock.acquire(blocking=False):
             try:
                 if time.time() - self._used > STAY:
                     self._it, self._sounds = None, {}
+                    self._made.clear()
             finally:
                 self._lock.release()

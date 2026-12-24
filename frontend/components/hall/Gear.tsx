@@ -104,8 +104,9 @@ export default function Gear({ onLeave }: { onLeave: () => void }) {
       </section>
       <section><h3>Talking to them</h3>
         <div className={css.row}><span>Talk key</span><button type="button" aria-pressed={pressing} onClick={() => setPressing(!pressing)}>{pressing ? "Press a key" : h.key.name}</button></div>
-        {m && <label className={css.tick}><input type="checkbox" role="switch" checked={m.wake} onChange={(e) => void tune({ wake: e.target.checked })} />Listen for “Merlin”</label>}
-        {m && <small>{m.wake ? "The microphone stays on while the hall is open, and the red light shows it. Only what begins with his name is used. It stops in quiet hours, when the voice is muted, when the computer is locked and when the hall is hidden." : "Off: the microphone is only on while you hold the button or the talk key, and while this panel is open."}</small>}
+        {m && <label className={css.tick}><input type="checkbox" role="switch" checked={m.listen} onChange={(e) => void tune({ listen: e.target.checked })} />Listen for a name</label>}
+        {m && <label className={css.tick}><input type="checkbox" role="switch" checked={m.captions} onChange={(e) => void tune({ captions: e.target.checked })} />Captions: show what was said</label>}
+        {m && <small>{m.listen ? "Say “Merlin”, “Banker” or the name of another character, then ask. For eight seconds after an answer you need no name, and you can talk over him. The sound stays on this computer and is never saved. It stops while a game runs, when he is muted and when the computer is locked." : "Off: the microphone is only on while you hold the button or the talk key, and while this panel is open."}</small>}
       </section>
       {m?.here && <section><h3>Their voices</h3>
         {CHOICE && pick("Speaker", h.out, known.outs, known.usualOut, (out) => change({ out }))}

@@ -48,6 +48,13 @@ def card_taken() -> str:
     return gpu.ask_for_gemma()
 
 
+def game() -> str:
+    """The game that is running, or "". While one is, he doesn't listen for his name."""
+    from router import gpu
+
+    return gpu.game()
+
+
 class Gemma:
     """The model on this computer, through Ollama. It needs about 3 GB, so it is only woken when that is free, and it leaves again."""
     local = True

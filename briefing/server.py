@@ -10,9 +10,10 @@ from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Dict
 
-from . import caller
+from . import always, caller
 from . import ears as speech
 from . import machine, music, names, talk, write
+from .brain import game
 from .catalog import SOURCES
 from .net import Reader
 from .private import Private, Refusal
@@ -73,11 +74,13 @@ class Worker(threading.Thread):
         if private:
             private.ears, private.talk = self.ears, talk.Talk(cfg, store, private, brain)
             self.ears.chosen, self.ears.names = private.ears_model, lambda: names.gather(private, store)
+            private.playing = game
+            self.always = always.Listener(lambda sound: self.ears.hear(sound, sure=True), private.talk.clear)
 
     def run(self):
         while True:
             try:
-                self.ears.rest()
+                self.ears.rest(keep=bool(self.private and self.private.open()))
                 if self.private and self.private.place.due():
                     self.private.place.update(self.store)
                 refresh(self.cfg, self.store)
@@ -90,7 +93,7 @@ class Worker(threading.Thread):
                 if self.private:
                     self.private.read_all(brain=self.brain)
                     self.private.price_all()
-                    self.private.voice.rest()
+                    self.private.voice.rest(keep=self.private.open())
             except Exception as e:  # only its kind: what it says could hold something private
                 print(f"[briefing] private: {type(e).__name__}", flush=True)
             for _ in range(6):
@@ -196,19 +199,18 @@ def handler(cfg, store, brain, worker, private=None):
             self.wfile.write(data)
 
         def listen(self, q: Dict[str, str]) -> None:
-            """A few seconds from a microphone that is always on. Only what was said to Merlin comes back; the rest is dropped here, unread and unsaved."""
+            """The next moment from a microphone that is always on, see always.py. Only what was said to one of them comes back; the rest is dropped there, unread and unsaved."""
             size = int(self.headers.get("Content-Length") or 0) if (self.headers.get("Content-Length") or "0").isdigit() else 0
-            if not worker.ears.here or size % 2 or not speech.RATE // 2 < size <= speech.RATE * 2 * 20 or self.headers.get("Content-Type") != "application/octet-stream":
+            if not worker.ears.here or size % (2 * always.FRAME) or not 0 < size <= speech.RATE * 2 * 8 or self.headers.get("Content-Type") != "application/octet-stream":
                 self.drop(size)
                 return self.reply(400, {"error": "not a recording"})
-            how = private.how()
-            if not how["wake"] or how["hush"] or how["muted"] or how["locked"]:
+            if why := private.deaf():
                 self.drop(size)
-                return self.reply(200, {"text": "", "spoke": False, "off": True})
+                return self.reply(200, {"speech": False, "off": why})
             try:
-                self.reply(200, speech.heard_him(worker.ears.hear(self.take(size), sure=True), q.get("speaking") == "1", q.get("open") == "1", private.voice.own()))
+                self.reply(200, worker.always.feed(self.take(size), q.get("id", "")[:40], q.get("speaking") == "1", q.get("open") == "1", private.voice.own()))
             except Exception as e:
-                print(f"[briefing] wake: {type(e).__name__}", flush=True)
+                print(f"[briefing] listen: {type(e).__name__}", flush=True)
                 self.reply(500, {"error": "I couldn’t make that out."})
 
         def clip(self, q: Dict[str, str]) -> None:
@@ -290,7 +292,7 @@ def handler(cfg, store, brain, worker, private=None):
             if self.path.startswith("/private/"):
                 if not self.of_the_hall():
                     return
-                if self.path.partition("?")[0] == "/private/wake":
+                if self.path.partition("?")[0] == "/private/listen":
                     return self.listen(dict(urllib.parse.parse_qsl(self.path.partition("?")[2])))
                 if self.path.partition("?")[0] == "/private/clip":
                     return self.clip(dict(urllib.parse.parse_qsl(self.path.partition("?")[2])))

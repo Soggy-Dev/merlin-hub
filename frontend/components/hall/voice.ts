@@ -8,7 +8,7 @@ import { speaker } from "./ears";
 /** The voice of Merlin and of the banker. It is made on this computer, one sentence at a time, so the first is heard while the next is still being made. */
 const HERE = process.env.NEXT_PUBLIC_BRIEFING_URL || "http://127.0.0.1:8787";
 export type Who = "merlin" | "banker";
-export interface Manner { voice: string; banker: string; wake: boolean; volume: number; banker_volume: number; speed: number; banker_speed: number; ears: string; muted: boolean; quiet: boolean; from: string; to: string; hush: boolean; here: boolean; hears: boolean; locked: boolean; choices: { id: string; name: string }[]; banker_choices: { id: string; name: string }[] }
+export interface Manner { voice: string; banker: string; listen: boolean; captions: boolean; game?: string; volume: number; banker_volume: number; speed: number; banker_speed: number; ears: string; muted: boolean; quiet: boolean; from: string; to: string; hush: boolean; here: boolean; hears: boolean; locked: boolean; choices: { id: string; name: string }[]; banker_choices: { id: string; name: string }[] }
 interface State { manner: Manner | null; speaking: string; trouble: string }
 let state: State = { manner: null, speaking: "", trouble: "" };
 const listeners = new Set<() => void>();
@@ -19,7 +19,8 @@ const ask = async (path: string, body?: unknown) => {
   if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "The voice isn’t answering.");
   return r;
 };
-export const readManner = async () => { try { set({ manner: await (await ask("voice")).json() }); } catch { set({ manner: null }); } };
+let readAt = 0;
+export const readManner = async () => { try { set({ manner: await (await ask("voice")).json() }); readAt = Date.now(); } catch { set({ manner: null }); } };
 export const tune = async (b: Partial<Manner>) => {
   if (state.manner) set({ manner: { ...state.manner, ...b } });
   const loudness = whose === "banker" ? b.banker_volume : b.volume; if (level && loudness != null) level.gain.value = loudness / 100;
@@ -46,15 +47,15 @@ export async function replay(frames: Float32Array[], rate: number) {
   const n = frames[0]?.length ?? 0, sound = ctx!.createBuffer(1, Math.max(1, n * frames.length), rate); frames.forEach((f, i) => sound.getChannelData(0).set(f, i * n)); await play(sound, turn);
 }
 const ready = () => { if (!ctx) { ctx = new AudioContext(); level = ctx.createGain(); ear = ctx.createAnalyser(); ear.fftSize = 512; level.connect(ear).connect(ctx.destination); } };
-/** Silent for a moment while somebody seems to speak, and on again if it was nothing. */
-export const pause = () => { if (state.speaking) void ctx?.suspend(); };
-export const resume = () => { if (state.speaking) void ctx?.resume(); };
+const full = () => (whose === "banker" ? state.manner?.banker_volume : state.manner?.volume) ?? 80;
+/** Softer while somebody seems to speak, so that they are heard better, and as before if it was nothing. */
+export const duck = (on: boolean) => { if (ctx && level && state.speaking) level.gain.setTargetAtTime((full() / 100) * (on ? 0.25 : 1), ctx.currentTime, 0.04); };
 const play = (sound: AudioBuffer, mine: number) => new Promise<void>((done) => { if (mine !== turn) return done(); const s = ctx!.createBufferSource(); s.buffer = sound; s.connect(level!); s.onended = () => done(); now = s; s.start(); });
 
-/** Says it. `unasked`: not in quiet hours, and not if the browser won't allow sound yet. Tells whether it was said to the end. */
-export async function speak(id: string, text: string, how: { unasked?: boolean; who?: Who; voice?: string; sample?: boolean; begun?: () => void } = {}): Promise<boolean> {
+/** Says it. `line`: one of the short lines that are ready, `parts`: the text as the briefing has already cut it. `unasked`: not in quiet hours, and not if the browser won't allow sound yet. Tells whether it was said to the end. */
+export async function speak(id: string, text: string, how: { unasked?: boolean; who?: Who; voice?: string; sample?: boolean; line?: "thinking" | "called"; parts?: string[]; begun?: () => void } = {}): Promise<boolean> {
   stop(); const mine = turn;
-  await readManner(); const m = state.manner;
+  if (!state.manner || Date.now() - readAt > 15_000) await readManner(); const m = state.manner; // the open hall reads it every ten seconds
   if (mine !== turn) return false;
   if (!m?.here) { if (!how.unasked) set({ trouble: m ? "The voice isn’t installed on this computer." : "The briefing program isn’t answering, so nothing can be read aloud." }); return false; }
   if (how.unasked && (m.hush || m.muted || hushed())) return false;
@@ -64,9 +65,9 @@ export async function speak(id: string, text: string, how: { unasked?: boolean; 
     ready(); await through(); whose = how.who ?? "merlin";
     if (ctx!.state !== "running") await Promise.race([ctx!.resume(), new Promise((r) => setTimeout(r, 600))]);
     if (ctx!.state !== "running") throw new Error("The browser only allows sound after a click.");
-    level!.gain.value = (whose === "banker" ? m.banker_volume : m.volume) / 100;
-    const parts: string[] = how.sample ? ["sample"] : (await (await ask("words", { text: text.slice(0, 30_000) })).json()).parts;
-    const make = async (p: string) => ctx!.decodeAudioData(await (await ask("say", { text: p, who: how.who, voice: how.voice, sample: how.sample })).arrayBuffer());
+    level!.gain.cancelScheduledValues(0); level!.gain.value = full() / 100;
+    const parts: string[] = how.sample ? ["sample"] : how.line ? ["line"] : how.parts ?? (await (await ask("words", { text: text.slice(0, 30_000) })).json()).parts;
+    const make = async (p: string) => ctx!.decodeAudioData(await (await ask("say", { text: p, who: how.who, voice: how.voice, sample: how.sample, line: how.line })).arrayBuffer());
     let next = parts.length ? make(parts[0]) : null; cancelAnimationFrame(raf); raf = requestAnimationFrame(listen);
     for (let i = 0; next && mine === turn; i++) {
       const sound = await next; next = i + 1 < parts.length && mine === turn ? make(parts[i + 1]) : null; next?.catch(() => {});

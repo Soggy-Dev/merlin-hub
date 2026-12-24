@@ -13,29 +13,7 @@ from . import names
 from .sources.inside import memory
 
 RATE, LONGEST = 16_000, 60  # samples a second, seconds
-STAY = 180  # seconds the speech model stays in memory after it was last used
-CALLED = r"^\W*(?:(?:hey|hi|ok|okay|yo)\W+)?(?:merlin|merlyn|marlin|murlin|merlin's)\b\W*"
-SURE = r"^\W*(?:(?:hey|hi|ok|okay|yo)\W+)?merlin\b\W*"  # while he speaks himself, only this counts
-HALT = r"^\W*(?:stop|shut up|quiet|be quiet|enough|okay stop|ok stop|wait|hold on)\b[^a-z]*(?:[a-z']+\W*){0,2}$"
-
-
-def heard_him(text: str, speaking: bool, open_: bool, own: List[str]) -> Dict[str, Any]:
-    """What of it was meant for Merlin. Everything else is dropped right here and never reaches the page: only that somebody spoke is told, so that he stays quiet."""
-    words = lambda s: re.findall(r"[a-z0-9]+", s.lower())  # noqa: E731
-    said, mine = words(text), set(words(" ".join(own)))
-    if not said:
-        return {"text": "", "spoke": False}
-    t = text.replace("’", "'")
-    if speaking and re.search(HALT, t, re.I):
-        return {"text": "stop", "spoke": True}
-    if speaking and own and sum(w in mine for w in said) >= 0.7 * len(said):
-        return {"text": "", "spoke": False}  # his own voice, out of the loudspeaker
-    if m := re.match(SURE if speaking else CALLED, t, re.I):
-        rest = text[m.end():].strip()
-        return {"text": rest, "spoke": True, "called": not words(rest)}  # only the name: he listens to what comes next
-    return {"text": text if open_ and not speaking else "", "spoke": True}
-
-
+STAY = 180  # seconds the speech model stays in memory after it was last used, once the hall is closed
 MODELS = {"base.en": "Whisper base", "turbo": "Whisper large v3 turbo", "parakeet": "Parakeet TDT v2"}  # by the name of their folder under speech/, except the first, which is fetched by itself
 UNSURE = -0.85  # average log-probability of a word; below it he asks before he answers
 KEPT_CLIPS = 7 * 86_400  # recordings that were read out for the test, at most this long
@@ -51,7 +29,7 @@ def _whisper(name: str, folder: str) -> Callable:
         model = make()
 
     def hear(sound, hint: List[str], quick: bool) -> List[Tuple[str, float, float]]:
-        said, _ = model.transcribe(sound, language="en", beam_size=1 if quick else 3, vad_filter=True, condition_on_previous_text=False, hotwords=", ".join(hint) or None)
+        said, _ = model.transcribe(sound, language="en", beam_size=1 if quick else 3, vad_filter=True, vad_parameters={"speech_pad_ms": 600}, condition_on_previous_text=False, hotwords=", ".join(hint) or None)
         return [(p.text.strip(), p.avg_logprob, p.no_speech_prob) for p in said]
     return hear
 
@@ -61,7 +39,8 @@ def _parakeet(folder: str) -> Callable:
     import onnxruntime
     from faster_whisper.vad import get_speech_timestamps
     how = onnxruntime.SessionOptions()
-    how.intra_op_num_threads = 6
+    how.intra_op_num_threads = 3  # with 6 for the voice, both are quickest when they work at once
+    how.add_session_config_entry("session.intra_op.allow_spinning", "0")  # or its idle threads slow the voice down
     model = onnx_asr.load_model("nemo-parakeet-tdt-0.6b-v2", str(Path(folder) / "parakeet"), quantization="int8", sess_options=how, providers=["CPUExecutionProvider"]).with_timestamps()
 
     def hear(sound, hint: List[str], quick: bool) -> List[Tuple[str, float, float]]:
@@ -85,7 +64,9 @@ class Ears:
         return [m for m in MODELS if m == self.first or (Path(self.folder) / m).is_dir() and (m != "parakeet" or importlib.util.find_spec("onnx_asr"))]
 
     def name(self) -> str:
-        return self.chosen() if self.chosen() in self.installed() else self.first
+        """The one the owner chose. Without a choice Parakeet, if it is here: it needs a sixth of a second where Whisper needs one and a half, and hears as well."""
+        here = self.installed()
+        return self.chosen() if self.chosen() in here else "parakeet" if "parakeet" in here else self.first
 
     def hint(self) -> List[str]:
         """The owner's own names, read again every ten minutes."""
@@ -120,7 +101,7 @@ class Ears:
         """`sound`: one channel, 16-bit, 16 kHz. Nothing of it is saved. `sure`: only what was clearly speech, for a microphone that is always on. `quick`: the words so far, while somebody still speaks."""
         hint = self.hint()
         said = " ".join(t for t, p, none in self._hear(sound, hint, quick) if not sure or none < 0.5 and p > -0.9)
-        return names.mend(said, hint)[0]
+        return names.mend(market(said), hint)[0]
 
     def listen(self, sound: bytes) -> Dict[str, Any]:
         """A question. `ask`: what he thinks was meant, when he isn't sure and has to ask first. A speech model makes words up out of noise; those come with a low mark, and mere noise is nothing at all."""
@@ -128,13 +109,14 @@ class Ears:
         parts = [p for p in self._hear(sound, hint) if p[2] < 0.6 or p[1] > -0.5]
         if not parts:
             return {"text": "", "ask": ""}
-        text, meant = names.mend(" ".join(p[0] for p in parts), hint)
+        text, meant = names.mend(market(" ".join(p[0] for p in parts)), hint)
         mark = sum(p[1] * len(p[0]) for p in parts) / sum(len(p[0]) for p in parts)
         return {"text": text, "ask": meant or (text if mark < UNSURE else "")}
 
-    def rest(self) -> None:
+    def rest(self, keep: bool = False) -> None:
+        """`keep`: the hall is open, so he stays ready."""
         with self._lock:
-            if self._models and time.time() - self._used > STAY:
+            if not keep and self._models and time.time() - self._used > STAY:
                 self._models = {}
         for f in self.clips.glob("*.wav"):
             if time.time() - f.stat().st_mtime > KEPT_CLIPS:
@@ -191,7 +173,7 @@ class Ears:
                 with wave.open(str(f)) as w:
                     sound = w.readframes(w.getnframes())
                 t = time.time()
-                heard = names.mend(" ".join(p[0] for p in self._hear(sound, hint, name=model)), hint)[0]
+                heard = names.mend(market(" ".join(p[0] for p in self._hear(sound, hint, name=model))), hint)[0]
                 took.append(time.time() - t)
                 bad, n = mistakes(s, heard)
                 wrong, words = wrong + bad, words + n
@@ -202,6 +184,11 @@ class Ears:
         result = {"at": time.time(), "clips": len(clips), "models": rows}
         (self.clips / "results.json").write_text(json.dumps(result), encoding="utf-8")
         return result
+
+
+def market(text: str) -> str:
+    """The index the way it is written. A speech model spells it as it sounds: "Sp", "S and P", "S&P"."""
+    return re.sub(r"\b(?:S ?(?:&|and|n|'n'?) ?P|SP|Sp)\b(?:\s?(?:500|five hundred))?(?!\.\w)", "S&P", text)
 
 
 def mistakes(meant: str, heard: str) -> Tuple[int, int]:

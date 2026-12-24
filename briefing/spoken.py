@@ -23,7 +23,9 @@ def count(n: int, one: str, many: str) -> str:
 
 def plain_name(name: str) -> str:
     """A company as people call it."""
-    return re.sub(r",? (Inc|Corp|Corporation|Company|Co|Ltd|PLC|N\.?V|Class [A-Z]|Common Stock)\b.*$", "", name, flags=re.I).strip()
+    name = re.split(r"\s[-–]\s", name)[-1]  # a fund comes with the house it belongs to in front
+    name = re.sub(r",? (Inc|Corp|Corporation|Company|Co|Ltd|PLC|N\.?V|Class [A-Z]|Common Stock)\b.*$", "", name, flags=re.I).strip()
+    return re.sub(r"(?<=\w\w) (?:Index Fund|Fund|ETF)\b.*$", "", name) or name
 
 
 def clock(t: datetime) -> str:

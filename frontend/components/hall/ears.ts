@@ -88,23 +88,10 @@ export function pcm(frames: Float32Array[]) {
 }
 export const loudness = (f: Float32Array) => { let s = 0; for (let i = 0; i < f.length; i++) s += f[i] * f[i]; return Math.sqrt(s / f.length); };
 
-const BEFORE = 16, SURE = 5, LONGEST = 375; // half a second kept from before the first word, 160 ms until it counts as speech, 12 s at most
-/** Finds speech in a microphone that is always on, by how far it stands out from the room. A steady noise, like a fan, becomes the room. */
-export class Finder {
-  floor = 0.004; on = false; private run = 0; private still = 0; private loud = 0; private kept: Float32Array[] = [];
-  /** "begun" when somebody starts to speak, the sound once they have finished, and null in between. */
-  hear(f: Float32Array, quick = false): "begun" | Float32Array[] | null {
-    const l = loudness(f), voice = l > Math.max(0.007, this.floor * 2.8);
-    this.floor += (l - this.floor) * (voice ? 0.004 : 0.06);
-    this.kept.push(f);
-    if (!this.on) {
-      this.run = voice ? this.run + 1 : Math.max(0, this.run - 1);
-      if (this.run < SURE) { if (this.kept.length > BEFORE) this.kept.shift(); return null; }
-      this.on = true; this.still = 0; this.loud = this.run; return "begun";
-    }
-    if (voice) { this.still = 0; this.loud++; } else this.still++;
-    if (this.still < (quick ? 14 : 22) && this.kept.length < LONGEST) return null;
-    const all = this.kept; this.reset(); return all;
-  }
-  reset() { this.on = false; this.run = this.still = this.loud = 0; this.kept = []; }
+/** One microphone for all windows of the hall: two that listen would both answer. Runs `go` once this window has the turn, and gives it back with the function that is returned. */
+export function alone(go: () => void): () => void {
+  let done = () => {}, gone = false; const off = new AbortController();
+  if (!navigator.locks) { go(); return () => {}; }
+  void navigator.locks.request("merlin-ear", { signal: off.signal }, () => new Promise<void>((r) => { if (gone) return r(); done = r; go(); })).catch(() => {});
+  return () => { gone = true; done(); off.abort(); };
 }

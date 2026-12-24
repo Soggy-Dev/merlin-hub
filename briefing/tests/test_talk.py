@@ -14,7 +14,7 @@ try:
 except ImportError:
     raise unittest.SkipTest("cryptography is not installed")
 
-from briefing import article, brain, ears, machine, manner, spoken, stocks, talk, voice, wording
+from briefing import always, article, brain, ears, machine, manner, spoken, stocks, talk, voice, wording
 from briefing.private import Refusal
 from briefing.tests import test_near, test_stocks
 
@@ -81,6 +81,30 @@ class Case(test_near.Case):
 
 
 class Understanding(Case):
+    def test_the_others_are_spoken_for(self):
+        self.assertIn("Demo wing report", self.say("Claude, what is your latest?")["said"])
+        self.assertIn("nothing from Grok", self.say("Grok, what have you got?")["said"])
+
+    def test_grok_is_asked_only_by_name(self):
+        for said, q in (("Merlin, ask Grok what drone news matters this week.", "What drone news matters this week."), ("Grok, look up the best motors for a 25 kg VTOL.", "The best motors for a 25 kg VTOL."),
+                        ("Have Grok find out what a U8 motor costs", "What a U8 motor costs")):
+            self.assertEqual(self.say(said)["do"], {"research": q}, said)
+        for said in ("Merlin, what is the latest drone news?", "Grok, stop.", "Grok, what's your latest?", "Grok, what's the latest?", "Merlin, what does Grok cost a month?", "Ask Grok"):
+            self.assertNotIn("research", self.say(said)["do"], said)
+        self.assertEqual(self.say("Claude, what's the weather?")["who"], "merlin")
+        self.assertNotIn("Claude", self.say("Claude, what's the weather?")["said"])
+        self.assertTrue(self.t.clear("what's the weather tomorrow"))
+
+    def test_a_simulation_and_an_account_need_no_model(self):
+        self.assertIn("No simulation is running", self.say("Did the Fluent simulation finish?")["said"])
+        machine.simulation.return_value = "Demo solver"
+        self.assertIn("Demo solver is still running", self.say("is the simulation done")["said"])
+        self.assertEqual(self.t.meant("how much is my demo account up this week", {})[0], "stocks")
+        self.assertEqual(self.t.meant("how much is in my account", {})[0], "worth")
+
+    def test_a_phrase_without_a_name(self):
+        self.assertFalse(self.t.clear("I think she will be late"))
+
     def test_what_is_meant(self):
         for text, act in {
             "Hey Merlin, what needs me?": "needs", "What do I have to do today?": "needs", "Is anything waiting for me?": "needs", "what's on my plate": "needs",
@@ -533,7 +557,7 @@ class Money(test_stocks.Case):
 
 class Hearing(unittest.TestCase):
     def test_only_what_is_said_to_him(self):
-        hear = lambda t, speaking=False, open_=False, own=(): ears.heard_him(t, speaking, open_, list(own))  # noqa: E731
+        hear = lambda t, speaking=False, open_=False, own=(): always.heard_him(t, speaking, open_, list(own))  # noqa: E731
         self.assertEqual(hear("Merlin, what needs me?")["text"], "what needs me?")
         self.assertEqual(hear("Hey Marlin how's the weather")["text"], "how's the weather")
         self.assertTrue(hear("Merlin.")["called"])
@@ -568,10 +592,76 @@ class Hearing(unittest.TestCase):
 
     def test_he_does_not_hear_himself(self):
         own = ["You’re up 14 percent this month, Sir. The S and P managed 3."]
-        self.assertEqual(ears.heard_him("You're up 14 percent this month", True, True, own), {"text": "", "spoke": False})
-        self.assertEqual(ears.heard_him("Marlin what's up", True, False, own)["text"], "")  # while he speaks, only his real name counts
-        self.assertEqual(ears.heard_him("Merlin, open the vault", True, False, own)["text"], "open the vault")
-        self.assertEqual(ears.heard_him("Stop.", True, False, own)["text"], "stop")
+        self.assertEqual(always.heard_him("You're up 14 percent this month", True, True, own), {"text": "", "spoke": False})
+        self.assertEqual(always.heard_him("Merlin, open the vault", True, False, own)["text"], "open the vault")
+        self.assertEqual(always.heard_him("Stop.", True, False, own)["text"], "stop")
+        self.assertEqual(always.heard_him("14 percent this month, Sir. Stop.", True, False, own)["text"], "stop")  # both at once
+        self.assertEqual(always.heard_him("Merlin here, Sir", True, False, ["Merlin here, Sir."]), {"text": "", "spoke": False})  # he said the name himself
+
+    def test_the_others_have_names_too(self):
+        hear = lambda t, **k: always.heard_him(t, k.get("speaking", False), False, [])  # noqa: E731
+        self.assertEqual(hear("Banker, which bills are due this week?")["text"], "Banker, which bills are due this week?")
+        self.assertEqual(hear("Claude, what is your latest?")["text"], "Claude, what is your latest?")
+        self.assertEqual(hear("so anyway, that was it. Merlin, how is the weather?")["text"], "how is the weather?")
+        self.assertEqual(hear("Banker.").get("who"), "banker")
+        for t in ("I wrote it with Claude yesterday", "Merlin is a bird of prey", "the banker said no", "my Gemini horoscope"):
+            self.assertEqual(hear(t)["text"], "", t)
+
+
+class Listening(unittest.TestCase):
+    """The stream from the microphone, with a detector that hears speech wherever a sample is not zero."""
+    def setUp(self):
+        self.asked, self.words = 0, "Merlin, what time is it?"
+
+        class Loud:
+            def reset(self): pass
+            def __call__(self, frame): return float(abs(frame).max() > 0)
+
+        def hear(sound):
+            self.asked += 1
+            return self.words
+        self.ear = always.Listener(hear, lambda t: t == "what time is it", Loud)
+
+    def feed(self, loud, quiet=0, **k):
+        """Everything it said, four frames at a time."""
+        frames, out = b"\1\4" * (always.FRAME * loud) + b"\0\0" * (always.FRAME * quiet), []
+        for i in range(0, len(frames), always.FRAME * 8):
+            out.append(self.ear.feed(frames[i:i + always.FRAME * 8], k.get("one", "a"), k.get("speaking", False), k.get("open_", False), k.get("own", [])))
+        return out
+
+    def test_a_question_comes_back_soon_after_the_last_word(self):
+        out = self.feed(40, 16)
+        got = [n for n, a in enumerate(out) if a.get("text")]
+        self.assertEqual(out[got[0]]["text"], "what time is it?")
+        self.assertLessEqual((got[0] + 1) * 4 - 40, 16)  # half a second
+        self.assertEqual(len(got), 1)
+
+    def test_what_names_nobody_never_comes_back(self):
+        self.words = "The account number is 1234."
+        out = self.feed(60, 40)
+        self.assertFalse([a for a in out if a.get("text") or "1234" in str(a)])
+        self.assertEqual([a for a in self.feed(60, 40, open_=True) if a.get("text")][0]["text"], self.words)  # within eight seconds of an answer it needs no name
+
+    def test_silence_costs_nothing_and_another_microphone_starts_anew(self):
+        self.feed(0, 200)
+        self.assertEqual((self.asked, len(self.ear.kept) <= always.BEFORE), (0, True))
+        self.feed(30)
+        self.ear.feed(b"\0\0" * always.FRAME, "b", False, False, [])
+        self.assertFalse(self.ear.on)
+
+    def test_talking_over_him(self):
+        self.words = "no that is wrong"
+        self.assertTrue(any(a.get("cut") for a in self.feed(60, 0, speaking=True, own=["Good evening, Sir."])))
+        self.ear.feed(b"\0\0" * always.FRAME, "c", False, False, [])
+        self.words = "Good evening Sir"
+        self.assertFalse(any(a.get("cut") or a.get("text") for a in self.feed(60, 40, one="c", speaking=True, own=["Good evening, Sir."])))
+
+    def test_singing_behind_it_does_not_hold_him_up(self):
+        out = self.feed(200)
+        self.assertTrue(any(a.get("text") == "what time is it?" for a in out[:25]))
+        self.words = "la la la love"
+        self.feed(300, one="d")
+        self.assertLessEqual(len(self.ear.kept), always.LONGEST + 4)
 
 
 if __name__ == "__main__":

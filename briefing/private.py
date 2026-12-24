@@ -25,7 +25,9 @@ KEYS = {"plaid_client": ("Plaid client ID", r"[0-9a-f]{24}"), "plaid_sandbox": (
         "finnhub": ("Finnhub key", r"[A-Za-z0-9]{15,60}"), "tiingo": ("Tiingo key", r"[A-Za-z0-9]{30,60}"),
         "calendar": ("Google Calendar secret address", r"https://calendar\.google\.com/calendar/ical/[A-Za-z0-9%._@+-]+/private-[A-Za-z0-9]+/basic\.ics")}
 DEFAULTS = {"mode": "sandbox", "money_at": "06:00"}
-VOICE = {"voice": "blend", "volume": 80, "muted": False, "quiet": True, "from": "22:00", "to": "07:00", "banker": "lewis", "banker_volume": 80, "speed": 1.0, "banker_speed": 1.0, "wake": False, "ears": ""}
+VOICE = {"voice": "blend", "volume": 80, "muted": False, "quiet": True, "from": "22:00", "to": "07:00", "banker": "lewis", "banker_volume": 80, "speed": 1.0, "banker_speed": 1.0, "listen": True, "captions": False, "ears": ""}  # "wake" of older versions was off by itself, so it is ignored
+FIXED_BY = {w: [t for k in ("thinking", "called") for t in manner.LINES[k][w]] for w in manner.WHO}  # said so often that they are kept ready
+FIXED = {t for ways in manner.LINES.values() for ts in ways.values() for t in ts if "{" not in t}  # these are kept once they were said
 CLOCK = r"([01]\d|2[0-3]):[0-5]\d"
 
 
@@ -43,12 +45,13 @@ class Private:
         self.voice, self.ears, self.talk, self.told_of = voices.Voice(cfg), None, None, []  # the server puts the ears and the conversation in here
         self.place = places.Place(self.vault, cfg)
         self.reading_near = lambda: False
+        self.playing, self._game, self.opened = lambda: "", (0.0, ""), 0.0  # the server says who is playing; `opened`: when the hall last asked, so that ears and voice stay ready
         self.store, self.nearby = None, lambda: None  # the server puts the cache and its reader in here
         cfg["calendar"] = lambda: self.keys.get("calendar")  # asked for when it is needed, so the address stands nowhere else
         cfg["topics"] = self.home.note("topics") or [t.strip() for t in cfg.get("interests", "").split(",") if t.strip()]
         self.prices = stocks.Prices(self.vault, self.keys, ask_prices)
         self.reading, self.told, self.pricing, self.seen = threading.Lock(), "", threading.Lock(), 0.0
-        self.gets = {"settings": self.settings, "money": self.money, "report": self.report, "marks": self.marks, "stocks": self.stocks, "trend": self.trend, "voice": self.how, "place": self.around, "spoken": self.spoken, "later": self.later, "clips": lambda q: self.ears.tested()}
+        self.gets = {"settings": self.settings, "money": self.money, "report": self.report, "marks": self.marks, "stocks": self.stocks, "trend": self.trend, "voice": self.hall_asks, "place": self.around, "spoken": self.spoken, "later": self.later, "clips": lambda q: self.ears.tested()}
         self.posts = {"key": self.key, "settings": self.change, "connect": self.connect, "read": self.read_now, "category": self.category, "repeat": self.repeat, "unmark": self.unmark, "prove": self.prove, "watch": self.watch, "alerts": self.alerts, "voice": self.tune, "words": self.words, "say": self.say, "city": self.city, "topics": self.topics, "spoken": self.was_said, "amounts": self.amounts, "talk": self.speak_with, "ready": self.ready, "later": self.not_later, "clips": self.clips}
 
     # ---------------------------------------------------------------- settings
@@ -206,6 +209,33 @@ class Private:
         hush = v["quiet"] and v["from"] != v["to"] and (v["from"] <= now < v["to"] if v["from"] < v["to"] else now >= v["from"] or now < v["to"])
         return {**v, "hush": hush, "here": self.voice.here, "locked": machine.locked(), "hears": self.ears is not None and self.ears.here, "choices": self._choices("merlin"), "banker_choices": self._choices("banker")}
 
+    def hall_asks(self, q: Dict[str, str]) -> Dict[str, Any]:
+        """The same for the open hall, which asks every ten seconds."""
+        new, self.opened = time.time() - self.opened > 150, time.time()
+        if new:
+            self.ready({})
+        return {**self.how(), "game": self.game()}
+
+    def open(self) -> bool:
+        """Whether the hall is open, and nobody is playing: then the ears and the voice stay in memory."""
+        return time.time() - self.opened < 150 and not self.game()
+
+    def game(self) -> str:
+        """The game that is running. It is looked up beside, at most every four seconds, so that nobody waits for it."""
+        at, name = self._game
+        if time.time() - at > 4:
+            self._game = (time.time(), name)
+
+            def look():
+                self._game = (time.time(), self.playing())
+            threading.Thread(target=look, daemon=True).start()
+        return name
+
+    def deaf(self) -> str:
+        """Why he doesn't listen for his name just now, or "" if he does."""
+        how = self.how()
+        return "off" if not how["listen"] else "muted" if how["muted"] else "locked" if how["locked"] else "game" if self.game() else ""
+
     @staticmethod
     def _choices(who: str):
         return [{"id": k, "name": voices.VOICES[k][0]} for k in voices.FOR[who]]
@@ -213,7 +243,7 @@ class Private:
     def tune(self, b: Dict[str, Any]) -> Dict[str, Any]:
         new = {k: v for k, v in self.how().items() if k in VOICE}
         for k, v in b.items():
-            fits = {"voice": isinstance(v, str) and v in voices.FOR["merlin"], "banker": isinstance(v, str) and v in voices.FOR["banker"], "wake": isinstance(v, bool), "ears": isinstance(v, str) and self.ears is not None and v in self.ears.installed(), **{x: isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 100 for x in ("volume", "banker_volume")}, **{x: isinstance(v, (int, float)) and not isinstance(v, bool) and 0.8 <= v <= 1.25 for x in ("speed", "banker_speed")}, "muted": isinstance(v, bool), "quiet": isinstance(v, bool),
+            fits = {"voice": isinstance(v, str) and v in voices.FOR["merlin"], "banker": isinstance(v, str) and v in voices.FOR["banker"], "listen": isinstance(v, bool), "captions": isinstance(v, bool), "ears": isinstance(v, str) and self.ears is not None and v in self.ears.installed(), **{x: isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 100 for x in ("volume", "banker_volume")}, **{x: isinstance(v, (int, float)) and not isinstance(v, bool) and 0.8 <= v <= 1.25 for x in ("speed", "banker_speed")}, "muted": isinstance(v, bool), "quiet": isinstance(v, bool),
                     "from": bool(re.fullmatch(CLOCK, str(v))), "to": bool(re.fullmatch(CLOCK, str(v)))}
             if not fits.get(k):
                 raise Refusal("The voice can’t be set like that.")
@@ -254,9 +284,11 @@ class Private:
             raise Refusal("The voice isn’t installed on this computer.")
         if b.get("sample"):
             text = voices.SAMPLE[whose]
+        if b.get("line") in ("thinking", "called"):  # one of his fixed lines, which is ready
+            return self.voice.say(manner.say(whose, b["line"]), who, speed, keep=True)
         if who not in voices.VOICES or not 0 < len(text) <= 2 * voices.LONGEST:
             raise Refusal("I can’t say that.")
-        return self.voice.say(text, who, speed)
+        return self.voice.say(text, who, speed, keep=text in FIXED)
 
     # ---------------------------------------------------------------- place, news, calendar, and the briefing
 
@@ -320,15 +352,22 @@ class Private:
 
     def speak_with(self, b: Dict[str, Any]) -> Dict[str, Any]:
         try:
-            return self.talk.ask(b)
+            a = self.talk.ask(b)
+            return {**a, "parts": voices.pieces(a["said"])}  # cut already, which saves the page a question
         except talking.Refused as e:
             raise Refusal(str(e))
 
     def ready(self, b: Dict[str, Any]) -> Dict[str, Any]:
-        """The button is being held: the ears and the voice are fetched into memory while the owner still speaks."""
-        for part in (self.ears, self.voice):
+        """The hall was opened or the button is being held: the ears and the voice are fetched into memory before they are needed, and the short lines are made."""
+        def lines():
+            self.voice.wake()
+            how = self.how()
+            for whose in ("merlin", "banker"):
+                for text in FIXED_BY[whose]:
+                    self.voice.say(text, how["banker" if whose == "banker" else "voice"], how["banker_speed" if whose == "banker" else "speed"], keep=True, aloud=False)
+        for part, go in ((self.ears, getattr(self.ears, "wake", None)), (self.voice, lines)):
             if part is not None and part.here:
-                threading.Thread(target=part.wake, daemon=True).start()
+                threading.Thread(target=go, daemon=True).start()
         return {}
 
     def later(self, q: Dict[str, str]) -> Dict[str, Any]:

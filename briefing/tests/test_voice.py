@@ -10,7 +10,7 @@ try:
 except ImportError:
     raise unittest.SkipTest("cryptography is not installed")
 
-from briefing import voice
+from briefing import spoken, voice
 from briefing.aloud import aloud
 from briefing.private import Private, Refusal
 
@@ -36,6 +36,32 @@ class Words(unittest.TestCase):
         self.assertTrue(all(0 < len(p) <= voice.LONGEST for p in parts))
         self.assertEqual("".join(" ".join(parts).split()), "".join(voice.spoken(text).split()))
         self.assertEqual(voice.pieces("  \n --- \n"), [])
+
+    def test_the_first_piece_is_short_so_that_he_is_heard_soon(self):
+        for text, first in {"One moment, Sir.": "One moment, Sir.", "You are up 2% over the last month, Sir, while the S&P managed three, and nothing else asks for you.": "You are up 2 percent over the last month, Sir,",
+                            "Three things are waiting for you, Sir. I would start with the hinge test.": "Three things are waiting for you, Sir."}.items():
+            self.assertEqual(voice.pieces(text)[0], first)
+        self.assertFalse(any(p.endswith("1,") for p in voice.pieces("It cost 1,234 dollars and 1,500 more at the very first and only shop in town.")))  # never inside a number
+
+    def test_a_long_name_does_not_hold_him_up(self):
+        self.assertEqual(spoken.plain_name("Demo Index Funds - Demo Total Market Index Fund ETF Shares"), "Demo Total Market")
+        self.assertEqual(spoken.plain_name("Demo Motors, Inc. Common Stock"), "Demo Motors")
+        self.assertLess(len(voice.pieces("The Greater Sampleville Public Works Improvement Society is up 3 percent over the last month and nobody knows quite why that is.")[0]), 70)
+
+    def test_he_listens_by_himself_and_captions_are_off(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+            me = Private({"vault": str(Path(d) / "v"), "port": 1, "hall": [], "data_path": d}, lambda w, b: {}, lambda w, p, q: {})
+            me.home.note("voice", {"wake": False, "volume": 60})  # what an older version kept
+            how = me.how()
+            self.assertEqual((how["listen"], how["captions"], how["volume"], me.deaf()), (True, False, 60, "locked" if how["locked"] else ""))
+            me.playing = lambda: "demo.exe"
+            me._game = (0.0, "")
+            me.game()
+            time.sleep(0.2)
+            self.assertEqual((me.game(), me.open()), ("demo.exe", False))
+            me.tune({"muted": True})
+            self.assertEqual(me.deaf(), "muted")
+            me.vault._hold and me.vault._hold.close()
 
 
 class Manner(unittest.TestCase):

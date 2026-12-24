@@ -46,6 +46,18 @@ def ask_for_gemma() -> str:
         return ""
 
 
+def game() -> str:
+    """For the briefing: the game that runs right now, so that nobody listens beside it. Empty when there is none, and when the service is away."""
+    try:
+        s = config.load()["service"]
+        ask = urllib.request.Request(f"http://{s['host']}:{s['port']}/gpu", b"{}", {"Content-Type": "application/json", "X-Merlin-Secret": config.secret(s["secret_env"])})
+        with urllib.request.urlopen(ask, timeout=3) as r:
+            a = json.loads(r.read())
+        return str(a.get("name") or "") if a.get("kind") == "game" and not a.get("resumes_at") else ""
+    except (OSError, ValueError, KeyError, config.Wrong):
+        return ""
+
+
 class Windows:
     """Which programs have a window, where they are installed, and whether one fills its screen. Titles and contents are never read."""
 
