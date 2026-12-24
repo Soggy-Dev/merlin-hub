@@ -1,20 +1,24 @@
-"""The Gemini CLI on your Google plan. It isn't installed yet, so this follows its documentation and is tested with made-up answers."""
+"""Google's Antigravity CLI, `agy`, on your personal Google plan. It replaced the Gemini CLI. Without tools: its deny list in config/merlin.toml covers every one of them."""
 import json
 
-from .base import Cli, Result
+from .base import Cli, Result, events
 
 
 class Gemini(Cli):
     name = "gemini_cli"
 
+    def feed(self, prompt: str) -> bytes:
+        return (json.dumps({"event": "user", "message": {"content": prompt}}) + "\n").encode("utf-8")
+
     def read(self, done, folder: str) -> Result:
-        raw = done.stdout.decode("utf-8", errors="replace")
-        try:
-            said = json.loads(raw[raw.index("{"):])
-        except ValueError:
-            return Result(False, problem=raw[:300])
-        models = ((said.get("stats") or {}).get("models") or {}).values()
-        tokens = [m.get("tokens") or {} for m in models if isinstance(m, dict)]
-        text, wrong = str(said.get("response") or ""), said.get("error")
-        good = done.returncode == 0 and bool(text) and not wrong
-        return Result(good, text if good else "", sum(int(t.get("prompt") or 0) for t in tokens), sum(int(t.get("candidates") or 0) + int(t.get("thoughts") or 0) for t in tokens), problem="" if good else json.dumps(wrong) if wrong else "")
+        rows = events(done.stdout)
+        ends = [r.get("result") if isinstance(r.get("result"), dict) else r for r in rows]
+        end = next((r for r in reversed(ends) if "response" in r or r.get("status") in ("ERROR", "SUCCESS")), None)
+        if end is None:
+            return Result(False, problem=" ".join(str(r.get("error") or r.get("message") or "") for r in rows if r.get("error") or r.get("event") == "error") or ("" if rows else done.stdout.decode("utf-8", errors="replace")))
+        u, text, wrong = end.get("usage") or {}, str(end.get("response") or ""), end.get("error")
+        n = lambda *names: next((int(u[k]) for k in names if isinstance(u.get(k), (int, float))), 0)  # noqa: E731
+        good = done.returncode == 0 and bool(text.strip()) and not wrong and end.get("status", "SUCCESS") == "SUCCESS"
+        model = str(end.get("model") or next((r["model"] for r in rows if isinstance(r.get("model"), str)), "") or self.own["model"])
+        return Result(good, text if good else "", n("input_tokens", "prompt_tokens"), n("output_tokens", "completion_tokens") + n("thinking_tokens", "reasoning_tokens"), int(end.get("num_turns") or 1), model=model,
+                      problem="" if good else str(wrong if isinstance(wrong, str) else json.dumps(wrong)) if wrong else "")

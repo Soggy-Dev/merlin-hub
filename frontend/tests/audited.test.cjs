@@ -25,3 +25,9 @@ test("says what the month cost and what is left", () => {
   assert.equal(moneyLine({ ...i, paid: { ready: false, spent_usd: 0, cap_usd: 5 } }), "Audits left today: 38 on the free key. No paid key yet, so drone work waits.");
   assert.deepEqual([0.033, 0.37, 1.5].map(dollars), ["3.3 cents", "37 cents", "$1.50"]);
 });
+test("offers a second opinion, and Grok only on everyday entries", () => {
+  const { Linked } = require("../components/hall/BoardView.tsx"), html = require("react-dom/server").renderToStaticMarkup(require("react").createElement(Linked, { text: "See https://a.example/b?c=1. Not javascript:alert(1)" }));
+  assert.match(html, /^See <a href="https:\/\/a\.example\/b\?c=1" target="_blank" rel="noopener noreferrer">[^<]+<\/a>\. Not javascript:alert\(1\)$/);
+  const { canAsk } = require("../components/hall/entry.ts"), three = ["claude", "codex", "gemini"];
+  for (const [e, who] of [[{ audit_route: "drone", domain: "ENGINEERING" }, three], [{ audit_route: "", domain: "ENGINEERING" }, three], [{ audit_route: "general", domain: "SOFTWARE" }, three], [{ audit_route: "general", domain: "BUSINESS" }, [...three, "grok"]], [{ audit_route: "private", domain: "LIFE" }, []], [{ audit_route: "general", domain: "LIFE", export_state: "controlled" }, []], [{ audit_route: "general", domain: "LIFE", export_state: "held" }, []]]) assert.deepEqual(canAsk(e), who);
+});

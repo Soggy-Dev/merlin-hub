@@ -34,7 +34,7 @@ class Spawner:
     def __init__(self, out=b"", code=0, err=b""):
         self.calls, self.out, self.code, self.err = [], out, code, err
 
-    def __call__(self, argv, stdin, timeout, cwd):
+    def __call__(self, argv, stdin, timeout, cwd, extra=None):
         self.calls.append((argv, stdin))
         out = self.out(argv, cwd) if callable(self.out) else self.out
         return subprocess.CompletedProcess(argv, self.code, out, self.err)

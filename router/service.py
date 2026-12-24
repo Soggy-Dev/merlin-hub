@@ -10,19 +10,20 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Callable, Dict, Optional
 
-from . import config, db, dlp_gate, gpu, spend, throttle
+from . import ask, config, db, dlp_gate, gpu, spend, throttle
 
 NAMES = {"127.0.0.1", "localhost", "host.docker.internal"}
 MOST = 8_000_000
 
 
 class Service:
-    def __init__(self, cfg: Dict[str, Any], base: Optional[db.Database] = None, gate: Optional[dlp_gate.Gate] = None, lease: Optional[gpu.Lease] = None):
+    def __init__(self, cfg: Dict[str, Any], base: Optional[db.Database] = None, gate: Optional[dlp_gate.Gate] = None, lease: Optional[gpu.Lease] = None, asker: Optional[ask.Asker] = None):
         self.cfg, self.db = cfg, base or db.Database(config.path(cfg["paths"]["database"]))
         self.gate, self.lease = gate or dlp_gate.Gate(cfg), lease or gpu.Lease(cfg, self.db)
         self.ledger, self.counts = spend.Ledger(cfg, self.db), throttle.DailyCounts(cfg, self.db)
+        self.asker = asker or ask.Asker(cfg, self.db, self.gate)
         self.ways: Dict[str, Callable[[Dict[str, Any]], Any]] = {
-            "/health": self.health, "/dlp": self.dlp, "/spend": self.spend, "/spend/reserve": self.reserve,
+            "/health": self.health, "/dlp": self.dlp, "/cli": lambda b: self.asker.state(), "/cli/ask": self.ask_cli, "/cli/research": self.research, "/spend": self.spend, "/spend/reserve": self.reserve,
             "/spend/settle": lambda b: {"micros": self.ledger.settle(int(b["row"]), str(b["model"]), int(b["tokens_in"]), int(b["tokens_out"]), int(b.get("total") or 0))},
             "/spend/keep": lambda b: {"micros": self.ledger.keep(int(b["row"]))}, "/spend/release": lambda b: {"micros": self.ledger.release(int(b["row"]))},
             "/calls/take": lambda b: {"ok": self.counts.take(str(b["day"]), str(b["model"]), b.get("cap"), int(b.get("at_least") or 0))},
@@ -41,6 +42,13 @@ class Service:
         if not v.ok:
             self.db.event("DLP_BLOCKED", str(b.get("ref") or "")[:60] or None, to=to, kinds=v.kinds)
         return {"ok": v.ok, "reasons": v.reasons, "kinds": v.kinds}
+
+    def ask_cli(self, b: Dict[str, Any]) -> Dict[str, Any]:
+        """An everyday audit or a second opinion, on one of the owner's plans. See router/ask.py."""
+        return self.asker.ask(str(b["by"]), str(b["system"]), str(b["text"]), str(b["kind"]), bool(b.get("engineering")), bool(b.get("cleared")), str(b.get("ref") or ""))
+
+    def research(self, b: Dict[str, Any]) -> Dict[str, Any]:
+        return self.asker.research(str(b["question"]))
 
     def spend(self, b: Dict[str, Any]) -> Dict[str, Any]:
         self.ledger.before(int(b.get("before") or 0), int(b.get("estimated") or 0))

@@ -1,18 +1,23 @@
-"""The Grok CLI on your X plan. Not installed, and GRAY: until you have read xAI's terms the router sends its tasks to the paid API instead."""
+"""Grok Build, `grok -p`, on your own Grok plan. Without a prompt behind -p it reads stdin. In config/merlin.toml it keeps its search and loses every other tool:
+its own sandbox does nothing on Windows, so that list is what counts."""
 import json
 
-from .base import Cli, Result
+from .base import Cli, Result, events, links
 
 
 class Grok(Cli):
     name = "grok_cli"
 
+    def argv(self, folder, schema, turns):
+        return super().argv(folder, schema, turns) + ["--max-turns", str(max(turns, 6))]
+
     def read(self, done, folder: str) -> Result:
-        raw = done.stdout.decode("utf-8", errors="replace")
-        try:
-            said = json.loads(raw[raw.index("{"):])
-        except ValueError:
-            return Result(False, problem=raw[:300])
-        u, text = said.get("usage") or {}, str(said.get("result") or said.get("response") or said.get("text") or "")
-        good = done.returncode == 0 and bool(text) and not said.get("error")
-        return Result(good, text if good else "", int(u.get("input_tokens") or 0), int(u.get("output_tokens") or 0), int(said.get("num_turns") or 1), problem="" if good else json.dumps(said.get("error") or ""))
+        rows = events(done.stdout)
+        end = next((r for r in reversed(rows) if r.get("type") in ("result", "error")), None)
+        if end is None:
+            return Result(False)
+        u, text = end.get("usage") or {}, str(end.get("result") or end.get("text") or "")
+        good = done.returncode == 0 and end["type"] == "result" and not end.get("is_error") and (end.get("stop_reason") or end.get("stopReason") or "end_turn") == "end_turn" and bool(text.strip())
+        return Result(good, text if good else "", int(u.get("input_tokens") or 0) + int(u.get("cache_read_input_tokens") or 0), int(u.get("output_tokens") or 0), int(end.get("num_turns") or 1),
+                      model=", ".join(end.get("modelUsage") or {}) or next((str(r["model"]) for r in rows if r.get("type") == "system" and r.get("model")), ""),
+                      seen=links(" ".join(json.dumps(b, ensure_ascii=False).replace("\\", " ") for r in rows if r.get("type") in ("user", "assistant") for b in (r.get("message") or {}).get("content") or [] if isinstance(b, dict) and b.get("type") not in ("text", "thinking"))), problem="" if good else str(end.get("message") or end.get("error") or end.get("stopReason") or ""))

@@ -57,6 +57,7 @@ def test_gate0_dlp_fail_closed(bench, cfg):
 
 def test_gate0_human_round_vs_bg_guard(bench, cfg):
     """A CLI whose terms weren't read, and a CLI asked for in the background: neither is started, both go to the capped API, and at the cap to the local model."""
+    cfg["executors"]["grok_cli"]["tos_class"] = "GRAY"  # the owner approved Grok; the rule is for the next one that comes
     def go(b, kind="generate"):
         human, back = b.router.start_round("HUMAN_ROUND"), b.router.start_round("API_BG")
         gray, bg = b.router.enqueue(human, "Say hello.", "grok_cli", kind), b.router.enqueue(back, "Say hello.", "claude_cli", kind)

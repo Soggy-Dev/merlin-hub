@@ -2,7 +2,7 @@
 # No keys: those stay in .env. The hub in Docker reads this file too (read-only). After a change: merlin restart, and docker compose restart backend.
 
 [mode]
-default = "HUMAN_ROUND"                                   # the CLIs of your subscriptions run only inside a round you started
+default = "HUMAN_ROUND"                                   # the CLIs of your subscriptions run in a round you started, for a second opinion you press, and agy for everyday audits
 background_allowed_tiers = ["LOCAL_GPU", "METERED_API"]
 
 [accounts]                                                # one account per provider, always; the router won't start with more
@@ -114,6 +114,8 @@ not_games = ["msedge.exe", "chrome.exe", "firefox.exe", "brave.exe", "explorer.e
 endpoint = ""
 model = ""
 
+# for: "audit" = everyday audits go there first by themselves; "opinion" = the Second opinion buttons. Each run starts in an empty folder, without tools, and never with a key.
+# sees_engineering: may it get drone, CAD and CFD entries? sees_code: may it get program code?
 [executors.claude_cli]
 account = "claude"
 program = "claude"                                        # must be a real .exe: Windows runs .cmd and .bat files through a shell
@@ -123,6 +125,9 @@ turns_flag = "--max-turns"                                # works, though its he
 max_turns = 8
 tos_class = "PERMITTED"
 timeout_sec = 400
+for = ["opinion"]
+sees_engineering = true
+sees_code = true
 
 [executors.codex_cli]
 account = "chatgpt"
@@ -131,22 +136,37 @@ model = ""
 args = ["exec", "--json", "--sandbox", "read-only", "--skip-git-repo-check", "--ephemeral", "--color", "never"]
 tos_class = "PERMITTED"
 timeout_sec = 400
+for = ["opinion"]
+sees_engineering = true
+sees_code = true
 
-[executors.gemini_cli]                                    # not installed. Its flags are the brief's, not checked against the real program
+[executors.gemini_cli]                                    # Google's Antigravity CLI, on your personal plan. Google's FAQ allows running it from another program
 account = "gemini"
-program = "gemini"
-model = "gemini-helium"
-args = ["--output-format", "json"]
+program = "~/AppData/Local/agy/bin/agy.exe"
+model = "gemini-helium-high"                              # `agy models` lists the names
+# Every tool is denied, plan mode changes nothing, and bought credits stay off. Never add --dangerously-skip-permissions.
+args = ["-p=", "--input-format", "stream-json", "--output-format", "stream-json", "--mode", "plan", "--no-server", "--disable-slash-commands", "--print-timeout", "6m",
+        "--settings", '{"permissions":{"deny":["command(*)","read_file(*)","write_file(*)","read_url(*)","execute_url(*)","download_url(*)","mcp(*)"]},"useG1Credits":false}']
+status_args = ["login", "--status"]                       # signed out it would wait for a browser
 tos_class = "PERMITTED"
 timeout_sec = 400
+for = ["audit", "opinion"]
+sees_engineering = true                                   # you confirmed on 2026-12-24 that data collection is off in agy, so drone audits go there before the paid key. Set it to false if you ever turn it on again
+sees_code = true
 
-[executors.grok_cli]                                      # not installed. GRAY until you have read xAI's terms: until then its tasks go to the paid API
+[executors.grok_cli]                                      # Grok Build, on your own plan: live research on the web and X, and second opinions on everyday entries. Its data collection can't be turned off ("Account managed"), so your drone work, code and money never go to it
 account = "grok"
-program = "grok"
+program = "~/.grok/bin/grok.exe"
 model = ""
-args = ["--output-format", "json", "--max-turns", "6"]
-tos_class = "GRAY"
-timeout_sec = 400
+args = ["-p", "--output-format", "streaming-messages-json", "--permission-mode", "dontAsk", "--deny", "Bash", "--deny", "Edit", "--deny", "Write", "--deny", "Read", "--deny", "Grep", "--deny", "WebFetch", "--deny", "MCPTool", "--allow", "WebSearch", "--tools", "web_search,XSearch",
+        "--disallowed-tools", "run_terminal_cmd,write,search_replace,read_file,grep,list_dir,web_fetch,Agent,Execute,Delete,search_tool,use_tool,image_gen,image_edit,image_to_video,reference_to_video", "--sandbox", "strict", "--no-plan", "--no-subagents", "--no-memory", "--no-auto-update"]
+# The second half keeps your own Claude and Cursor files from going along with a question: it loads them by itself, also in an empty folder.
+env = { GROK_TELEMETRY_ENABLED = "false", GROK_TELEMETRY_TRACE_UPLOAD = "false", GROK_MEMORY = "0", GROK_SUBAGENTS = "0", GROK_WEB_FETCH = "0", GROK_WRITE_FILE = "0", GROK_CLAUDE_AGENTS_ENABLED = "0", GROK_CLAUDE_RULES_ENABLED = "0", GROK_CLAUDE_SKILLS_ENABLED = "0", GROK_CLAUDE_MCPS_ENABLED = "0", GROK_CLAUDE_HOOKS_ENABLED = "0", GROK_CURSOR_AGENTS_ENABLED = "0", GROK_CURSOR_RULES_ENABLED = "0", GROK_CURSOR_SKILLS_ENABLED = "0", GROK_CURSOR_MCPS_ENABLED = "0", GROK_CURSOR_HOOKS_ENABLED = "0", GROK_CODEX_SKILLS_ENABLED = "0", GROK_CODEX_HOOKS_ENABLED = "0" }
+tos_class = "PERMITTED"                                   # approved by you on 2026-12-24
+timeout_sec = 300
+for = ["research", "opinion"]
+sees_engineering = false
+sees_code = false
 
 [service]                                                 # what the hub in Docker and the briefing ask: DLP, the ledger, the graphics card
 host = "127.0.0.1"

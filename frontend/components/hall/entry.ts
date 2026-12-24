@@ -22,6 +22,7 @@ export interface Entry extends Guarded {
   rating: Rating | ""; rated_by: string; short_title: string; preview: string; asks: string; why: string; details: Details; worked_out: WorkedOut; on_board: boolean; doubts: { assumption: string; intentional: boolean }[];
   id: string; created_at: string | null; source_agent: string; domain: string; title: string; summary: string; audit_status: string; audit_model?: string; audit_tries?: { model: string; problem: string }[]; executive_summary: string;
   audit_light?: boolean; audit_route?: "" | "private" | "drone" | "general"; audit_note?: string; audit_ask_usd?: number; audit_ask_neon?: boolean; audit_cost_usd?: number; unconfirmed?: string[];
+  opinions?: { by: Asked; model: string; seconds: number; text: string; at: string }[];
   metrics: Metric[]; discrepancies: string[]; trends: string[]; next_steps: string[]; python_verification_output: string; plotly_chart: unknown; files: string[];
   large_files?: LargeFile[]; reply?: Reply | null; triage_warning?: string; source_notice?: string; archived: boolean; is_test: boolean; is_baseline: boolean;
 }
@@ -44,6 +45,11 @@ export function toneOf(e: Pick<Entry, "audit_status" | "doubts" | "audit_light">
 /** Can it be audited (again)? What one good audit has settled needs no other, and private finances never go out. */
 /** What is export controlled, or may be, doesn’t either. */
 export const canAudit = (e: Entry) => !staysHere(e) && e.audit_route !== "private" && (!verdictOf(e.audit_status).audited || e.audit_status === "UNVERIFIED" || !!e.audit_light);
+export type Asked = "claude" | "codex" | "gemini" | "grok";
+export const ASKED: Record<Asked, string> = { claude: "Claude", codex: "Codex", gemini: "Gemini", grok: "Grok" };
+/** Who may give a second opinion on it: nobody on what stays here, and Grok never on drone work, engineering or code. The hub and the router check it again. */
+export const canAsk = (e: Pick<Entry, "audit_route" | "domain" | "export_state">): Asked[] =>
+  staysHere(e as Entry) || e.audit_route === "private" ? [] : e.audit_route === "drone" || ["ENGINEERING", "SOFTWARE"].includes(e.domain) ? ["claude", "codex", "gemini"] : ["claude", "codex", "gemini", "grok"];
 /** What the owner should do, in the auditor's or the sender's own words; nothing is made up here. */
 export function stepsOf(e: Entry): string[] {
   if (verdictOf(e.audit_status).audited && e.next_steps.length) return e.next_steps;

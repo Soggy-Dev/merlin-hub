@@ -353,6 +353,141 @@ class ByItself(Base):
         self.slept.assert_not_called()
 
 
+class Plans(Base):
+    """The owner's own plans: agy before the free key, and second opinions behind a button."""
+
+    def setUp(self):
+        super().setUp()
+        p = mock.patch.dict(merlin_router.SETTINGS, {"executors": {n: {"for": ["audit", "opinion"] if n == "gemini_cli" else ["opinion"], "timeout_sec": 5, "sees_engineering": n in ("claude_cli", "codex_cli")} for n in ("claude_cli", "codex_cli", "gemini_cli", "grok_cli")}})
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_an_everyday_audit_goes_to_agy_and_the_free_key_rests(self):
+        self.router.plans["gemini_cli"] = GOOD_REPLY
+        rec = self.audit(self.add(**SHOP))
+        self.assertEqual((self.free.models, self.paid.models, rec["audit_status"], rec["audit_model"], rec["audit_cost_usd"]), ([], [], "VERIFIED", "gemini_cli-model on your plan", 0))
+
+    def test_when_agy_cant_the_free_key_does_it_and_the_paid_one_never(self):
+        for answer in (None, "I can't say.", '{"other": 1}'):
+            self.router.plans, self.free.script, self.free.calls = {"gemini_cli": answer} if answer else {}, [GOOD_REPLY], []
+            rec = self.audit(self.add(**SHOP))
+            self.assertEqual((self.free.models, self.paid.models, rec["audit_status"]), (["gemini-helium"], [], "VERIFIED"), answer)
+            self.assertEqual(rec["audit_tries"][0]["model"], "Gemini on your plan")
+
+    def test_drone_work_stays_on_the_paid_key_until_the_owner_says_otherwise(self):
+        self.router.plans["gemini_cli"], self.paid.script = GOOD_REPLY, [GOOD_REPLY]
+        self.audit(self.add(**DRONE))
+        self.assertEqual((self.router.told(), self.paid.models), ([], ["gemini-helium"]))
+        merlin_router.SETTINGS["executors"]["gemini_cli"]["sees_engineering"] = True
+        self.paid.calls = []
+        rec = self.audit(self.add("e2", **DRONE))
+        self.assertEqual((len(self.router.told()), self.paid.models, rec["audit_cost_usd"]), (1, [], 0))
+
+    def ask(self, item, by):
+        return run(auditor.second_opinion(item, by))
+
+    def test_a_second_opinion_is_kept_and_changes_nothing_else(self):
+        item = self.add(**DRONE)
+        self.router.plans.update(claude_cli="I trust it.", codex_cli="Not yet.")
+        self.assertTrue(self.ask(item, "claude")["ok"] and self.ask(item, "codex")["ok"] and self.ask(item, "claude")["ok"])
+        now = db.get_submission("e1")
+        self.assertEqual([(o["by"], o["text"], o["seconds"]) for o in now["opinions"]], [("claude", "I trust it.", 2.5), ("codex", "Not yet.", 2.5)])
+        self.assertEqual({k: v for k, v in now.items() if k != "opinions"}, {k: v for k, v in item.items() if k != "opinions"})
+        self.assertTrue(all(b["engineering"] and b["kind"] == "opinion" for b in self.router.told()))
+
+    def test_who_is_never_asked(self):
+        self.router.plans.update({n: "Fine." for n in ("claude_cli", "codex_cli", "gemini_cli", "grok_cli")})
+        shop, drone = self.add("s1", **SHOP), self.add("d1", **DRONE)
+        code, bank = self.add("c1", title="Hub page", summary="A new page.", domain="SOFTWARE"), self.add("b1", title="Testbank", summary="My balance at Testbank.", domain="GENERAL")
+        arms = self.add("x1", title="Letter", summary="It mentions ITAR.", domain="GENERAL")
+        for item, by, ok in ((shop, "grok", True), (drone, "grok", False), (code, "grok", False), (bank, "claude", False), (bank, "grok", False), (arms, "claude", False)):
+            self.router.asked = []
+            self.assertEqual((self.ask(item, by)["ok"], len(self.router.told())), (ok, int(ok)), (item["id"], by))
+
+    def test_grok_looks_something_up_and_it_becomes_an_entry(self):
+        self.router.found = {"ok": True, "model": "grok-4.7", "seconds": 52.2, "why": "", "links": [{"url": "https://news.example/a", "seen": True}, {"url": "https://x.com/a/status/1", "seen": True}, {"url": "https://nowhere.example", "seen": False}],
+                             "text": "Two things.\n- A rule passed. https://news.example/a\n- Somebody crashed. https://x.com/a/status/1\n- X (unverified): sold out. https://x.com/b/status/2"}
+        ours, asked, made = SimpleNamespace(headers={"origin": "http://localhost:3100"}), main.ResearchRequest(question="What  drone news matters?"), []
+
+        async def keep(*a, **k):
+            made.append((a, k))
+            return "g1"
+        with mock.patch.object(main, "trigger_ingest", keep):
+            with self.assertRaises(HTTPException) as no:
+                run(main.api_research(SimpleNamespace(headers={}), asked))
+            self.assertEqual((no.exception.status_code, made), (403, []))
+            self.assertEqual(run(main.api_research(ours, asked)), {"submission_id": "g1"})
+            (agent, title, summary, topic, *_), more = made[0]
+            self.assertEqual((agent, title, topic, main.RESEARCHING), ("GROK", "What drone news matters?", "RESEARCH", set()))
+            for line in ("- A rule passed. https://news.example/a", "- X (unverified): Somebody crashed.", "- X (unverified): sold out.", "2. https://x.com/a/status/1 (on X, unverified)", "3. https://nowhere.example (not among its search results, check it)", "grok-4.7 in 52 seconds"):
+                self.assertIn(line, summary)
+            self.assertIn("unverified", " ".join(more["extra"]["assumptions"]))
+            main.details.clean(more["extra"])
+            self.router.found = {}
+            with self.assertRaises(HTTPException) as no:
+                run(main.api_research(ours, asked))
+            self.assertEqual((no.exception.status_code, len(made), main.RESEARCHING), (409, 1, set()))
+            main.RESEARCHING.add("another")
+            self.addCleanup(main.RESEARCHING.clear)
+            with self.assertRaises(HTTPException) as no:
+                run(main.api_research(ours, asked))
+            self.assertIn("busy", no.exception.detail)
+
+    def test_only_the_owners_page_can_press_it(self):
+        self.add(**SHOP)
+        self.router.plans["claude_cli"] = "Fine."
+        with self.assertRaises(HTTPException) as no:
+            run(main.api_second_opinion("e1", SimpleNamespace(headers={}), main.OpinionRequest(by="claude")))
+        self.assertEqual((no.exception.status_code, self.router.told()), (403, []))
+        got = run(main.api_second_opinion("e1", SimpleNamespace(headers={"origin": "http://localhost:3100"}), main.OpinionRequest(by="claude")))
+        self.assertEqual((got["opinions"][0]["text"], main.OPINIONS), ("Fine.", set()))
+
+
+class Corrections(Base):
+    """A later entry that corrects this one goes along when the owner names it."""
+
+    def pair(self, **later):
+        old = self.add("e1", days_old=3, **DRONE)
+        new = self.add("e2", days_old=1, **{**dict(title="Wing R9 again", summary="The margin is 31.5 mm now, not 16.7.", domain="ENGINEERING", metrics=[{"label": "Margin", "value": 31.5, "unit": "mm"}]), **later})
+        return old, new
+
+    def test_the_auditor_reads_it_and_the_entry_stays_as_it_was(self):
+        old, new = self.pair()
+        self.paid.script = [GOOD_REPLY]
+        rec = self.audit(old, later=[new])
+        said = str(self.paid.calls[0]["messages"])
+        self.assertIn("later_entries", said)
+        self.assertIn("not 16.7", said)
+        self.assertIn("not 16.7", self.router.dlp()[0]["text"])  # the check sees everything that leaves
+        self.assertEqual((rec["title"], rec["summary"], rec["metrics"]), (old["title"], old["summary"], old["metrics"]))
+        self.assertIn("#e2", rec["audit_note"])
+
+    def test_nothing_goes_along_unasked(self):
+        old, _ = self.pair()
+        self.paid.script = [GOOD_REPLY]
+        self.audit(old)
+        self.assertNotIn("not 16.7", str(self.paid.calls[0]["messages"]))
+
+    def test_a_drone_correction_takes_an_everyday_entry_to_the_paid_key(self):
+        old, new = self.add("s1", days_old=3, **SHOP), self.add("s2", summary="The wing spar bends 4 mm.", title="Correction", domain="GENERAL")
+        self.paid.script = [GOOD_REPLY]
+        self.audit(old, later=[new])
+        self.assertEqual((self.free.models, self.paid.models), ([], ["gemini-helium"]))
+
+    def test_what_may_not_leave_may_not_go_along(self):
+        old, new = self.pair()
+        self.assertEqual([e["id"] for e in main._later(old, ["e2", "e2"])], ["e2"])
+        for ids, item in ((["e1"], new), (["e1"], old), (["nope"], old)):  # earlier, itself, not there
+            with self.assertRaises(HTTPException):
+                main._later(item, ids)
+        for change in (dict(export_state="held"), dict(export_state="controlled"), dict(title="Testbank statement", summary="My balance at Testbank.", domain="GENERAL"), dict(deleted_at=datetime.now(timezone.utc))):
+            with db.SessionLocal() as s:
+                s.query(db.SubmissionRow).filter_by(id="e2").update({**dict(export_state="", audit_route="", deleted_at=None), **change})
+                s.commit()
+            with self.assertRaises(HTTPException, msg=str(change)):
+                main._later(old, ["e2"])
+
+
 class Confirmed(unittest.TestCase):
     ENTRY = "Cl 0.82 and Cd 0.045, so L/D is 18.2. The span is 1,400 mm. Drag fell by 12%."
 
@@ -419,7 +554,7 @@ class Button(Base):
         self.add(**DRONE)
         for given in ({"neon": True}, {"approve_usd": 0.4}):
             self.assertEqual(self.press(origin=None, **given)[0], 403)
-        self.assertEqual(self.press(neon=True, approve_usd=0.4)[1].call_args.kwargs, {"best": True, "approved": 400_000})
+        self.assertEqual(self.press(neon=True, approve_usd=0.4)[1].call_args.kwargs, {"best": True, "approved": 400_000, "later": []})
 
     def test_neon_isnt_for_other_work_and_finances_never_start(self):
         self.add(**SHOP)

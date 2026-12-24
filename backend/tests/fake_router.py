@@ -6,6 +6,8 @@ import merlin_router
 
 class FakeRouter:
     def __init__(self):
+        self.plans = {}  # what the owner's plans answer: a text, or nothing while nobody is signed in
+        self.found = {}  # what Grok finds
         self.asked, self.kinds, self.card, self.away, self.spent, self.rows = [], [], "", False, 0, {}
 
     def ask(self, path, body=None, seconds=6):
@@ -16,6 +18,13 @@ class FakeRouter:
         if path == "/dlp":
             kinds = [k for k in self.kinds if not (k == "cad" and body["destination"] == merlin_router.PAID) and not (k == "export" and body.get("cleared"))]
             return {"ok": not kinds, "reasons": [f"It holds {k}" for k in kinds], "kinds": kinds}
+        if path == "/cli":
+            return {p: {"ready": p in self.plans, "why": ""} for p in ("claude_cli", "codex_cli", "gemini_cli", "grok_cli")}
+        if path == "/cli/ask":
+            text = self.plans.get(body["by"])
+            return {"ok": True, "text": text, "model": f"{body['by']}-model", "seconds": 2.5, "why": ""} if text else {"ok": False, "text": "", "model": "", "seconds": 0, "why": "It isn't signed in on this PC"}
+        if path == "/cli/research":
+            return self.found or {"ok": False, "text": "", "model": "", "seconds": 0, "why": "Grok isn't signed in on this PC"}
         if path == "/gpu/gemma":
             return {"why": self.card}
         if path == "/spend/reserve":
@@ -35,6 +44,9 @@ class FakeRouter:
             return {"month": __import__("spend").month(), "since": "", "spent_micros": spent, "spent_usd": spent / 1e6, "cap_usd": 5.0, "stop_usd": 4.5, "stopped": spent >= 4_500_000, "requests": len(self.rows)}
         raise AssertionError(path)
 
+    def told(self):
+        return [b for p, b in self.asked if p == "/cli/ask"]
+
     def dlp(self):
         return [b for p, b in self.asked if p == "/dlp"]
 
@@ -45,4 +57,7 @@ def use(case) -> FakeRouter:
         p = mock.patch.object(merlin_router, name, new)
         p.start()
         case.addCleanup(p.stop)
+    p = mock.patch.dict(merlin_router.SETTINGS, {"executors": {}})  # no plans, unless a test is about them
+    p.start()
+    case.addCleanup(p.stop)
     return fake

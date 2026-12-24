@@ -53,6 +53,7 @@ class SubmissionRow(Base):
     audit_model = Column(String(128), nullable=False, default="", server_default="")  # which model did the audit; empty: none yet, or from before this was kept
     audit_tries_json = Column(Text, default="[]")  # the models that were asked and did not answer, each with its error
     audit_route = Column(String(8), nullable=False, default="", server_default="")  # which key it may go to, see routing.py; empty: not decided yet
+    opinions_json = Column(Text, default="[]")  # second opinions the owner asked for: by, model, seconds, text, at
     audit_note = Column(Text, default="")  # why the last try was put off, for an entry that keeps an earlier audit
     audit_ask_micros = Column(BigInteger, nullable=False, default=0, server_default="0")  # waits for the owner's OK: the most it could cost, in millionths of a dollar
     audit_ask_best = Column(Boolean, nullable=False, default=False, server_default="false")  # that OK is for an audit with Neon
@@ -127,6 +128,7 @@ class SubmissionRow(Base):
             "audit_light": model.startswith(LIGHT_MODELS) and self.audit_status not in UNAUDITED_STATUSES,
             "audit_route": routing.by_code(self.domain, words) or self.audit_route or "",
             "audit_note": self.audit_note or "",
+            "opinions": json.loads(self.opinions_json or "[]"),
             "audit_ask_usd": (self.audit_ask_micros or 0) / 1e6,
             "audit_ask_neon": bool(self.audit_ask_best),
             "audit_cost_usd": (self.audit_cost_micros or 0) / 1e6,
@@ -356,6 +358,7 @@ def init_db():
             ("audit_tries_json", "TEXT DEFAULT '[]'"),
             ("audit_route", "VARCHAR(8) NOT NULL DEFAULT ''"),
             ("audit_note", "TEXT DEFAULT ''"),
+            ("opinions_json", "TEXT DEFAULT '[]'"),
             ("audit_ask_micros", "BIGINT NOT NULL DEFAULT 0"),
             ("audit_ask_best", "BOOLEAN NOT NULL DEFAULT FALSE"),
             ("audit_cost_micros", "BIGINT NOT NULL DEFAULT 0"),
@@ -851,6 +854,16 @@ def note_audit(sub_id: str, note: str, route: str, ask_micros: int, best: bool) 
         return row.to_dict()
     finally:
         db.close()
+
+
+def add_opinion(sub_id: str, opinion: Dict[str, Any]) -> None:
+    """Keeps a second opinion with its entry: the newest of each model, newest first. Nothing else about the entry changes."""
+    with SessionLocal() as db:
+        row = db.query(SubmissionRow).filter(SubmissionRow.id == sub_id).with_for_update().first()
+        if row:
+            kept = [o for o in json.loads(row.opinions_json or "[]") if o["by"] != opinion["by"]]
+            row.opinions_json = json.dumps([{**opinion, "at": datetime.now(timezone.utc).isoformat()}, *kept])
+            db.commit()
 
 
 AUTO_DAYS = 3  # what is older than this is never audited by itself, whatever its state

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { nameIn, type AgentInfo } from "../agents";
-import { auditInfo, dollars, moneyLine, startAudit, type AuditInfo, type AuditWish } from "../audit";
+import { askOpinion, auditInfo, dollars, moneyLine, startAudit, type AuditInfo, type AuditWish } from "../audit";
 import { appOf, copy, useReply } from "../reply";
 import { auditedBy } from "../status";
 import { topicName, type Topic } from "../topics";
@@ -10,7 +10,7 @@ import { BOARDS, boardFor, onGreat, slateOn, waits, type BoardId } from "./board
 import { AskLine, BriefPage, useBriefing } from "./Briefing";
 import Chart from "./Chart";
 import { ASK_EXPORT, setExport, setExportTopic } from "../guard";
-import { ago, canAudit, isHeavy, RATINGS, sizeOf, stepsOf, toneOf, type Entry, type Rating, type Series, type WorkedOut } from "./entry";
+import { ago, ASKED, canAsk, canAudit, isHeavy, RATINGS, sizeOf, stepsOf, toneOf, type Asked, type Entry, type Rating, type Series, type WorkedOut } from "./entry";
 import { chartOf, pretty } from "./figure";
 import { Badge } from "./OrbView";
 import { sketchFigure, sketchSeries } from "./sketch";
@@ -103,7 +103,9 @@ function Simulation({ entry }: { entry: Entry }) {
 }
 
 /** Folded away until it is wanted: the original text and everything else that is not needed to act. */
-const Fold = ({ name, children }: { name: string; children: React.ReactNode }) => <details className={css.fold}><summary>{name}</summary><div>{children}</div></details>;
+const Fold = ({ name, open, children }: { name: string; open?: boolean; children: React.ReactNode }) => <details className={css.fold} open={open}><summary>{name}</summary><div>{children}</div></details>;
+/** Text whose web addresses can be clicked. Only http and https: the words come from somebody else. */
+export const Linked = ({ text }: { text: string }) => <>{text.split(/(https?:\/\/[^\s<>"]*[^\s<>".,;:!?)\]}*'])/).map((s, i) => (i % 2 ? <a key={i} href={s} target="_blank" rel="noopener noreferrer">{s}</a> : s))}</>;
 const count = (n: number, one: string, many: string) => `${n === 1 ? "one" : n} ${n === 1 ? one : many}`;
 
 /** What the audits cost this month and how many are left today. Read again whenever `after` changes. */
@@ -125,6 +127,21 @@ function ExportPart({ entry, topic, question, onDone }: { entry: Entry; topic: s
       <small>{state === "controlled" ? "It stays on this PC. No cloud model sees it." : "When on, it stays on this PC and no cloud model sees it."}</small>
       {wrong && <p role="alert">{wrong}</p>}
     </div>
+  );
+}
+
+/** What another of the owner's own plans thinks of it. Asked only when its button is pressed; the audit stays as it is. */
+function Opinions({ entry, onDone }: { entry: Entry; onDone: () => void }) {
+  const [asking, setAsking] = useState<Asked | null>(null), [wrong, setWrong] = useState(""), who = canAsk(entry), had = entry.opinions ?? [];
+  if (!who.length && !had.length) return null;
+  const go = async (by: Asked) => { setAsking(by); setWrong(""); const no = await askOpinion(entry.id, by); setAsking(null); if (no) setWrong(no); else onDone(); };
+  return (
+    <section>
+      <h3>Second opinion</h3>
+      <div className={css.audit}>{who.map((by) => <button key={by} type="button" disabled={!!asking} onClick={() => void go(by)}>{asking === by ? `Asking ${ASKED[by]}…` : `Ask ${ASKED[by]}`}</button>)}</div>
+      {wrong && <p role="alert">{wrong}</p>}
+      {had.map((o, i) => <details key={o.by} className={css.fold} open={i === 0}><summary>{ASKED[o.by]}</summary><div>{o.text.split(/\n+/).map((p, n) => <p key={n}>{p}</p>)}<p className={css.note}>{o.model}, {Math.round(o.seconds)} s, {when(o.at)}</p></div></details>)}
+    </section>
   );
 }
 
@@ -153,6 +170,7 @@ function EntryPage({ entry, who, topic, still, onAudit, onDone, auditing, troubl
         {trouble && <p role="alert"><strong>{trouble}</strong></p>}
         <ExportPart entry={entry} topic={topic} onDone={onDone} />
       </section>
+      <Opinions entry={entry} onDone={onDone} />
       {big.length > 0 && <section><h3>Figures</h3><dl className={css.figures}>{big.map((m, i) => <div key={i}><dd>{typeof m.value === "number" ? amount(m.value, m.unit) : `${m.value} ${m.unit ?? ""}`}</dd><dt>{m.label}</dt></div>)}</dl></section>}
       {figure && <section className={css.whole}><h3>{figure.title || "Chart"}</h3><Chart className={css.chart} still={still} label={figure.describe} draw={(pen, box, ink, size) => sketchFigure(pen, figure.panels, box, ink, size)} /></section>}
       {!!entry.large_files?.length && <section className={css.whole}><h3>Large files</h3><ul className={css.large}>{entry.large_files.map((f) => <li key={f.id}><span>{f.name}<small>{sizeOf(f.size_bytes)}, not audited</small></span><a className={css.main} href={`${API_URL}/api/uploads/${f.id}/file`} aria-label={`Download ${f.name}, ${sizeOf(f.size_bytes)}`}>Download</a></li>)}</ul></section>}
@@ -162,7 +180,7 @@ function EntryPage({ entry, who, topic, still, onAudit, onDone, auditing, troubl
       {v.audited && entry.executive_summary && <Fold name="The auditor’s summary"><p>{entry.executive_summary}</p><p className={css.note}>{entry.python_verification_output ? "It recalculated the numbers." : "It read the entry but ran no calculation."}</p></Fold>}
       {steps.length > 0 && <Fold name={`Next steps it suggests (${steps.length})`}><ol>{steps.map((s, i) => <li key={i}>{sentence(s)}</li>)}</ol></Fold>}
       {(sure || entry.details?.assumptions?.length) && <Fold name={`How sure ${who} is`}>{sure && <p>{who} gives it {sure} confidence.</p>}{entry.details?.assumptions?.length ? <><p>It assumes:</p><ul>{entry.details.assumptions.map((a, i) => <li key={i}>{sentence(a)}</li>)}</ul></> : null}</Fold>}
-      <Fold name={`Everything ${who} wrote`}>{(entry.summary || "No text came with it.").split(/\n+/).map((p, i) => <p key={i}>{p}</p>)}</Fold>
+      <Fold name={`Everything ${who} wrote`} open={entry.source_agent === "GROK"}>{(entry.summary || "No text came with it.").split(/\n+/).map((p, i) => <p key={i}><Linked text={p} /></p>)}</Fold>
       {entry.trends.length > 0 && <Fold name="Compared with earlier entries"><ul>{entry.trends.map((t, i) => <li key={i}>{sentence(t)}</li>)}</ul></Fold>}
       {entry.files.length > 0 && <Fold name={`Files (${entry.files.length})`}><ul className={css.files}>{entry.files.map((f) => <li key={f}>{f}</li>)}</ul></Fold>}
     </>

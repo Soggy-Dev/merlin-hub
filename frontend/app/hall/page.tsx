@@ -8,6 +8,7 @@ import { useTopics } from "@/components/topics";
 import type { Agent } from "@/components/hall/HallCharacters";
 import GodsEye from "@/components/hall/GodsEye";
 import BoardView, { aloud, type Open } from "@/components/hall/BoardView";
+import AskGrok, { useGrok } from "@/components/hall/AskGrok";
 import Mic, { type Deed } from "@/components/hall/Mic";
 import { SCREEN } from "@/components/hall/screen";
 import Undo, { type Note } from "@/components/Undo";
@@ -183,7 +184,9 @@ export default function HallPage() {
   // What Merlin was told to do: open, read or close, and nothing else. What lies behind the vault's door has to wait until it is shut.
   const [next, setNext] = useState<Deed | null>(null), inVault = beyondDoor || flat;
   useEffect(() => { Object.assign(SCREEN, { entry: open?.entry ?? "", board: open?.board ?? "", vault: inVault, list: bell || !!open?.brief }); }, [open, inVault, bell]);
+  const grok = useGrok(useCallback((text: string) => setNote({ key: ++noted.current, text }), []), changed);
   const onDo = useSteady((d: Deed) => {
+    if (d.research) return void grok.ask(d.research);
     if (d.close) return open ? shut() : bell ? unbell() : inVault ? lock() : back();
     if (d.read) { const e = all?.find((x) => x.id === d.read); if (!e) return; if (!inVault && !bell) onEntry(e.id); setTimeout(() => void speak(e.id, aloud(e)), inVault || bell ? 0 : 350); return; } // the board that opens silences whatever was being read before
     if (d.open === "vault") { if (inVault) return; shut(); unbell(); setCard(null); setCloseUp(null); if (layer !== "hall") go("hall"); return unlock(); }
@@ -229,6 +232,7 @@ export default function HallPage() {
               : !records ? <p>The hub hasn’t answered yet, so their entries aren’t known.</p>
               : !theirs.length ? <p>No entries yet.</p>
               : <><p>{theirs.length === 1 ? "1 entry" : `${theirs.length} entries`}, {theirs.filter((e) => verdictOf(e.audit_status).audited).length} audited. The latest:</p><button type="button" onClick={() => onEntry(theirs[0].id)}>{theirs[0].short_title || theirs[0].title}</button></>}
+            {card === "GROK" && <AskGrok busy={grok.busy} wrong={grok.wrong} onAsk={(q) => void grok.ask(q)} />}
           </section>
         </div>
       )}

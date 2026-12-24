@@ -2,7 +2,8 @@
 
 What is found decides where it may still go:
   secret, finance, export   nowhere: no cloud model, on no key
-  cad                       only to the paid Gemini key, and only for an audit
+  cad                       only to the paid Gemini key and the plans with sees_engineering, and only for an audit or a second opinion
+  code                      not to a plan with sees_code = false
 Nothing found is ever written down: only which rule matched.
 """
 import json
@@ -21,6 +22,7 @@ LOCAL, PAID, FREE = "local", "metered_api", "gemini_free"
 QUIET = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 WORDS = config.from_hub("routing")  # the hub's own lists of words: there is one of each
+CODE = re.compile(r"```|^\s*(?:def|class) \w+.*:\s*$|^\s*(?:from [\w.]+ )?import [\w.{* ]+|^\s*(?:export |async )*(?:function|const|let|var|interface) \w+|^\s*#include\b|=>\s*\{|\bSELECT\b.+\bFROM\b|\b[\w-]+\.(?:py|tsx?|jsx?|cpp|hpp|ino|rs|go|java|cs|sql|ps1|sh|toml)\b|[A-Z]:\\\\?\w+", re.M)
 PLAID = re.compile(r"\baccess-(?:production|sandbox|development)-[0-9a-f-]{20,}")  # a key to a bank connection
 
 
@@ -28,7 +30,7 @@ PLAID = re.compile(r"\baccess-(?:production|sandbox|development)-[0-9a-f-]{20,}"
 class Verdict:
     ok: bool
     reasons: List[str] = field(default_factory=list)  # in plain words, for the owner; never with what was found
-    kinds: List[str] = field(default_factory=list)  # secret, finance, export, cad, scanner
+    kinds: List[str] = field(default_factory=list)  # secret, finance, export, cad, code, scanner
 
 
 def finance(text: str, cfg: Dict[str, Any]) -> bool:
@@ -108,7 +110,10 @@ class Gate:
             words = WORDS.mentions_export(text) if self.cfg["export_control"]["hold_when_mentioned"] else []
             if not cleared and (words or any(k == "export" for k, _ in found)):
                 kinds["export"] = "It mentions export control or a military use" + (f" ({', '.join(words)})" if words else "")
+            plan = self.cfg["executors"].get(destination, {})
             if any(k == "cad" for k, _ in found) or engineering:
-                if destination != PAID or not audit:
+                if not audit or not (destination == PAID or plan.get("sees_engineering")):
                     kinds["cad"] = "It is engineering work, which only this PC may see, or the paid Gemini key when it audits it"
+            if not plan.get("sees_code", True) and CODE.search(text):
+                kinds["code"] = "It holds program code or names of code files, which this one may not see"
         return Verdict(not kinds, list(kinds.values()), list(kinds))

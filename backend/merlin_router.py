@@ -62,6 +62,38 @@ async def dlp(text: str, destination: str, **more: Any) -> Dict[str, Any]:
         return {"ok": False, "reasons": [str(exc)[:1].upper() + str(exc)[1:]], "kinds": ["scanner"]}
 
 
+def plan(name: str) -> Dict[str, Any]:
+    """What config/merlin.toml says about one of the owner's plans. Empty under v1: then none is used."""
+    return (SETTINGS.get("executors") or {}).get(name) or {} if V2 else {}
+
+
+async def ask_plan(name: str, system: str, text: str, kind: str, **more: Any) -> Dict[str, Any]:
+    """Asks one of the owner's plans through its own CLI on Windows, see router/ask.py: {ok, text, model, seconds, why}. It checks what may leave itself."""
+    if not plan(name):
+        return {"ok": False, "why": "The subscriptions are only used with the new routing"}
+    try:
+        return await asyncio.to_thread(ask, "/cli/ask", {"by": name, "system": system, "text": text, "kind": kind, **more}, plan(name)["timeout_sec"] + 90)
+    except (Away, No) as exc:
+        return {"ok": False, "why": str(exc)[:1].upper() + str(exc)[1:]}
+
+
+async def research(question: str) -> Dict[str, Any]:
+    """Live research by Grok: {ok, text, model, seconds, why, links: [{url, seen}]}. The router compares the question with the owner's own designs first, see router/own_design.py."""
+    if not plan("grok_cli"):
+        return {"ok": False, "why": "The subscriptions are only used with the new routing"}
+    try:
+        return await asyncio.to_thread(ask, "/cli/research", {"question": question}, plan("grok_cli")["timeout_sec"] + 90)
+    except (Away, No) as exc:
+        return {"ok": False, "why": str(exc)[:1].upper() + str(exc)[1:]}
+
+
+async def plan_ready(name: str) -> bool:
+    try:
+        return bool(plan(name)) and bool((await asyncio.to_thread(ask, "/cli", None, 6)).get(name, {}).get("ready"))
+    except (Away, No):
+        return False
+
+
 async def card_taken() -> str:
     """Why Gemma can't have the graphics card now: a game, or the owner's own switch. Empty when it can, and also when the router is away: then it is as it was before there was one."""
     if not V2:

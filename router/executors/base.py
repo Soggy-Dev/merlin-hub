@@ -26,6 +26,7 @@ class Result:
     limited: bool = False  # the provider said that it is enough for now
     until: Optional[datetime] = None  # until when, if it said so
     told: Dict[str, Tuple[float, datetime]] = field(default_factory=dict)  # how full its windows are, in percent
+    seen: List[str] = field(default_factory=list)  # the web addresses its search gave it
     problem: str = ""  # in plain words, without keys
     wait: str = ""  # it can't run now, and this is why; it is tried again
 
@@ -33,10 +34,11 @@ class Result:
 Spawn = Callable[..., "subprocess.CompletedProcess[bytes]"]
 
 
-def spawn(argv: List[str], stdin: bytes, timeout: float, cwd: str) -> "subprocess.CompletedProcess[bytes]":
+def spawn(argv: List[str], stdin: bytes, timeout: float, cwd: str, extra: Optional[Dict[str, str]] = None) -> "subprocess.CompletedProcess[bytes]":
     """Starts a program with a list of arguments and without a shell. When it takes too long, it and everything it started are ended.
     It gets no keys: with an API key in its environment a CLI would bill that instead of using the plan."""
     env = {k: v for k, v in os.environ.items() if not re.search(r"KEY|SECRET|TOKEN|PASSWORD|^CLAUDE_CODE|^CLAUDECODE$|_BASE_URL$", k, re.I)}
+    env.update(extra or {})
     p = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=cwd, env=env, shell=False, creationflags=QUIET)
     try:
         out, err = p.communicate(stdin, timeout=timeout)
@@ -66,6 +68,11 @@ def short(text: str) -> str:
     return " ".join(config.hide(text).split())[:300]
 
 
+def links(text: str) -> List[str]:
+    """The web addresses in a text, each once, without what only ends the sentence."""
+    return list(dict.fromkeys(u.rstrip(".,;:!?)]}>*'\"") for u in re.findall(r"https?://[^\s<>\"|]+", text)))
+
+
 class Cli:
     """An official CLI on the plan of your own account. Started once per task, in an empty folder, without tools of its own."""
     name = ""
@@ -77,6 +84,19 @@ class Cli:
         args = [config.program(self.own["program"]), *self.own["args"]]
         return args + (["--model", self.own["model"]] if self.own["model"] else [])
 
+    def feed(self, prompt: str) -> bytes:
+        return prompt.encode("utf-8")
+
+    def signed_in(self) -> bool:
+        """Only for a CLI that would wait for a browser instead of saying that nobody is signed in. Its sign-in itself is never read."""
+        if not (asks := self.own.get("status_args")):
+            return True
+        with tempfile.TemporaryDirectory(prefix="merlin-", ignore_cleanup_errors=True) as folder:
+            try:
+                return self.start([config.program(self.own["program"]), *asks], b"", 30, folder, self.own.get("env")).returncode == 0
+            except (OSError, config.Wrong, subprocess.SubprocessError):
+                return False
+
     def read(self, done: "subprocess.CompletedProcess[bytes]", folder: str) -> Result:
         raise NotImplementedError
 
@@ -84,7 +104,7 @@ class Cli:
         with tempfile.TemporaryDirectory(prefix="merlin-", ignore_cleanup_errors=True) as folder:
             try:
                 argv = self.argv(folder, schema, turns)
-                done = self.start(argv, prompt.encode("utf-8"), min(self.own["timeout_sec"], seconds or 1e9), folder)
+                done = self.start(argv, self.feed(prompt), min(self.own["timeout_sec"], seconds or 1e9), folder, self.own.get("env"))
             except FileNotFoundError as exc:
                 return Result(False, problem=str(exc))
             except config.Wrong as exc:

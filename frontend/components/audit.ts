@@ -16,6 +16,22 @@ export async function startAudit(id: string, wish: AuditWish = {}): Promise<{ st
   }
 }
 
+/** Asks one of the owner's plans for a second opinion. Empty when it is in, otherwise why not. */
+export async function askOpinion(id: string, by: string): Promise<string> {
+  try {
+    const r = await fetch(`${API_URL}/api/submissions/${id}/opinion`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ by }) });
+    return r.ok ? "" : String((await r.json().catch(() => null))?.detail ?? `No answer (error ${r.status}).`);
+  } catch { return "Can’t reach the hub."; }
+}
+
+/** Has Grok look something up on the web. The hub files the answer as an entry; `why` says why there is none. */
+export async function askGrok(question: string): Promise<{ id: string; why: string }> {
+  try {
+    const r = await fetch(`${API_URL}/api/research`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ question }) }), out = await r.json().catch(() => null);
+    return r.ok ? { id: String(out?.submission_id ?? ""), why: "" } : { id: "", why: typeof out?.detail === "string" ? out.detail : `The hub said no (error ${r.status}).` };
+  } catch { return { id: "", why: "Can’t reach the hub." }; }
+}
+
 /** What /api/audit/status says. */
 export interface AuditInfo {
   auto_audit_enabled: boolean; gemini_configured: boolean; resets_at: string; audits_in_flight: string[]; left_today: { free: number; paid: number };

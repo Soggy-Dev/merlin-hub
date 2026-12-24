@@ -28,6 +28,7 @@ import handoffs
 import merlin_router
 import mcp_tools
 import quota
+import research
 import room
 import spend
 import topics
@@ -516,6 +517,22 @@ async def api_update_submission(sub_id: str, req: FlagsRequest, request: Request
 class AuditRequest(BaseModel):
     neon: bool = False  # the dearer model, for the entries that matter
     approve_usd: float = Field(0, ge=0, le=5)  # the owner saw the most it can cost and said yes
+    with_ids: List[str] = Field(default_factory=list, max_length=3)  # later entries that correct this one: the auditor reads them too
+
+
+def _later(item: Dict[str, Any], ids: List[str]) -> List[Dict[str, Any]]:
+    """The corrections that go along. Whatever may not be sent by itself may not go along either."""
+    out = []
+    for i in dict.fromkeys(ids):
+        e = get_submission(i)
+        if not e or e["deleted_at"]:
+            raise HTTPException(status_code=404, detail=f"There is no entry {i[:32]} to hand along")
+        if e["created_at"] <= item["created_at"]:
+            raise HTTPException(status_code=409, detail=f"{i} isn't later than this entry, so it can't correct it")
+        if e.get("export_state") in ("held", "controlled") or e["audit_route"] == "private":
+            raise HTTPException(status_code=409, detail=f"{i} may not leave this PC, so it can't go along")
+        out.append(e)
+    return out
 
 
 def _free_chain() -> List[quota.ModelChoice]:
@@ -551,6 +568,7 @@ async def api_run_audit(sub_id: str, request: Request, req: Optional[AuditReques
         raise HTTPException(status_code=409, detail="It is export controlled, so it stays on this PC and no cloud model sees it" if item["export_state"] == "controlled" else "First say whether it is export controlled")
     if route == "private":
         raise HTTPException(status_code=409, detail="This is about your own finances, so it is never sent to Gemini")
+    later = _later(item, req.with_ids)
     if req.neon and route != "drone":
         raise HTTPException(status_code=409, detail="Neon is only for drone and engineering work")
     try:
@@ -561,7 +579,7 @@ async def api_run_audit(sub_id: str, request: Request, req: Optional[AuditReques
                 raise HTTPException(status_code=429 if again else 409, detail={"message": closed, "again_at": again.isoformat()} if again else closed.rstrip("."))
         else:  # the local model may still find that it is drone work; then the paid key decides
             usable, limits = quota.budget.usable(chain), quota.budget.limits(chain)
-            if not usable and closed:
+            if not usable and closed and not await merlin_router.plan_ready(auditor.PLAN):
                 wait = quota.budget.next_available_in(chain)
                 again = datetime.now(timezone.utc) + timedelta(seconds=wait)  # after the wait is known, so never a moment too early
                 raise HTTPException(status_code=429, detail={"message": quota.budget.why_not(chain), "again_at": again.isoformat()})
@@ -571,8 +589,74 @@ async def api_run_audit(sub_id: str, request: Request, req: Optional[AuditReques
     except spend.Stopped as exc:
         raise HTTPException(status_code=503, detail=f"The audit did not start: {exc}")
     auditor.IN_FLIGHT.add(sub_id)
-    asyncio.create_task(auditor.audit_stored(item, broadcast_event, best=req.neon, approved=round(req.approve_usd * 1e6)))
+    asyncio.create_task(auditor.audit_stored(item, broadcast_event, best=req.neon, approved=round(req.approve_usd * 1e6), later=later))
     return {"status": "audit_started", "submission_id": sub_id, "notice": limits, "resets_at": quota.next_daily_reset().isoformat()}
+
+
+class OpinionRequest(BaseModel):
+    by: Literal["claude", "codex", "gemini", "grok"]
+
+
+OPINIONS: Set[Tuple[str, str]] = set()  # what is being asked now
+
+
+class ResearchRequest(BaseModel):
+    question: str = Field(..., min_length=8, max_length=600)
+
+
+RESEARCHING: Set[str] = set()  # the question Grok is at work on: one at a time
+
+
+@app.post("/api/research")
+async def api_research(request: Request, req: ResearchRequest):
+    """Grok looks something up on the web and X, and its answer becomes an entry. Only the owner's own page can ask. The entry is made even when the page has gone."""
+    if (request.headers.get("origin") or "").lower() not in ALLOWED_ORIGINS:
+        raise HTTPException(status_code=403, detail="Only the hall or the dashboard may ask Grok")
+    if RESEARCHING:
+        raise HTTPException(status_code=409, detail="Grok is still busy with your last question")
+    question = " ".join(req.question.split())
+
+    async def go() -> Dict[str, Any]:
+        try:
+            got = await merlin_router.research(question)
+            if not got["ok"]:
+                return got
+            title, summary, extra = research.entry(question, got)
+            return {"ok": True, "id": await trigger_ingest("GROK", title, summary, "RESEARCH", [], [], extra=extra)}
+        finally:
+            RESEARCHING.discard(question)
+
+    RESEARCHING.add(question)
+    got = await asyncio.shield(asyncio.create_task(go()))
+    if not got["ok"]:
+        raise HTTPException(status_code=409, detail=got["why"].rstrip(".") + ".")
+    return {"submission_id": got["id"]}
+
+
+@app.post("/api/submissions/{sub_id}/opinion")
+async def api_second_opinion(sub_id: str, request: Request, req: OpinionRequest):
+    """A second opinion from one of the owner's own plans. Only their button starts it: no agent and no loop can. Answers once it is there; it is kept even when the page has gone."""
+    if (request.headers.get("origin") or "").lower() not in ALLOWED_ORIGINS:
+        raise HTTPException(status_code=403, detail="Only the hall or the dashboard may ask for a second opinion")
+    item = get_submission(sub_id)
+    if not item or item["deleted_at"]:
+        raise HTTPException(status_code=404, detail="Submission not found")
+    if (sub_id, req.by) in OPINIONS:
+        raise HTTPException(status_code=409, detail="It is already being asked")
+
+    async def go() -> Dict[str, Any]:
+        try:
+            return await auditor.second_opinion(item, req.by)
+        finally:
+            OPINIONS.discard((sub_id, req.by))
+
+    OPINIONS.add((sub_id, req.by))
+    got = await asyncio.shield(asyncio.create_task(go()))
+    if not got["ok"]:
+        raise HTTPException(status_code=409, detail=got["why"])
+    entry = get_submission(sub_id)
+    await auditor._emit(broadcast_event, sub_id, req.by.upper(), entry["domain"], "SECOND_OPINION", f"A second opinion on '{entry['title']}' is in.", entry)
+    return entry
 
 
 @app.post("/api/submissions/many")
