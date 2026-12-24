@@ -206,6 +206,21 @@ def test_what_builds_on_protected_work_is_protected(bench):
     assert b.router.task(second)["tos_class"] == "LOCAL_ONLY" and not b.spawn.calls
 
 
+def test_the_estimate_is_marked_and_counted_once(cfg, tmp_path):
+    ledger = spend.Ledger(cfg, db.Database(str(tmp_path / "e.db")))
+    for _ in range(3):
+        ledger.before(80_000, 80_000)
+    s = ledger.summary()
+    assert (s["spent_micros"], s["requests"]) == (80_000, 0) and "8.0 cents of it is an ESTIMATE" in s["older"]
+    ledger.before(80_000)
+    assert "ESTIMATE" not in ledger.summary()["older"]
+
+
+def test_qwen_is_off_in_the_settings_that_ship():
+    """It changed facts in its test. Until the owner says otherwise nothing goes to it by itself: at the cap, audits wait."""
+    assert config.load()["local_gpu"]["approved_for"] == []
+
+
 def test_qwen_gets_nothing_by_itself_before_its_test(bench, quick_gate):
     b = bench()
     b.cfg["local_gpu"]["approved_for"] = []

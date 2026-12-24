@@ -56,7 +56,7 @@ ask_above_usd = 0.25                                      # an audit that could 
 fallback_audit_order = ["local_qwen9b"]                   # "local_r1_8b" can be added for pure maths
 
 [metered_api]                                             # the paid Gemini key
-enabled = false                                           # turned on only after the DLP, Betterleaks and cap tests passed
+enabled = true                                            # on since 2026-12-24, after the DLP, Betterleaks and cap tests passed
 base_url = "https://generativelanguage.googleapis.com/v1beta/openai"
 key_env = "GEMINI_PAID_API_KEY"
 free_key_env = "GEMINI_API_KEY"                           # only to make sure that the two are different

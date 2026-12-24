@@ -43,12 +43,12 @@ class Service:
         return {"ok": v.ok, "reasons": v.reasons, "kinds": v.kinds}
 
     def spend(self, b: Dict[str, Any]) -> Dict[str, Any]:
-        self.ledger.before(int(b.get("before") or 0))
+        self.ledger.before(int(b.get("before") or 0), int(b.get("estimated") or 0))
         return self.ledger.summary()
 
     def reserve(self, b: Dict[str, Any]) -> Dict[str, Any]:
         """The hub sends what the request can cost by its own count; the dearer of that and nothing at all is never enough on its own, so it must be above zero."""
-        self.ledger.before(int(b.get("before") or 0))
+        self.ledger.before(int(b.get("before") or 0), int(b.get("estimated") or 0))
         if why := config.paid_key(self.cfg)[1]:
             raise spend.Stopped(why)
         return {"row": self.ledger.reserve(str(b["ref"])[:60], str(b["model"]), int(b["worst"]))}

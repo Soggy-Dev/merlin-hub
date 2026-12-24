@@ -56,7 +56,7 @@ def show(router: fsm.Router, ids: Dict[str, str]) -> None:
 def status(router: fsm.Router) -> None:
     g, s = router.lease.tick(), router.ledger.summary()
     print(f"Graphics card  {'free' if g['free'] else g['why']}")
-    print(f"Paid Gemini    {spend.usd(s['spent_micros'])} of {spend.usd(s['cap_usd'] * 1e6)} in {s['month']}, stops at {spend.usd(s['stop_usd'] * 1e6)}{'; ' + why if (why := router.paid.closed()) else ''}")
+    print(f"Paid Gemini    {spend.usd(s['spent_micros'])} of {spend.usd(s['cap_usd'] * 1e6)} in {s['month']}, stops at {spend.usd(s['stop_usd'] * 1e6)}{' (' + s['older'] + ')' if 'ESTIMATE' in s['older'] else ''}{'; ' + why if (why := router.paid.closed()) else ''}")
     for r in router.throttle.overview():
         if r["req_count"] or r["told_until"] or r["cooldown_until"]:
             print(f"{r['provider']:<15}{r['window_type']:<7}{r['est_pct']:.0f}%{', halted' if r['halted'] else ''}{', rests until ' + db.when(r['cooldown_until']).astimezone().strftime('%d %b %H:%M') if r['cooldown_until'] and db.when(r['cooldown_until']) > db.now() else ''}")

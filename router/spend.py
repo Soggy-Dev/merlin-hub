@@ -50,13 +50,13 @@ class Ledger:
     def stopped(self) -> bool:
         return self.spent() >= self.stop
 
-    def before(self, micros: int) -> None:
-        """What the hub's older table counted this month, before this ledger took over or while the old routing was on. One line that is kept up to date."""
+    def before(self, micros: int, estimated: int = 0) -> None:
+        """What the hub's older table counted this month, before this ledger took over or while the old routing was on. One line that is kept up to date, and it says how much of it is an estimate."""
         month = self.month()
         with self.db.change() as c:
             c.execute("DELETE FROM api_spend_ledger WHERE month_ym = ? AND state = 'before'", (month,))
             if micros > 0:
-                c.execute("INSERT INTO api_spend_ledger (month_ym, provider, model, input_tokens, output_tokens, cost_usd, created_at, micros, state, ref) VALUES (?,?,?,0,0,?,?,?,'before','the hub''s older table')", (month, "gemini", "various", micros / 1e6, db.stamp(), micros))
+                c.execute("INSERT INTO api_spend_ledger (month_ym, provider, model, input_tokens, output_tokens, cost_usd, created_at, micros, state, ref) VALUES (?,?,?,0,0,?,?,?,'before',?)", (month, "gemini", "various", micros / 1e6, db.stamp(), micros, "the hub's older table" + (f", {usd(estimated)} of it is an ESTIMATE" if estimated else "")))
 
     def reserve(self, ref: str, model: str, worst: int) -> int:
         """Sets the most it can cost aside, before it is sent. Raises Stopped when the month has no room for it. Two requests can't both take the last of the money: the sum is read under the write lock."""
@@ -101,5 +101,6 @@ class Ledger:
     def summary(self) -> Dict[str, Any]:
         with self.db.open() as c:
             spent = self._spent(c)
+            older = c.execute("SELECT ref FROM api_spend_ledger WHERE month_ym = ? AND state = 'before'", (self.month(),)).fetchone()
             n = c.execute("SELECT COUNT(*) FROM api_spend_ledger WHERE month_ym = ? AND state IN ('done','unknown')", (self.month(),)).fetchone()[0]
-        return {"month": self.month(), "since": f"{self.month()}-01", "spent_micros": spent, "spent_usd": round(spent / 1e6, 4), "cap_usd": self.cap / 1e6, "stop_usd": self.stop / 1e6, "ask_usd": self.ask / 1e6, "stopped": spent >= self.stop, "requests": int(n)}
+        return {"month": self.month(), "since": f"{self.month()}-01", "spent_micros": spent, "spent_usd": round(spent / 1e6, 4), "cap_usd": self.cap / 1e6, "stop_usd": self.stop / 1e6, "ask_usd": self.ask / 1e6, "stopped": spent >= self.stop, "requests": int(n), "older": older["ref"] if older else ""}

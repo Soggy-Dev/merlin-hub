@@ -5,8 +5,11 @@
   general  what is surely about something else: the free key.
 
 In doubt an entry is `drone`. That way a wrong guess costs a few cents and doesn't send a design to the free key. The free key needs three
-signs at once: no word or unit of engineering, a clear word of another subject, and a local model that sees only harmless kinds. That model
+signs at once: no word of engineering, a clear word of another subject, and a local model that sees only harmless kinds. That model
 alone is not enough: it is small, and in tests with made-up notes it let half of the short ones about parts and tests through.
+
+A figure with a unit, or a word that shops and schools use too ("sizing", "nylon", "stress"), doesn't make an entry engineering. It only asks for
+more: the clear word must then be one of the shop, school or everyday life. "The app shows 40 km at 2 kg" stays on the paid key.
 """
 import json
 import os
@@ -27,21 +30,30 @@ _DRONE = re.compile(
     r"telemetry|airspeed|stall|hover (?:flight|test|time|thrust|power)|gusts?|pcb|cad|solidworks|structural|composites?|carbon fib(?:er|re)|propulsion|rockets?|turbines?|xtech|sbir|darpa|dod)\b|"
     r"\.(?:step|stp|stl|iges|igs|sldprt|sldasm|x_t|3mf|cas|msh|dat)\b", re.I)
 
-# Signs of work on something physical, whatever it is called: units with a number, and the words of parts, materials, tests, simulations and defence.
+# Signs of work on something physical, whatever it is called: the words of parts, materials, tests, simulations and defence. One is enough, whatever the topic says.
 _PHYSICAL = re.compile(
-    r"\d\s?(?:mm|cm|km|kg|kn|n/?m|kw|mah|wh|rpm|m/s|[kmg]?pa|psi|kts?|knots|mph|nm|lbf?|lbs|ghz|mhz|°c)\b|"
-    r"\b(?:prototypes?|brackets?|fillets?|chamfers?|spars?|ribs?|layups?|pl(?:y|ies)|laminates?|infill|petg|nylon|alumini?um|titanium|steel|resin|epoxy|cnc|machined|machining|3d[- ]print\w*|filaments?|"
+    r"\b(?:prototypes?|brackets?|fillets?|chamfers?|spars?|layups?|pl(?:y|ies)|laminates?|infill|petg|alumini?um|titanium|epoxy|cnc|machined|machining|3d[- ]print\w*|filaments?|"
     r"tolerances?|assembl(?:y|ies)|fasteners?|screws?|bolts?|rivets?|welds?|bearings?|gears?|shafts?|hinges?|actuators?|sensors?|antennas?|radios?|radars?|lidar|firmware|wiring|solder\w*|voltage|amps?|"
-    r"mesh(?:es)?|cells|residuals|turbulence|solvers?|simulations?|stress(?:es)?|strain|stiffness|buckling|fatigue|vibrations?|modal|yield|safety factor|center of gravity|centre of gravity|payload|"
-    r"tails?|noses?|booms?|landing|take-?off|climb|cruise|loiter|endurance|altitude|wind tunnel|test day|units?(?! tests?)|ducts?|fins?|pilots?|operators?|sizing|flying|flew|"
+    r"mesh(?:es)?|residuals|turbulence|solvers?|simulations?|stiffness|buckling|vibrations?|modal|safety factor|center of gravity|centre of gravity|"
+    r"tails?|noses?|booms?|landing|take-?off|cruise|loiter|endurance|altitude|wind tunnel|test day|ducts?|fins?|pilots?|flying|flew|"
+    r"(?:spare|machined|printed|metal|custom|replacement) parts?|part (?:numbers?|weights?|drawings?)|parts (?:list|supplier|order)|"
     r"army|navy|marines|air force|military|defen[cs]e|soldiers?|warfighters?|faa|part 107|itar|patents?|investors?|grants?|certif(?:y|ication))\b", re.I)
+
+# What occurs in engineering and in a shop or a school alike. It settles nothing, but it rules the free key out unless the entry is clearly about everyday things.
+_UNITS = r"mm|cm|km|kg|kn|n/?m|kw|mah|wh|rpm|m/s|[kmg]?pa|psi|kts?|knots|mph|nm|lbf?|lbs|ghz|mhz|°c"
+_MEASURED = re.compile(rf"\d\s?(?:{_UNITS})\b|\"(?:[xy]_)?unit\":\s*\"(?:{_UNITS}|n|v|w|g|deg)\"", re.I)
+_EITHER = re.compile(r"\b(?:units?(?! tests?)|sizing|nylon|steel|resin|ribs?|cells|stress(?:es)?|strain|fatigue|yield|climb|operators?)\b", re.I)
+_KEYS = re.compile(r"\"(?:[xy]_)?units?\":")  # how a figure is stored, not a word anybody wrote
 
 # Names of agents and kinds of documents are left out: they say nothing about the subject.
 # Without a clear sign of another subject, nobody can tell, and then it counts as drone work.
+_EVERYDAY = re.compile(
+    r"\b(?:shopify|hoodies?|t-?shirts?|sweatshirts?|clothes|clothing|apparel|embroider\w*|storefront|web ?shop|online (?:store|shop)|shop (?:orders?|sales|week)|product pages?|skus?|size chart|newsletter|email campaign|ad campaign|"
+    r"exams?|homework|essays?|lectures?|semesters?|syllabus|flashcards?|quiz(?:zes)?|coursework|book report|study (?:guide|plan)|(?:biology|chemistry|history|english|spanish|math|algebra|calculus) (?:class|course|test|notes|chapter)|"
+    r"posters?|mood ?board|song|lyrics|recipes?|dinner|birthday|workouts?|vacation|meme)\b", re.I)
 _OTHER = re.compile(
-    r"\b(?:shopify|hoodies?|t-?shirts?|clothes|clothing|apparel|storefront|web ?shop|online store|checkout|product pages?|skus?|orders|size chart|newsletter|email campaign|ad campaign|"
-    r"web ?(?:sites?|apps?|pages?)|css|html|typescript|javascript|react|next\.js|docker|database|login|api|backend|frontend|repo|repository|commits?|pull request|bugs?|dark mode|dashboard|user interface|"
-    r"merlin|m\.e\.r\.l\.i\.n|language models?|logos?|posters?|mood ?board|song|lyrics|recipes?|trip|travel|vacation|exams?|homework|meme)\b", re.I)
+    r"\b(?:orders|checkout|trip|travel|web ?(?:sites?|apps?|pages?)|css|html|typescript|javascript|react|next\.js|docker|database|login|api|backend|frontend|repo|repository|commits?|pull request|bugs?|dark mode|dashboard|user interface|"
+    r"merlin|m\.e\.r\.l\.i\.n|language models?|logos?)\b", re.I)
 
 # Words that make an entry wait for the owner's answer: export control, or a military use. EAR counts only in capitals: "ear" is an ordinary word.
 _EXPORT = re.compile(
@@ -71,10 +83,14 @@ def everything(title: str, summary: str, unpacked: Dict[str, Any], metrics: List
     return "\n".join([title or "", summary or "", notes or "", json.dumps(metrics, ensure_ascii=False, default=str), json.dumps(more, ensure_ascii=False, default=str)])
 
 
+def _named(setting: str, text: str, flags: int = 0) -> bool:
+    """Does it hold one of the owner's own words from .env? They don't belong in the code."""
+    return any(re.search(rf"(?<!\w){re.escape(w.strip())}(?!\w)", text, flags) for w in os.getenv(setting, "").split(",") if w.strip())
+
+
 def private(text: str) -> bool:
-    """The owner's own money. MERLIN_PRIVATE_WORDS in .env adds the names of their banks and brokers, which don't belong in the code."""
-    own = [w.strip() for w in os.getenv("MERLIN_PRIVATE_WORDS", "").split(",") if w.strip()]
-    return bool(_MONEY.search(text)) or any(re.search(rf"(?<!\w){re.escape(w)}(?!\w)", text, re.I) for w in own)
+    """The owner's own money. MERLIN_PRIVATE_WORDS adds the names of their banks and brokers."""
+    return bool(_MONEY.search(text)) or _named("MERLIN_PRIVATE_WORDS", text, re.I)
 
 
 def mentions_export(text: str) -> List[str]:
@@ -83,13 +99,14 @@ def mentions_export(text: str) -> List[str]:
 
 
 def by_code(topic: str, text: str) -> str:
-    """The route where the words alone settle it. Empty when the local model has to look."""
-    return "private" if private(text) else "drone" if topic == "ENGINEERING" or _DRONE.search(text) or _PHYSICAL.search(text) else ""
+    """The route where the words alone settle it. Empty when the local model has to look. MERLIN_DRONE_WORDS adds the names of the owner's projects, written as they are written there."""
+    text = _KEYS.sub(" ", text)
+    return "private" if private(text) else "drone" if topic == "ENGINEERING" or _DRONE.search(text) or _PHYSICAL.search(text) or _named("MERLIN_DRONE_WORDS", text) else ""
 
 
 def other(text: str) -> bool:
-    """Has it a clear sign of being about something else?"""
-    return bool(_OTHER.search(text))
+    """Has it a clear sign of being about something else? With a unit or an ambiguous word in it, only the shop, school and everyday life are clear enough."""
+    return bool(_EVERYDAY.search(text) or _OTHER.search(text) and not _MEASURED.search(text) and not _EITHER.search(_KEYS.sub(" ", text)))
 
 
 def by_answers(answers: List[Dict[str, Any]]) -> str:

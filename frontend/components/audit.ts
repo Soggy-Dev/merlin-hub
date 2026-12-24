@@ -19,14 +19,14 @@ export async function startAudit(id: string, wish: AuditWish = {}): Promise<{ st
 /** What /api/audit/status says. */
 export interface AuditInfo {
   auto_audit_enabled: boolean; gemini_configured: boolean; resets_at: string; audits_in_flight: string[]; left_today: { free: number; paid: number };
-  paid: { ready: boolean; problem: string; spent_usd: number; cap_usd: number; stop_usd: number; stopped: boolean; requests: number };
+  paid: { ready: boolean; problem: string; spent_usd: number; estimated_usd?: number; cap_usd: number; stop_usd: number; stopped: boolean; requests: number };
   models: { model: string; paid: boolean; calls_today: number; failed_today: number; daily_cap: number | null; cooldown_seconds: number; available: boolean }[];
 }
 export const auditInfo = async (): Promise<AuditInfo | null> => { try { const r = await fetch(`${API_URL}/api/audit/status`); return r.ok ? await r.json() : null; } catch { return null; } };
 export const dollars = (n: number) => (n > 0 && n < 0.995 ? `${(n * 100).toFixed(n < 0.1 ? 1 : 0).replace(/\.0$/, "")} cents` : `$${n.toFixed(2)}`);
 /** This month's money and what is left today, in one or two short sentences. */
 export function moneyLine(i: AuditInfo): string {
-  const free = i.gemini_configured ? `${i.left_today.free} on the free key` : "", spent = `$${i.paid.spent_usd.toFixed(2)} of $${i.paid.cap_usd.toFixed(2)}`;
+  const free = i.gemini_configured ? `${i.left_today.free} on the free key` : "", spent = `$${i.paid.spent_usd.toFixed(2)} of $${i.paid.cap_usd.toFixed(2)}${i.paid.estimated_usd ? `, ${dollars(i.paid.estimated_usd)} of it estimated` : ""}`;
   if (!i.paid.ready) return `Audits left today: ${free || "none"}. No paid key yet, so drone work waits.`;
   return `Audits this month: ${spent}. ${i.paid.stopped ? `The paid ones are stopped until next month. Left today: ${free || "none"}.` : `Left today: ${[`${i.left_today.paid} paid`, free].filter(Boolean).join(", ")}.`}`;
 }

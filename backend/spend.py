@@ -99,10 +99,17 @@ class Spending:
         """Google refused it, and refused requests aren't billed."""
         self._do("UPDATE audit_spend SET micros = 0, state = 'refused' WHERE id = :id", id=row)
 
+    def estimate(self, micros: int, what: str) -> None:
+        """What was probably spent before it was counted here. It counts like the rest and is shown apart, as an estimate."""
+        self._do("INSERT INTO audit_spend (month, at, submission_id, model, micros, state) VALUES (:m, :at, 'estimate', :w, :c, 'estimate')", m=month(), at=datetime.now(timezone.utc), w=what[:128], c=micros)
+
+    def estimated(self) -> int:
+        return int(self._do("SELECT COALESCE(SUM(micros), 0) FROM audit_spend WHERE month = :m AND state = 'estimate'", m=month())[0])
+
     def summary(self) -> Dict[str, Any]:
         spent = self.spent()
         n = int(self._do("SELECT COUNT(*) FROM audit_spend WHERE month = :m AND state IN ('done', 'unknown')", m=month())[0])
-        return {"month": month(), "since": f"{month()}-01", "spent_usd": round(spent / 1e6, 4), "cap_usd": CAP / 1e6, "stop_usd": STOP / 1e6, "stopped": spent >= STOP, "requests": n}
+        return {"month": month(), "since": f"{month()}-01", "spent_usd": round(spent / 1e6, 4), "estimated_usd": round(self.estimated() / 1e6, 4), "cap_usd": CAP / 1e6, "stop_usd": STOP / 1e6, "stopped": spent >= STOP, "requests": n}
 
 
 
@@ -121,7 +128,7 @@ class RouterSpending(Spending):
 
     def _look(self) -> Dict[str, Any]:
         before = self._before()
-        got = self._tell("/spend", before=before)
+        got = self._tell("/spend", before=before, estimated=self.estimated())
         with _one:
             there = got["spent_micros"] - before
             if not self._do("UPDATE audit_spend SET micros = :c, at = :at WHERE month = :m AND state = 'mirror' RETURNING id", c=there, at=datetime.now(timezone.utc), m=got["month"]) and there:
@@ -132,7 +139,7 @@ class RouterSpending(Spending):
         return int(self._look()["spent_micros"])
 
     def reserve(self, sub_id: str, model: str, worst: int) -> int:
-        row = int(self._tell("/spend/reserve", ref=sub_id, model=model, worst=worst, before=self._before())["row"])
+        row = int(self._tell("/spend/reserve", ref=sub_id, model=model, worst=worst, before=self._before(), estimated=self.estimated())["row"])
         self._look()
         return row
 
@@ -154,7 +161,7 @@ class RouterSpending(Spending):
     def summary(self) -> Dict[str, Any]:
         got = self._look()
         n = int(self._do("SELECT COUNT(*) FROM audit_spend WHERE month = :m AND state IN ('done', 'unknown')", m=month())[0])
-        return {**{k: got[k] for k in ("month", "since", "spent_usd", "cap_usd", "stop_usd", "stopped")}, "requests": got["requests"] + n}
+        return {**{k: got[k] for k in ("month", "since", "spent_usd", "cap_usd", "stop_usd", "stopped")}, "estimated_usd": round(self.estimated() / 1e6, 4), "requests": got["requests"] + n}
 
 
 spending = RouterSpending() if merlin_router.V2 else Spending()

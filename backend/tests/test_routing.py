@@ -104,10 +104,60 @@ class WhichKey(Base):
         self.assertIn("there is no paid Gemini key yet", rec["executive_summary"])
 
     def test_the_words_are_enough_whatever_the_topic_says(self):
-        for topic, words in (("SOFTWARE", "Fluent mesh script"), ("BUSINESS", "Price of the propellers"), ("SOFTWARE", "web page about the bracket"), ("GENERAL", "it carries 2 kg"), ("GENERAL", "notes for the UAV"), ("RESEARCH", "L/D rose")):
+        for topic, words in (("SOFTWARE", "Fluent mesh script"), ("BUSINESS", "Price of the propellers"), ("SOFTWARE", "web page about the bracket"), ("GENERAL", "spare parts for it"), ("GENERAL", "notes for the UAV"), ("RESEARCH", "L/D rose")):
             self.assertEqual(routing.by_code(topic, words), "drone", words)
         for words in ("Drag and drop for the menu", "New hoodie prices", "Hover colour of the button"):
             self.assertEqual(routing.by_code("BUSINESS", words), "", words)
+
+    def test_a_figure_with_a_unit_doesnt_make_it_engineering(self):
+        """The shop, school and everyday life weigh and measure things too. The local model still has to agree."""
+        weight = [{"label": "Weight per hoodie", "value": 350, "unit": "g"}, {"label": "Parcel", "value": 2, "unit": "kg"}, {"label": "Sold", "value": 40, "unit": "units"}]
+        for n, given in enumerate((
+            dict(title="Hoodie restock", summary="40 units sold. The parcel weighs 2 kg and the print is 30 cm wide.", domain="BUSINESS", metrics=weight),
+            dict(title="Biology exam plan", summary="Homework: plant cells, yield of 5 kg per plot, and stress before the exam.", domain="GENERAL", metrics=[{"label": "Study time", "value": 6, "unit": "h"}]),
+            dict(title="Physics homework", summary="A ball rolls at 3 m/s for 12 m.", domain="GENERAL", metrics=[{"label": "Speed", "value": 3, "unit": "m/s"}]),
+            dict(title="Birthday dinner", summary="A recipe for 8: 2 kg of potatoes at 200 °C.", domain="GENERAL", metrics=[{"label": "Potatoes", "value": 2, "unit": "kg"}]),
+            dict(title="Hub page is faster", summary="The dashboard opens sooner.", domain="SOFTWARE", metrics=[{"label": "Opens in", "value": 1.2, "unit": "s"}]),
+        )):
+            self.free.script, self.free.calls = [GOOD_REPLY], []
+            rec = self.audit(self.add(f"s{n}", **given))
+            self.assertEqual((self.free.models, self.paid.models, rec["audit_route"]), (["gemini-helium"], [], "general"), given["title"])
+
+    def test_drone_work_under_a_wrong_topic_never_sees_the_free_key(self):
+        """Also when it talks about the shop or school as well, and the local model calls it harmless."""
+        for n, given in enumerate((
+            dict(title="Shop week 20", summary="12 hoodie orders. The propellers for the quadcopter came too.", domain="BUSINESS"),
+            dict(title="Homework week", summary="Essay done. The wing spar bends 4 mm at the tip.", domain="GENERAL"),
+            dict(title="Website update", summary="New product page. CFD run 7 settled.", domain="SOFTWARE"),
+            dict(title="Newsletter", summary="Sent to 200 people. The bracket needs a bigger fillet.", domain="CREATIVE"),
+            dict(title="Hoodie prices", summary="New prices are in the file.", domain="BUSINESS", files=["bracket_v3.step"]),
+            dict(title="Poster colours", summary="Two versions.", domain="CREATIVE", metrics=[{"label": "Thrust per motor", "value": 9, "unit": "N"}]),
+            dict(title="Hoodie orders", summary="20 orders for the Heron Demo.", domain="BUSINESS"),
+        )):
+            self.paid.script, self.paid.calls = [GOOD_REPLY], []
+            with mock.patch.dict(os.environ, {"MERLIN_DRONE_WORDS": "Heron Demo"}):
+                rec = self.audit(self.add(f"d{n}", **given))
+            self.assertEqual((self.free.calls, self.paid.models, rec["audit_route"]), ([], ["gemini-helium"], "drone"), given["title"])
+
+    def test_unclear_goes_to_the_paid_key(self):
+        for n, given in enumerate((
+            dict(title="It carries 2 kg", summary="Better than last week.", domain="GENERAL"),
+            dict(title="Dashboard shows the numbers", summary="40 km at 2 kg now.", domain="SOFTWARE"),
+            dict(title="API gives the result", summary="It is in the repo.", domain="SOFTWARE", metrics=[{"label": "Level", "value": 52, "unit": "N"}]),
+            dict(title="Orders came in", summary="12 units, sizing is next.", domain="BUSINESS"),
+        )):
+            self.paid.script, self.paid.calls = [GOOD_REPLY], []
+            self.audit(self.add(f"u{n}", **given))
+            self.assertEqual((self.free.calls, len(self.paid.calls)), ([], 1), given["title"])
+
+    def test_money_goes_nowhere_and_the_check_comes_first(self):
+        for n, given in enumerate((dict(title="Hoodie week", summary="Paid from my savings account.", domain="BUSINESS"), dict(title="Wing R9", summary="The motor went on my credit card balance.", domain="ENGINEERING"))):
+            rec = self.audit(self.add(f"m{n}", **given))
+            self.assertEqual((self.free.calls, self.paid.calls, rec["audit_status"], rec["audit_route"]), ([], [], "AUDIT_SKIPPED", "private"), given["title"])
+        for key, api, given in (("free", self.free, SHOP), ("paid", self.paid, DRONE)):  # what the check stops isn't sent, on neither key
+            with mock.patch.object(merlin_router, "dlp", mock.AsyncMock(return_value={"ok": False, "kinds": ["secret"], "reasons": ["It holds a key"]})) as check:
+                rec = self.audit(self.add(f"k{key}", **given))
+            self.assertEqual((api.calls, rec["audit_status"], check.await_count > 0), ([], "AUDIT_DEFERRED", True), key)
 
     def test_in_doubt_it_is_drone_work(self):
         for said in ('{"kinds": ["SHOP", "MACHINE"], "own_money": "no"}', '{"kinds": [], "own_money": "no"}', '{"kinds": ["CAR"], "own_money": "no"}', '{"own_money": "no"}', "hm", Exception("no ollama")):
@@ -214,6 +264,19 @@ class Money(Base):
             spend.spending.reserve("z", "gemini-helium", 511_000)
         self.fill(510_000)
         self.assertEqual(self.spent(), spend.CAP)
+
+    def test_an_estimate_counts_once_and_is_shown_as_one(self):
+        """What was spent before anything was counted. It isn't a request, and the line that is kept for the old routing doesn't count it again."""
+        spend.spending.estimate(80_000, "calls before the count began")
+        self.fill(20_000)
+        for _ in range(2):
+            s = spend.spending.summary()
+            self.assertEqual((s["spent_usd"], s["estimated_usd"], s["requests"]), (0.1, 0.08, 1))
+        kept = spend.RouterSpending(spend.spending._engine)
+        for _ in range(2):
+            s = kept.summary()
+            self.assertEqual((s["spent_usd"], s["estimated_usd"]), (0.1, 0.08))
+        self.assertEqual(self.router.asked[-1][1]["estimated"], 80_000)
 
     def test_a_new_month_starts_at_nothing(self):
         self.fill(4_600_000)
