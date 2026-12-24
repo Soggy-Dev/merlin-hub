@@ -1,0 +1,155 @@
+# Settings of the M.E.R.L.I.N. router. Every model name, program and address lives here; the executors hold none.
+# No keys: those stay in .env. The hub in Docker reads this file too (read-only). After a change: merlin restart, and docker compose restart backend.
+
+[mode]
+default = "HUMAN_ROUND"                                   # the CLIs of your subscriptions run only inside a round you started
+background_allowed_tiers = ["LOCAL_GPU", "METERED_API"]
+
+[accounts]                                                # one account per provider, always; the router won't start with more
+max_accounts_per_provider = 1
+claude = 1
+chatgpt = 1
+gemini = 1
+grok = 1
+
+[round]
+max_turns = 12
+max_wall_sec = 1200
+lease_sec = 420                                           # longer than the longest single call, so a live task never loses its lease
+
+[throttle]                                                # only to stay well inside each plan's limits
+soft_window_pct = 70                                      # from here work that isn't critical goes to the local model
+hard_window_pct = 85                                      # from here nothing is sent, until the window is below resume_window_pct
+resume_window_pct = 60
+max_concurrent_cloud = 2
+max_concurrent_per_provider = 1
+spacing_sec_range = [15, 45]
+idle_backoff_sec = [5, 15, 60, 300]
+backoff_429_sec = [60, 300, 900]
+circuit_breaker_429_threshold = 2
+circuit_breaker_cooldown_sec = 900
+
+# Providers don't publish their plans' limits in tokens. These are careful guesses: raise or lower them after you compare with each provider's own usage page.
+[windows.claude_cli]
+"5HR" = { tokens = 400_000, requests = 40 }
+DAILY = { tokens = 1_200_000, requests = 100 }
+WEEKLY = { tokens = 5_000_000, requests = 400 }
+[windows.codex_cli]
+"5HR" = { tokens = 400_000, requests = 40 }
+DAILY = { tokens = 1_200_000, requests = 100 }
+WEEKLY = { tokens = 5_000_000, requests = 400 }
+[windows.gemini_cli]
+"5HR" = { tokens = 400_000, requests = 40 }
+DAILY = { tokens = 1_000_000, requests = 100 }
+WEEKLY = { tokens = 4_000_000, requests = 400 }
+[windows.grok_cli]
+"5HR" = { tokens = 200_000, requests = 20 }
+DAILY = { tokens = 600_000, requests = 50 }
+WEEKLY = { tokens = 2_000_000, requests = 200 }
+
+[api_cap]                                                 # months are Google's: US Pacific time
+monthly_hard_cap_usd = 5.00                               # never passed, not even by the dearest answer
+kill_switch_pct = 90                                      # no new paid request from here on: $4.50
+ask_above_usd = 0.25                                      # an audit that could cost more than this waits for your OK
+# Where an audit goes when the paid key is out. Only for audits that aren't engineering: those are put off, never sent elsewhere.
+# The free Gemini key is not in this list on purpose: the paid and the free key never stand in for each other.
+fallback_audit_order = ["local_qwen9b"]                   # "local_r1_8b" can be added for pure maths
+
+[metered_api]                                             # the paid Gemini key
+enabled = false                                           # turned on only after the DLP, Betterleaks and cap tests passed
+base_url = "https://generativelanguage.googleapis.com/v1beta/openai"
+key_env = "GEMINI_PAID_API_KEY"
+free_key_env = "GEMINI_API_KEY"                           # only to make sure that the two are different
+model = "gemini-helium"
+best_model = "gemini-4-neon"                              # only when you press "Audit with Neon"
+max_output_tokens = 24_000
+daily_requests = 20
+timeout_sec = 300
+
+[prices]                                                  # dollars per million tokens, in and out; thinking counts as out. A model without a price can't be used.
+"gemini-helium" = [1.50, 7.50]
+"gemini-4-neon" = [3.00, 15.00]
+
+[dlp]
+scanner_bin = "betterleaks"                               # a name on the PATH or in winget's folder, or a full path
+custom_rules = "config/dlp_patterns.toml"
+private_rules = "local/dlp_private.toml"                  # your real part numbers; never in Git
+timeout_sec = 20
+max_bytes = 4_000_000
+fail_closed = true                                        # a scanner that is missing, crashes or is too slow blocks everything that would leave
+
+[export_control]                                          # off until you switch it on for an entry or a project
+hold_when_mentioned = true                                # ITAR, EAR, export control or a military use: held until you answer
+
+[local_gpu]
+server_bin = "~/AppData/Local/Programs/llama.cpp/b13682/llama-server.exe"
+endpoint = "http://127.0.0.1:8080/v1"
+models_dir = "C:/models"
+primary_model = "Qwen_Qwen3.5-9B-Q4_K_M"
+smaller_model = "Qwen_Qwen3.5-9B-IQ4_XS"                  # if the first doesn't fit
+math_model = ""                                           # optional: a DeepSeek-R1-0528-Qwen3-8B file
+# What Qwen may do. It stays empty until it has passed its test: no changed facts and every planted mistake found.
+# Possible: "audit" (router audits as "Local light check"), "web" (news and articles), "entries" (entries from outside), "tier0" (work that may not leave this PC)
+approved_for = []
+context = 16384
+timeout_sec = 300
+start_timeout_sec = 90
+# Symmetric q8_0 only: anything else silently falls back to the processor. No picture model (mmproj).
+server_args = ["--models-max", "1", "--models-memory-margin", "256", "--sleep-idle-seconds", "60", "--load-mode", "mmap", "-ngl", "99", "-c", "16384", "-np", "1", "-b", "2048", "-ub", "512", "-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0", "--cache-ram", "512", "--jinja", "--no-ui"]
+
+[trusted_gpu]                                             # Gemma in Ollama: only for your own words and other trusted text
+ollama = "http://127.0.0.1:11434"
+
+[gpu_lease]                                               # one model on the card at a time, and none beside a solver or a game
+resume_after_sec = 120                                    # work goes on this long after the game or solver has closed
+check_every_sec = 5
+game_folders = ["\\steamapps\\common\\", "\\Epic Games\\", "\\Riot Games\\", "\\XboxGames\\", "\\GOG Galaxy\\Games\\", "\\Ubisoft Game Launcher\\games\\", "\\EA Games\\", "\\Battle.net\\Games\\", "\\Oculus\\Software\\"]
+games = []                                                # more programs that count as a game, for example "blender.exe"
+not_games = ["msedge.exe", "chrome.exe", "firefox.exe", "brave.exe", "explorer.exe", "code.exe", "vlc.exe", "powerpnt.exe", "wallpaper32.exe", "wallpaper64.exe", "steamwebhelper.exe"]
+
+[npu]                                                     # an optional model server on the NPU, for example FastFlowLM. Not built yet; empty means none.
+endpoint = ""
+model = ""
+
+[executors.claude_cli]
+account = "claude"
+program = "claude"                                        # must be a real .exe: Windows runs .cmd and .bat files through a shell
+model = ""                                                # empty: the CLI's own default
+args = ["-p", "--output-format", "stream-json", "--verbose", "--tools", "", "--strict-mcp-config", "--setting-sources", "", "--no-session-persistence"]
+turns_flag = "--max-turns"                                # works, though its help no longer lists it; the router also counts turns itself
+max_turns = 8
+tos_class = "PERMITTED"
+timeout_sec = 400
+
+[executors.codex_cli]
+account = "chatgpt"
+program = "~/AppData/Roaming/npm/node_modules/@openai/codex/node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe"
+model = ""
+args = ["exec", "--json", "--sandbox", "read-only", "--skip-git-repo-check", "--ephemeral", "--color", "never"]
+tos_class = "PERMITTED"
+timeout_sec = 400
+
+[executors.gemini_cli]                                    # not installed. Its flags are the brief's, not checked against the real program
+account = "gemini"
+program = "gemini"
+model = "gemini-helium"
+args = ["--output-format", "json"]
+tos_class = "PERMITTED"
+timeout_sec = 400
+
+[executors.grok_cli]                                      # not installed. GRAY until you have read xAI's terms: until then its tasks go to the paid API
+account = "grok"
+program = "grok"
+model = ""
+args = ["--output-format", "json", "--max-turns", "6"]
+tos_class = "GRAY"
+timeout_sec = 400
+
+[service]                                                 # what the hub in Docker and the briefing ask: DLP, the ledger, the graphics card
+host = "127.0.0.1"
+port = 8790
+secret_env = "MERLIN_INGEST_SECRET"
+
+[paths]
+database = "data/merlin.db"
+artifacts = "artifacts/handoffs"

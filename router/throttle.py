@@ -1,0 +1,113 @@
+"""Keeps each provider well inside its plan: rolling windows, one call at a time, a pause between calls, and a rest after a refusal."""
+import random
+from datetime import datetime, timedelta
+from typing import Any, Dict, Optional
+
+from . import db
+
+LENGTH = {"5HR": timedelta(hours=5), "DAILY": timedelta(days=1), "WEEKLY": timedelta(days=7)}
+OPEN, SOFT, HARD, RESTING, PACING, FULL = "open", "soft", "hard", "resting", "pacing", "full"
+
+
+class Throttle:
+    def __init__(self, cfg: Dict[str, Any], base: db.Database, clock=db.now, dice=random.uniform):
+        self.cfg, self.db, self.clock, self.dice = cfg, base, clock, dice
+
+    def _refresh(self, c, provider: str) -> None:
+        """Works the windows out again from what was really sent, and from what the provider said about itself."""
+        now, t = self.clock(), self.cfg["throttle"]
+        for kind, limit in self.cfg["windows"].get(provider, {}).items():
+            since = db.stamp(now - LENGTH[kind])
+            n, tokens, first = c.execute("SELECT COUNT(*), COALESCE(SUM(tokens), 0), MIN(at) FROM usage_events WHERE provider = ? AND at > ?", (provider, since)).fetchone()
+            c.execute("INSERT OR IGNORE INTO quota_windows (provider, window_type, window_start) VALUES (?,?,?)", (provider, kind, db.stamp(now)))
+            row = c.execute("SELECT * FROM quota_windows WHERE provider = ? AND window_type = ?", (provider, kind)).fetchone()
+            pct = 100 * max(tokens / limit["tokens"], n / limit["requests"])
+            told = row["told_pct"] if row["told_until"] and db.when(row["told_until"]) > now else None
+            pct = told if told is not None else pct
+            halted = 1 if pct >= t["hard_window_pct"] else 0 if pct < t["resume_window_pct"] else row["halted"]
+            c.execute("UPDATE quota_windows SET window_start = ?, est_tokens = ?, req_count = ?, est_pct = ?, halted = ? WHERE provider = ? AND window_type = ?", (first or db.stamp(now), tokens, n, round(pct, 2), halted, provider, kind))
+
+    def look(self, provider: str, c=None) -> tuple[str, Optional[datetime]]:
+        """(state, when to look again). open: go. soft: only what is critical. The others: nothing now."""
+        if c is None:
+            with self.db.change() as c:
+                return self.look(provider, c)
+        now, t = self.clock(), self.cfg["throttle"]
+        self._refresh(c, provider)
+        rows = c.execute("SELECT * FROM quota_windows WHERE provider = ?", (provider,)).fetchall()
+        rest = max((db.when(r["cooldown_until"]) for r in rows if r["cooldown_until"]), default=None)
+        if rest and rest > now:
+            return RESTING, rest
+        if any(r["halted"] for r in rows):
+            return HARD, now + timedelta(minutes=15)
+        clouds = list(self.cfg["executors"])
+        busy = [r["executed_by"] for r in c.execute("SELECT executed_by FROM tasks WHERE status = 'RUNNING' AND lease_until > ?", (db.stamp(now),)) if r["executed_by"] in clouds]
+        if busy.count(provider) >= t["max_concurrent_per_provider"] or len(busy) >= t["max_concurrent_cloud"]:
+            return FULL, now + timedelta(seconds=5)
+        last = c.execute("SELECT MAX(at) FROM usage_events WHERE provider = ?", (provider,)).fetchone()[0]
+        if last and db.when(last) + timedelta(seconds=t["spacing_sec_range"][0]) > now:
+            return PACING, max(db.when(last) + timedelta(seconds=self.dice(*t["spacing_sec_range"])), now + timedelta(seconds=1))
+        return (SOFT if any(r["est_pct"] >= t["soft_window_pct"] for r in rows) else OPEN), None
+
+    def used(self, provider: str, tokens: int, told: Optional[Dict[str, tuple[float, datetime]]] = None) -> None:
+        """A call that was answered. `told`: how full the provider says its windows are, and until when that holds."""
+        with self.db.change() as c:
+            c.execute("INSERT INTO usage_events VALUES (?,?,?)", (provider, db.stamp(self.clock()), tokens))
+            c.execute("DELETE FROM usage_events WHERE at < ?", (db.stamp(self.clock() - timedelta(days=8)),))
+            self._refresh(c, provider)
+            c.execute("UPDATE quota_windows SET consec_429 = 0, cooldown_until = NULL WHERE provider = ?", (provider,))
+            for kind, (pct, until) in (told or {}).items():
+                c.execute("UPDATE quota_windows SET told_pct = ?, told_until = ? WHERE provider = ? AND window_type = ?", (pct, db.stamp(until), provider, kind))
+            self._refresh(c, provider)
+
+    def refused(self, provider: str, until: Optional[datetime] = None) -> datetime:
+        """A 429, or a plan that says it is used up. Once: a short rest. Twice in a row: the breaker opens for 15 minutes. Longer when the provider names a time itself."""
+        t = self.cfg["throttle"]
+        with self.db.change() as c:
+            self._refresh(c, provider)
+            c.execute("INSERT INTO usage_events VALUES (?,?,0)", (provider, db.stamp(self.clock())))
+            n = (c.execute("SELECT MAX(consec_429) FROM quota_windows WHERE provider = ?", (provider,)).fetchone()[0] or 0) + 1
+            seconds = t["backoff_429_sec"][min(n, len(t["backoff_429_sec"])) - 1]
+            if n >= t["circuit_breaker_429_threshold"]:
+                seconds = max(seconds, t["circuit_breaker_cooldown_sec"])
+            rest = max(self.clock() + timedelta(seconds=seconds), until or self.clock())
+            c.execute("UPDATE quota_windows SET consec_429 = ?, cooldown_until = ?, failed_count = failed_count + 1 WHERE provider = ?", (n, db.stamp(rest), provider))
+            db.write_event(c, "BREAKER_OPEN" if n >= t["circuit_breaker_429_threshold"] else "BACKOFF_429", None, {"provider": provider, "in_a_row": n, "until": db.stamp(rest)})
+        return rest
+
+    def overview(self) -> list[Dict[str, Any]]:
+        with self.db.change() as c:
+            for p in self.cfg["windows"]:
+                self._refresh(c, p)
+            return [dict(r) for r in c.execute("SELECT * FROM quota_windows WHERE window_type != 'DAILY' OR provider NOT LIKE 'gemini:%' ORDER BY provider, window_type")]
+
+
+class DailyCounts:
+    """How many requests each Gemini model got per Google day, for the hub's caps. Kept in quota_windows as provider "gemini:<model>"."""
+
+    def __init__(self, cfg: Dict[str, Any], base: db.Database):
+        self.cfg, self.db = cfg, base
+
+    def _row(self, c, day: str, model: str):
+        name = f"gemini:{model}"
+        c.execute("INSERT OR IGNORE INTO quota_windows (provider, window_type, window_start) VALUES (?, 'DAILY', ?)", (name, day))
+        c.execute("UPDATE quota_windows SET window_start = ?, req_count = 0, failed_count = 0 WHERE provider = ? AND window_type = 'DAILY' AND window_start < ?", (day, name, day))
+        return c.execute("SELECT req_count, failed_count, window_start FROM quota_windows WHERE provider = ? AND window_type = 'DAILY'", (name,)).fetchone()
+
+    def take(self, day: str, model: str, cap: Optional[int], at_least: int = 0) -> bool:
+        """Counts one request before it is sent. False, and nothing counted, once the cap is reached. `at_least`: what the hub's older table already counted today."""
+        with self.db.change() as c:
+            had = max(self._row(c, day, model)["req_count"], at_least)
+            if cap is not None and had >= cap:
+                return False
+            c.execute("UPDATE quota_windows SET req_count = ? WHERE provider = ? AND window_type = 'DAILY'", (had + 1, f"gemini:{model}"))
+            return True
+
+    def failed(self, day: str, model: str) -> None:
+        with self.db.change() as c:
+            self._row(c, day, model)
+            c.execute("UPDATE quota_windows SET failed_count = failed_count + 1 WHERE provider = ? AND window_type = 'DAILY'", (f"gemini:{model}",))
+
+    def on(self, day: str) -> Dict[str, list[int]]:
+        with self.db.open() as c:
+            return {r["provider"][7:]: [r["req_count"], r["failed_count"]] for r in c.execute("SELECT * FROM quota_windows WHERE provider LIKE 'gemini:%' AND window_type = 'DAILY' AND window_start = ?", (day,))}

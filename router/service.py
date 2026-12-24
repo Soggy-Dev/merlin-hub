@@ -1,0 +1,140 @@
+"""What the rest of M.E.R.L.I.N. asks the router: may this leave, what has been spent, is the graphics card free.
+
+The hub runs in Docker and can't open the router's database itself. Only this computer can reach this service, it wants the hub's
+own secret, and it answers no web page.
+"""
+import hmac
+import json
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any, Callable, Dict, Optional
+
+from . import config, db, dlp_gate, gpu, spend, throttle
+
+NAMES = {"127.0.0.1", "localhost", "host.docker.internal"}
+MOST = 8_000_000
+
+
+class Service:
+    def __init__(self, cfg: Dict[str, Any], base: Optional[db.Database] = None, gate: Optional[dlp_gate.Gate] = None, lease: Optional[gpu.Lease] = None):
+        self.cfg, self.db = cfg, base or db.Database(config.path(cfg["paths"]["database"]))
+        self.gate, self.lease = gate or dlp_gate.Gate(cfg), lease or gpu.Lease(cfg, self.db)
+        self.ledger, self.counts = spend.Ledger(cfg, self.db), throttle.DailyCounts(cfg, self.db)
+        self.ways: Dict[str, Callable[[Dict[str, Any]], Any]] = {
+            "/health": self.health, "/dlp": self.dlp, "/spend": self.spend, "/spend/reserve": self.reserve,
+            "/spend/settle": lambda b: {"micros": self.ledger.settle(int(b["row"]), str(b["model"]), int(b["tokens_in"]), int(b["tokens_out"]), int(b.get("total") or 0))},
+            "/spend/keep": lambda b: {"micros": self.ledger.keep(int(b["row"]))}, "/spend/release": lambda b: {"micros": self.ledger.release(int(b["row"]))},
+            "/calls/take": lambda b: {"ok": self.counts.take(str(b["day"]), str(b["model"]), b.get("cap"), int(b.get("at_least") or 0))},
+            "/calls/failed": lambda b: self.counts.failed(str(b["day"]), str(b["model"])) or {"ok": True}, "/calls/on": lambda b: self.counts.on(str(b["day"])),
+            "/gpu": lambda b: self.lease.state(), "/gpu/switch": self.switch, "/gpu/gemma": lambda b: {"why": self.lease.for_gemma()},
+        }
+
+    def health(self, _: Dict[str, Any]) -> Dict[str, Any]:
+        return {"ok": True, "paid": not config.paid_key(self.cfg)[1], "paid_problem": config.paid_key(self.cfg)[1], "approved_for": self.cfg["local_gpu"]["approved_for"]}
+
+    def dlp(self, b: Dict[str, Any]) -> Dict[str, Any]:
+        to = str(b["destination"])
+        if to not in (dlp_gate.PAID, dlp_gate.FREE):
+            raise ValueError("unknown destination")
+        v = self.gate.check(str(b["text"]), to, True, bool(b.get("engineering")), bool(b.get("cleared")), bool(b.get("public")))
+        if not v.ok:
+            self.db.event("DLP_BLOCKED", str(b.get("ref") or "")[:60] or None, to=to, kinds=v.kinds)
+        return {"ok": v.ok, "reasons": v.reasons, "kinds": v.kinds}
+
+    def spend(self, b: Dict[str, Any]) -> Dict[str, Any]:
+        self.ledger.before(int(b.get("before") or 0))
+        return self.ledger.summary()
+
+    def reserve(self, b: Dict[str, Any]) -> Dict[str, Any]:
+        """The hub sends what the request can cost by its own count; the dearer of that and nothing at all is never enough on its own, so it must be above zero."""
+        self.ledger.before(int(b.get("before") or 0))
+        if why := config.paid_key(self.cfg)[1]:
+            raise spend.Stopped(why)
+        return {"row": self.ledger.reserve(str(b["ref"])[:60], str(b["model"]), int(b["worst"]))}
+
+    def switch(self, b: Dict[str, Any]) -> Dict[str, Any]:
+        if b.get("to") not in ("paused", "auto"):
+            raise ValueError("to must be paused or auto")
+        return self.lease.switch(b["to"])
+
+    def watch(self) -> None:
+        """Looks every few seconds whether a game or a solver has the card."""
+        while True:
+            try:
+                self.lease.tick()
+            except Exception as exc:  # the next look may work again
+                print(f"[router] could not look at the graphics card: {type(exc).__name__}: {exc}", flush=True)
+            time.sleep(self.cfg["gpu_lease"]["check_every_sec"])
+
+
+def handler(service: Service, secret: str):
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+        timeout = 30
+
+        def _say(self, code: int, body: Any) -> None:
+            data = json.dumps(body, ensure_ascii=False).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            if code >= 400:
+                self.send_header("Connection", "close")
+                self.close_connection = True
+            self.end_headers()
+            self.wfile.write(data)
+
+        def _answer(self, body: bool) -> None:
+            if self.headers.get("Origin") or self.headers.get("Sec-Fetch-Site") or (self.headers.get("Host") or "").rsplit(":", 1)[0] not in NAMES:
+                return self._say(403, {"detail": "not for web pages"})
+            if not secret or not hmac.compare_digest((self.headers.get("X-Merlin-Secret") or "").encode(), secret.encode()):
+                return self._say(401, {"detail": "wrong or missing secret"})
+            way = service.ways.get(self.path)
+            if not way:
+                return self._say(404, {"detail": "no such thing"})
+            try:
+                size = int(self.headers.get("Content-Length") or 0) if body else 0
+                if not 0 <= size <= MOST:
+                    return self._say(413, {"detail": "too large"})
+                said = json.loads(self.rfile.read(size) or b"{}") if size else {}
+                self._say(200, way(said if isinstance(said, dict) else {}))
+            except spend.Stopped as exc:
+                self._say(409, {"detail": str(exc)})
+            except (KeyError, TypeError, ValueError) as exc:
+                self._say(400, {"detail": f"{type(exc).__name__}: {exc}"[:200]})
+            except Exception as exc:
+                print(f"[router] {self.path}: {type(exc).__name__}", flush=True)
+                self._say(500, {"detail": type(exc).__name__})
+
+        def do_GET(self) -> None:
+            self._answer(False)
+
+        def do_POST(self) -> None:
+            self._answer(True)
+
+        def log_message(self, *_: Any) -> None:
+            pass  # what is asked here may hold private text, so nothing is logged
+
+    return Handler
+
+
+def server(service: Service, secret: str, port: Optional[int] = None) -> ThreadingHTTPServer:
+    s = service.cfg["service"]
+    ThreadingHTTPServer.allow_reuse_address = False
+    return ThreadingHTTPServer((s["host"], s["port"] if port is None else port), handler(service, secret))
+
+
+def main() -> None:
+    cfg = config.load()
+    secret = config.secret(cfg["service"]["secret_env"])
+    if not secret:
+        raise SystemExit("[router] MERLIN_INGEST_SECRET is missing in .env")
+    service = Service(cfg)
+    http = server(service, secret)
+    threading.Thread(target=service.watch, daemon=True).start()
+    print(f"[router] listening on {cfg['service']['host']}:{cfg['service']['port']}", flush=True)
+    http.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,37 @@
+# Extra rules for Betterleaks, on top of its own list of secrets. This file is public: real part numbers belong in local/dlp_private.toml,
+# in the same form ([[rules]] with id, regex and tags = ["cad"]). Rules without the tag "cad" block every cloud model, on any key.
+# Rules with the tag "cad" block them all, except the paid Gemini key when it audits engineering work.
+title = "M.E.R.L.I.N. DLP rules"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "merlin-cad-part-number"
+description = "A part number of the made-up kind AMS-XX-12345-A"
+regex = '''\bAMS-[A-Z]{2,4}-\d{4,6}(?:-[A-Z0-9]{1,3})?\b'''
+tags = ["cad"]
+
+[[rules]]
+id = "merlin-step-file"
+description = "The inside of a STEP file"
+regex = '''ISO-10303-21;'''
+tags = ["cad"]
+
+[[rules]]
+id = "merlin-iges-file"
+description = "The inside of an IGES file"
+regex = '''(?m)^.{72}[SGDPT]\s{0,6}\d{1,7}\s*$'''
+tags = ["cad"]
+
+[[rules]]
+id = "merlin-stl-file"
+description = "The inside of an STL file"
+regex = '''(?m)^\s*facet normal\s+-?\d'''
+tags = ["cad"]
+
+[[rules]]
+id = "merlin-usml-marking"
+description = "An export-control marking on a drawing or document"
+regex = '''(?i)\b(?:USML category|ECCN[: ]+[0-9][A-E][0-9]{3}|22 CFR 12[0-9]|15 CFR 7[3-7][0-9]|distribution statement [B-F])\b'''
+tags = ["export"]

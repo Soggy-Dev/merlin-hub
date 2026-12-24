@@ -75,6 +75,21 @@ handoffs/*
 *.cas.h5
 *.dat.h5
 
+# The router: its database, what it worked on, models, and its test environment. The rules for the agents are private.
+data/*
+!data/.gitkeep
+artifacts/*
+!artifacts/handoffs/
+artifacts/handoffs/*
+!artifacts/handoffs/.gitkeep
+*.db-wal
+*.db-shm
+*.gguf
+.pytest_cache/
+/AGENTS.md
+/CLAUDE.md
+/GEMINI.md
+
 # Python
 __pycache__/
 *.py[cod]
