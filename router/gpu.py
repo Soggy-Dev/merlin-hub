@@ -8,6 +8,7 @@ import ctypes
 import json
 import os
 import re
+import socket
 import subprocess
 import sys
 import urllib.error
@@ -15,6 +16,7 @@ import urllib.request
 from ctypes import wintypes
 from datetime import datetime, timedelta
 from typing import Any, Callable, Dict, List, Optional, Tuple
+from urllib.parse import urlsplit
 
 from briefing import machine
 
@@ -168,6 +170,11 @@ class Lease:
 
     # --- the two kinds of models
     def unload_qwen(self) -> None:
+        at = urlsplit(self.root)
+        try:  # Windows takes two seconds to say that nothing listens on a port, and this is asked before each of Gemma's answers
+            socket.create_connection((at.hostname, at.port or 80), 0.1).close()
+        except OSError:
+            return
         try:
             for m in _get(f"{self.root}/models").get("data", []):
                 if (m.get("status") or {}).get("value") not in ("unloaded", None):

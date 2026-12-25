@@ -18,6 +18,7 @@ class Grok(Cli):
             return Result(False)
         u, text = end.get("usage") or {}, str(end.get("result") or end.get("text") or "")
         good = done.returncode == 0 and end["type"] == "result" and not end.get("is_error") and (end.get("stop_reason") or end.get("stopReason") or "end_turn") == "end_turn" and bool(text.strip())
+        seen = links(" ".join(json.dumps(b, ensure_ascii=False).replace("\\", " ") for r in rows if r.get("type") in ("user", "assistant") for b in (r.get("message") or {}).get("content") or [] if isinstance(b, dict) and b.get("type") not in ("text", "thinking")))
         return Result(good, text if good else "", int(u.get("input_tokens") or 0) + int(u.get("cache_read_input_tokens") or 0), int(u.get("output_tokens") or 0), int(end.get("num_turns") or 1),
                       model=", ".join(end.get("modelUsage") or {}) or next((str(r["model"]) for r in rows if r.get("type") == "system" and r.get("model")), ""),
-                      seen=links(" ".join(json.dumps(b, ensure_ascii=False).replace("\\", " ") for r in rows if r.get("type") in ("user", "assistant") for b in (r.get("message") or {}).get("content") or [] if isinstance(b, dict) and b.get("type") not in ("text", "thinking"))), problem="" if good else str(end.get("message") or end.get("error") or end.get("stopReason") or ""))
+                      seen=seen, searched=bool(seen), problem="" if good else str(end.get("message") or end.get("error") or end.get("stopReason") or ""))

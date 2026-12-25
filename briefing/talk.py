@@ -9,11 +9,12 @@ from datetime import date, datetime, timedelta
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo
 
-from . import article, machine, manner, spoken, stocks, sums, write
+from . import article, general, machine, manner, names, spoken, stocks, sums, write
 from . import brain as brains
 from .sources import link
 
 KEEP = 600  # seconds of the conversation that are remembered
+NAMED = {"gemini": "Gemini", "grok": "Grok"}
 LATER = 60  # articles on the reading list, at most
 DAY = 86_400
 WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
@@ -90,6 +91,8 @@ class Talk:
         self.turns: List[Dict[str, Any]] = []
         self.later: Dict[str, Tuple[float, Callable[[], Dict[str, Any]]]] = {}
         self.lock = threading.RLock()
+        self.said_so = threading.local()  # whether "one moment" was said already for the question this thread works on
+        self.heard = ""  # the question as it was heard, with its capitals
 
     # ---------------------------------------------------------------- memory
 
@@ -126,6 +129,7 @@ class Talk:
         text = " ".join(str(b.get("text") or "").split())[:600]
         screen = {k: str(v)[:600] for k, v in (b.get("screen") or {}).items() if k in ("entry", "board", "article", "vault", "piece", "symbol", "list") and isinstance(v, (str, bool)) and v} if isinstance(b.get("screen"), dict) else {}
         t, called = tidy(text)
+        self.heard = text
         self.who = called or ("banker" if screen.get("vault") else "merlin")
         if machine.locked():
             self.forget()
@@ -142,21 +146,28 @@ class Talk:
         with self.lock:
             if self.turns and a.get("said"):
                 self.turns[-1]["said"] = a["said"]
-        return {"heard": heard, "who": who, "name": manner.WHO[who], "said": "", "sources": [], "do": {}, "later": "", **a}
+        return {"heard": heard, "who": who, "name": manner.WHO[who], "said": "", "sources": [], "do": {}, "later": "", "by": "", **a}
 
     def say(self, key: str, **values: Any) -> str:
         return manner.say(self.who, key, **values)
 
     def soon(self, line: str, job: Callable[[], Dict[str, Any]], first: bool = False) -> Dict[str, Any]:
         """Something to say now, and a ticket for the rest: silence longer than three seconds feels like nothing happened. `first`: the line is said to the end before the rest is asked for."""
-        token, who = chance.token_urlsafe(9), self.who
+        token, who, heard = chance.token_urlsafe(9), self.who, self.heard
 
         def run():
-            self.who = who
-            return {"who": who, **job()}
+            self.who, self.heard, self.said_so.yes = who, heard, True
+            try:
+                return {"who": who, **job()}
+            finally:
+                self.said_so.yes = False
         with self.lock:
             self.later[token] = (time.time(), run)
         return {"said": line, "later": token, "first": first}
+
+    def moment(self, job: Callable[[], Dict[str, Any]]) -> Dict[str, Any]:
+        """"One moment, Sir", and then the job. Once: a job that turns out to need another one goes straight on."""
+        return job() if getattr(self.said_so, "yes", False) else self.soon(self.say("thinking"), job)
 
     # ---------------------------------------------------------------- what was meant
 
@@ -174,9 +185,11 @@ class Talk:
             if not t or not self.meant(t, screen)[0] or re.search(r"\b(?:you|your|latest|last|newest)\b", t):
                 return self.do_theirs(m[1])
         act, extra = self.meant(t, screen)
+        if a := self.about_world(t, text, screen, act):
+            return a
         if act:
             return getattr(self, f"do_{act}")(t, screen, **extra)
-        return self.soon(self.say("thinking"), lambda: self.sorted(t, text, screen))
+        return self.at_once(lambda: self.sorted(t, text, screen))
 
     def for_grok(self, t: str, text: str, screen: Dict[str, str]) -> str:
         """The question Grok should look up: only after "ask Grok", or when it was called by its name. The router still checks it, and the hall sends it; nothing goes out from here."""
@@ -292,18 +305,107 @@ class Talk:
 
     def sorted(self, t: str, text: str, screen: Dict[str, str]) -> Dict[str, Any]:
         """The model puts what code didn't know into the same list. It has no say beyond that."""
-        kinds = {"needs": "what is waiting for them or needs a decision", "calendar": "their appointments", "weather": "the weather", "stocks": "how their stocks or the market did", "spending": "their spending or income", "news": "the news in general", "expand": "wants an article explained", "vault": "wants the vault opened", "question": "any other question, or a request for something else"}
-        if self.brain is not None and brains.here(self.brain):
+        kinds = {"needs": "what is waiting for them or needs a decision", "calendar": "their own appointments", "weather": "the weather where they are", "stocks": "how their own stocks or the market did", "spending": "their own spending or income", "news": "the news in general", "expand": "wants a news article explained", "vault": "wants the vault opened", "own": "about something of their own: an entry, a design, a project, a report", "world": "general knowledge, films, people, history, science, how something works, advice or a chat"}
+        brain, kind = brains.quick(self.cfg, self.brain), ""
+        if self.brain is not None and brains.here(self.brain) and general.warm(brain):
             try:
-                said = brains.quick(self.cfg, self.brain).ask("Sort what the owner said into one kind. Reply with JSON only: {\"kind\": \"...\"}. The kinds: " + "; ".join(f"{k}: {v}" for k, v in kinds.items()) + ".", brains.notes(text), most=20, as_json=True, stay=brains.STAY)
+                said = brain.ask("Sort what the owner said into one kind. Reply with JSON only: {\"kind\": \"...\"}. The kinds: " + "; ".join(f"{k}: {v}" for k, v in kinds.items()) + ".", brains.notes(text), most=20, as_json=True, stay=brains.STAY)
                 kind = str(json.loads(re.search(r"\{.*?\}", said, re.S).group()).get("kind"))
                 if kind == "vault":
                     return self.do_open_board(t, screen, board="vault")
-                if kind in kinds and kind != "question":
+                if kind in kinds and kind not in ("own", "world"):
                     return getattr(self, f"do_{kind}")(t, screen)
             except (brains.Unavailable, AttributeError, ValueError):
                 pass
-        return self.do_question(t, screen, text)
+        mine = general.own(t, self.own_names())
+        found = self.do_question(t, screen, text) if mine or kind != "world" or self.store.find(text, 3, ("merlin", "deadlines", "events")) else None
+        return found or ({"said": self.say("unknown")} if mine else self.general(text))
+
+    # ---------------------------------------------------------------- general questions, see general.py
+
+    def own_names(self) -> List[str]:
+        """The unusual words in the titles of the owner's entries."""
+        return [w for e in self.store.items("merlin", most=200) for w in names.unusual(e["title"]) if len(w) > 3] if names.zipf_frequency else []
+
+    def at_once(self, job: Callable[[], Dict[str, Any]]) -> Dict[str, Any]:
+        """With the model loaded the answer comes before "one moment" would be over. Without it he says so first, and it is fetched for the next time."""
+        brain = brains.quick(self.cfg, self.brain)
+        return job() if general.warm(brain) else self.moment(job)
+
+    def wake(self) -> None:
+        """The hall was opened: the model is loaded before it is needed."""
+        brain = brains.smart(self.cfg, self.brain)
+        if isinstance(brain, brains.Gemma) and not machine.locked():
+            brain.wake()
+
+    def before(self) -> List[Tuple[str, str]]:
+        """The last general questions and answers. Nothing of the owner's own is among them."""
+        return [(x["q"], x["answer"]) for x in self.recent() if x["act"] == "general" and x.get("answer")][-3:]
+
+    def about_world(self, t: str, text: str, screen: Dict[str, str], act: str) -> Optional[Dict[str, Any]]:
+        """The answer when this is surely a general question, or goes on with one. Else nothing."""
+        last = self.turns[-1] if self.turns and self.turns[-1]["act"] == "general" else None
+        raw = re.sub(r"[.!?,]+", "", text.lower().replace("’", "'")).strip()
+        if last:
+            if re.search(general.NO, raw):
+                return {"said": self.say("very_well")}
+            if last["offer"] == "look" and re.search(general.YES, raw):
+                return self.moment(lambda: self.looked(last["q"], "live"))
+            if act == "more" and not re.search(r"\b(?:article|story)\b", t) or re.search(general.DEEPER, t) or last["offer"] == "deeper" and re.search(general.YES, raw):
+                return {"said": self.say("that_is_all")} if last["long"] else self.general(last["q"], long=True, level=last["level"], whole=True)
+            follows = re.search(general.HIM, raw) and act in general.MONEY if act else re.search(general.BACK, raw) or len(raw.split()) < 4
+            if follows and not re.search(general.POSSESS, t) and not general.own(t, self.own_names()):
+                return self.general(text, follows=True)
+        if act == "stocks" and self.held(t):
+            return None
+        if act == "weather" and general.elsewhere(text, str(self.cfg.get("area") or "") + str((self.private.place.now() or {}).get("area") or "")):
+            return self.general(text, level="live")
+        if (not act or act in general.OVERRIDE) and general.about_the_world(t, act) and not general.own(t, self.own_names()):
+            return self.general(text)
+        return None
+
+    def general(self, text: str, follows: bool = False, long: bool = False, level: str = "", whole: bool = False) -> Dict[str, Any]:
+        """Easy ones are answered here at once. The rest is looked up, and he says "one moment" first. `whole`: the question already stands on its own."""
+        before, brain = self.before(), brains.quick(self.cfg, self.brain)
+        ready, q = general.warm(brain) and brains.here(brain), " ".join(text.split())[:general.LONGEST] if whole else re.sub(r"^\W*(?:(?:hey|ok|okay|hi),? )?(?:merlin|merlyn|marlin|banker)\b[\s,.!:]*", "", text, flags=re.I) or text
+        if not whole and before and (follows or re.search(general.BACK, q.lower())):
+            q = general.alone(brain if ready else None, q, before)
+        low = q.lower().replace("’", "'")
+        level = level or general.level(q, low)
+        if follows and level == "easy" and self.turns and self.turns[-1].get("level") != "easy":
+            level = "facts"  # it is still about the same film or person
+        if level == "easy" and ready and not long:
+            try:
+                if said := general.think(brain, self.who, q, before if follows else []):
+                    return self.told(q, said, level, long, brain.cfg.get("model", ""))
+            except brains.Unavailable:
+                pass
+        return self.moment(lambda: self.looked(q, level, long))
+
+    def looked(self, q: str, level: str, long: bool = False) -> Dict[str, Any]:
+        """The answer from outside. Only `q` leaves, and not even that when something private is in it. Where that can't be, the model here does what it is sure of."""
+        live, private = level == "live", self.private.secret_in(q)
+        got = {} if private else general.look(self.cfg, q, live, long, self.who)
+        if got.get("said"):
+            return self.told(q, got["said"], level, long, got["model"], general.pages(got["links"]))
+        if got.get("word"):  # it was asked, and didn't know
+            self.remember("general", q=q, level=level, long=long, offer="" if live else "look")
+            return {"said": self.say("not_found" if live else "unsure"), "by": got["model"]}
+        private = private or bool(got.get("private"))
+        brain = brains.quick(self.cfg, self.brain)
+        if level == "easy" and brains.here(brain) and brain is not None:
+            try:
+                if said := general.think(brain, self.who, q, [], long):
+                    return self.told(q, said, level, long, brain.cfg.get("model", ""))
+            except brains.Unavailable:
+                pass
+        self.remember("general", q=q, level=level, long=long, offer="")
+        return {"said": self.say("stays_here" if private else "cant_look")}
+
+    def told(self, q: str, said: str, level: str, long: bool, by: str, pages: List[Dict[str, Any]] = []) -> Dict[str, Any]:
+        more = not long and len(re.findall(r"[.!?](?:\s|$)", said)) > 1 and not re.search(r"\b(?:joke|riddle|poem|hello)\b", q.lower())
+        self.remember("general", q=q, level=level, long=long, offer="deeper" if more else "", answer=said)
+        return {"said": manner.sir(said) + (f" {self.say('deeper')}" if more else ""), "by": by, "sources": [{**p, "by": NAMED.get(by.split("-")[0], "")} for p in pages]}
 
     # ---------------------------------------------------------------- which one
 
@@ -658,7 +760,7 @@ class Talk:
             its = [s for s in m["subscriptions"] if sums.counted(s)]
             n = len(its)
             return {"said": self.real((f"You have {spoken.count(n, 'subscription', 'subscriptions')}" if n else "I see no subscriptions") + (f", about {usd(m['subscriptions_monthly'])} a month." if amount and n else ".") + (f" {', '.join(s['name'] for s in its[:4])}{' and others' if n > 4 else ''}." if n else ""))}
-        kind, day, name = ("day", today - timedelta(days=1), "yesterday") if "yesterday" in t else ("day", today, "today") if re.search(r"\btoday\b", t) else ("month", today.replace(day=1) - timedelta(days=1), "last month") if "last month" in t else ("month", today, "this month") if "month" in t else ("week", today - timedelta(days=7), "last week") if "last week" in t else ("week", today, "this week")
+        kind, day, name = ("day", today - timedelta(days=1), "yesterday") if "yesterday" in t else ("day", today, "today") if re.search(r"\btoday\b", t) else ("month", today.replace(day=1) - timedelta(days=1), "last month") if "last month" in t and "this month" not in t else ("month", today, "this month") if "month" in t else ("week", today - timedelta(days=7), "last week") if "last week" in t and "this week" not in t else ("week", today, "this week")
         r = sums.report(shelf, kind, day)
         if amount:
             return {"said": self.real(f"{'You had ' + usd(r['money_in']) + ' come in' if inward else 'You spent ' + usd(r['net_spent'])} {name}.")}
@@ -729,14 +831,14 @@ class Talk:
             rows = [v[n] for n in range(3) for s in ("near_news", "topics", "news") if len(v := by.get(s, [])) > n]
         rows = rows[:3]
         if not rows:
-            return {"said": self.say("no_news")}
+            return self.general(self.heard, level="live") if words and self.heard else {"said": self.say("no_news")}
         self.remember("news", rows)
         return {"said": " ".join(spoken.quote(a["from"], a["title"], lead) for a, lead in zip(rows, ("", "Then", "And"))), "sources": [self.card(a) for a in rows]}
 
     def do_expand(self, t, screen, item=None):
         a, ask = (item, None) if item else self.which(t, screen, "expand")
         if not a:
-            return ask or {"said": self.say("no_article")}
+            return ask or ({"said": self.say("no_article")} if re.search(r"\b(?:it|that|this|article|story|headline|piece|first|second|third|last)\b", t) else self.general(self.heard))
         return self.soon(self.say("reading"), lambda: self.explained(a))
 
     def explained(self, a: Dict[str, Any]) -> Dict[str, Any]:
@@ -844,12 +946,13 @@ class Talk:
 
     # ---- anything else: the notes that were collected, with the sources shown
 
-    def do_question(self, t, screen, text=""):
+    def do_question(self, t, screen, text="") -> Optional[Dict[str, Any]]:
+        """Nothing when no note answers it."""
         a = write.answer(self.cfg, self.store, brains.quick(self.cfg, self.brain), text or t, manner.STYLE[self.who], stay=brains.STAY)
         cards = [{"title": n["title"], "url": n["url"], "from": n["source"], "at": n["at"], "entry": n["entry"]} for n in a["notes"][:4]]
+        if not a["notes"] or re.search(r"\b(?:notes?|entries|entry)\b[^.]{0,40}\b(?:do(?:es)? not|don['’]t|doesn['’]t|did not|didn['’]t|contains? no|provides? no|says? nothing)\b|\bno (?:information|mention|details?)\b", re.split(r"(?<=[.!?])\s", a["answer"])[0]):
+            return None
         self.remember("question", [{"kind": "entry", "id": n["entry"], "title": n["title"], "at": n["at"], "from": n["source"]} for n in a["notes"][:4] if n["entry"]])
-        if not a["notes"]:
-            return {"said": self.say("unknown")}
         said = re.sub(r"\s*\[\d+\]", "", a["answer"]).strip()
         if not said:
             return {"said": f"{self.say(a['busy'])} {self.say('found')}" if a.get("busy") else self.say("found"), "sources": cards}

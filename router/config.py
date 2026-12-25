@@ -34,10 +34,12 @@ def check(cfg: Dict[str, Any]) -> None:
     if len(used) != len(set(used)):
         raise Wrong("two executors use the same account")
     grok = cfg["executors"]["grok_cli"]
-    if grok["sees_engineering"] or grok["sees_code"] or not set(grok["for"]) <= {"opinion", "research"} or "--no-memory" not in grok["args"] or grok["args"][grok["args"].index("--tools") + 1 if "--tools" in grok["args"] else 0] != "web_search,XSearch" or any(grok["env"].get(f"GROK_CLAUDE_{x}_ENABLED") != "0" for x in ("AGENTS", "RULES", "SKILLS", "MCPS", "HOOKS")):
+    if grok["sees_engineering"] or grok["sees_code"] or not set(grok["for"]) <= {"opinion", "research", "live"} or "--no-memory" not in grok["args"] or grok["args"][grok["args"].index("--tools") + 1 if "--tools" in grok["args"] else 0] != "web_search,XSearch" or any(grok["env"].get(f"GROK_CLAUDE_{x}_ENABLED") != "0" for x in ("AGENTS", "RULES", "SKILLS", "MCPS", "HOOKS")):
         raise Wrong("executors.grok_cli keeps what it is sent, so it never gets drone work or code, and it has no memory, no files of yours and no tool but its search")
     if any("skip-permissions" in a or a in ("--yolo", "--always-approve", "--full-auto") or "bypass" in a for e in cfg["executors"].values() for a in e["args"]):
         raise Wrong("no executor may skip its permission questions")
+    if any({"chat", "live"} & set(e["for"]) for name, e in cfg["executors"].items() if name not in ("gemini_cli", "grok_cli")):
+        raise Wrong("a general question to Merlin goes to Gemini's plan or Grok's, never to Claude or ChatGPT")
     cap = cfg["api_cap"]
     if not 0 <= cap["monthly_hard_cap_usd"] <= 100 or not 0 < cap["kill_switch_pct"] <= 100:
         raise Wrong("api_cap: the cap must be 0 to 100 dollars and the kill switch 1 to 100 percent")

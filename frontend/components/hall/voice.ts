@@ -52,8 +52,8 @@ const full = () => (whose === "banker" ? state.manner?.banker_volume : state.man
 export const duck = (on: boolean) => { if (ctx && level && state.speaking) level.gain.setTargetAtTime((full() / 100) * (on ? 0.25 : 1), ctx.currentTime, 0.04); };
 const play = (sound: AudioBuffer, mine: number) => new Promise<void>((done) => { if (mine !== turn) return done(); const s = ctx!.createBufferSource(); s.buffer = sound; s.connect(level!); s.onended = () => done(); now = s; s.start(); });
 
-/** Says it. `line`: one of the short lines that are ready, `parts`: the text as the briefing has already cut it. `unasked`: not in quiet hours, and not if the browser won't allow sound yet. Tells whether it was said to the end. */
-export async function speak(id: string, text: string, how: { unasked?: boolean; who?: Who; voice?: string; sample?: boolean; line?: "thinking" | "called"; parts?: string[]; begun?: () => void } = {}): Promise<boolean> {
+/** Says it. `line`: one of the short lines that are ready, `parts`: the text as the briefing has already cut it. `by`: when he says "one moment" first if the sound isn't there yet. `unasked`: not in quiet hours, and not if the browser won't allow sound yet. Tells whether it was said to the end. */
+export async function speak(id: string, text: string, how: { unasked?: boolean; who?: Who; voice?: string; sample?: boolean; line?: "thinking" | "called"; parts?: string[]; by?: number; begun?: () => void } = {}): Promise<boolean> {
   stop(); const mine = turn;
   if (!state.manner || Date.now() - readAt > 15_000) await readManner(); const m = state.manner; // the open hall reads it every ten seconds
   if (mine !== turn) return false;
@@ -69,6 +69,8 @@ export async function speak(id: string, text: string, how: { unasked?: boolean; 
     const parts: string[] = how.sample ? ["sample"] : how.line ? ["line"] : how.parts ?? (await (await ask("words", { text: text.slice(0, 30_000) })).json()).parts;
     const make = async (p: string) => ctx!.decodeAudioData(await (await ask("say", { text: p, who: how.who, voice: how.voice, sample: how.sample, line: how.line })).arrayBuffer());
     let next = parts.length ? make(parts[0]) : null; cancelAnimationFrame(raf); raf = requestAnimationFrame(listen);
+    if (next && how.by && !(await Promise.race([next.then(() => true), new Promise<boolean>((r) => setTimeout(() => r(false), Math.max(0, how.by! - Date.now())))])) && mine === turn)
+      await play(await ctx!.decodeAudioData(await (await ask("say", { text: "", who: how.who, line: "thinking" })).arrayBuffer()), mine);
     for (let i = 0; next && mine === turn; i++) {
       const sound = await next; next = i + 1 < parts.length && mine === turn ? make(parts[i + 1]) : null; next?.catch(() => {});
       if (!i && mine === turn) how.begun?.();

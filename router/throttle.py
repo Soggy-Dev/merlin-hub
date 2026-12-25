@@ -49,6 +49,12 @@ class Throttle:
             return PACING, max(db.when(last) + timedelta(seconds=self.dice(*t["spacing_sec_range"])), now + timedelta(seconds=1))
         return (SOFT if any(r["est_pct"] >= t["soft_window_pct"] for r in rows) else OPEN), None
 
+    def filling(self, provider: str) -> bool:
+        """Past the soft limit. `look` says "pacing" first when somebody has only just asked."""
+        with self.db.change() as c:
+            self._refresh(c, provider)
+            return any(r["est_pct"] >= self.cfg["throttle"]["soft_window_pct"] for r in c.execute("SELECT est_pct FROM quota_windows WHERE provider = ?", (provider,)))
+
     def used(self, provider: str, tokens: int, told: Optional[Dict[str, tuple[float, datetime]]] = None) -> None:
         """A call that was answered. `told`: how full the provider says its windows are, and until when that holds."""
         with self.db.change() as c:

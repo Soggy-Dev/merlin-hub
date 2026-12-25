@@ -31,7 +31,7 @@ const taken = (code: string) => !!document.activeElement?.closest(`textarea, sel
 const YES = /^\W*(yes|yeah|yep|yup|correct|right|exactly|that's (right|it)|i did)\b/i, NO = /^\W*(no|nope|wrong|not that)\b/i;
 const TAIL = 260; // ms that he goes on listening after the button is let go: people let go on their last word
 const PRE = 16, SEND = 4, MOST = 220; // frames: kept from before the button was pressed, sent at once, and at most while an answer is awaited
-const OPEN = 8000, SLOW = 800; // ms in which no name is needed after an answer, and after which he says that it takes a moment
+const OPEN = 8000, SLOW = 800, SOUND = 1050; // ms in which no name is needed after an answer, and after which he says that it takes a moment: without an answer, and without its sound
 /** What is told by the listener in the briefing, always.py. */
 interface Heard { speech: boolean; off?: string; began?: boolean; over?: boolean; cut?: boolean; text?: string; called?: boolean; who?: Who }
 const DEAF: Record<string, string> = { muted: "Muted: he doesn’t speak, and doesn’t listen for his name", locked: "Not listening: the computer is locked", game: "Not listening while a game is running", off: "" };
@@ -45,7 +45,7 @@ export default function Mic({ away, onDo, onEntry }: { away: boolean; onDo: (d: 
   const talking = useRef(false); if (talking.current && !speaking) quiet.current = Date.now(); talking.current = !!speaking;
 
   const ask = useSteady(async (body: { text: string } | { later: string }, heard: string, mine: number, before?: Promise<unknown>): Promise<void> => {
-    let line: Promise<unknown> | null = null; const who: Who = /^\W*(the |my |mister |mr\.? )?banker\b/i.test(heard) || onScreen().vault ? "banker" : "merlin";
+    let line: Promise<unknown> | null = null; const began = Date.now(), who: Who = /^\W*(the |my |mister |mr\.? )?banker\b/i.test(heard) || onScreen().vault ? "banker" : "merlin";
     const slow = before ? undefined : setTimeout(() => { if (mine === turn.current) line = speak("talk", "", { who, line: "thinking" }); }, SLOW);
     const a = await tell<Answer>("private/talk", { ...body, screen: onScreen() }).finally(() => clearTimeout(slow)); await before; await line;
     if (mine !== turn.current) return;
@@ -58,7 +58,7 @@ export default function Mic({ away, onDo, onEntry }: { away: boolean; onDo: (d: 
       return ask({ later: a.later }, heard || a.heard, mine, said);
     }
     setState("idle");
-    if (a.said) { await speak("talk", a.said, { who: a.who, parts: a.parts }); if (mine === turn.current) next.current = Date.now() + OPEN; }
+    if (a.said) { await speak("talk", a.said, { who: a.who, parts: a.parts, by: before || line ? undefined : began + SOUND }); if (mine === turn.current) next.current = Date.now() + OPEN; }
   });
   const answer = useSteady(async (text: string) => { const mine = ++turn.current; asked.current = ""; setMending(null); setState("working"); setShown({ ...NOTHING, heard: text }); try { await ask({ text }, text, mine); } catch (e) { if (mine === turn.current) { setState("idle"); setShown({ ...NOTHING, heard: text, note: (e as Error).message }); } } });
 

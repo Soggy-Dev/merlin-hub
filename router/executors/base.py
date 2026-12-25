@@ -27,6 +27,7 @@ class Result:
     until: Optional[datetime] = None  # until when, if it said so
     told: Dict[str, Tuple[float, datetime]] = field(default_factory=dict)  # how full its windows are, in percent
     seen: List[str] = field(default_factory=list)  # the web addresses its search gave it
+    searched: bool = False  # it really looked on the web, so its answer isn't from memory
     problem: str = ""  # in plain words, without keys
     wait: str = ""  # it can't run now, and this is why; it is tried again
 

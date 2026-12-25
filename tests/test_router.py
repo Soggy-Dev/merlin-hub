@@ -477,3 +477,13 @@ def test_the_service(web, monkeypatch):
 def test_the_public_rules_hold_no_real_part_numbers():
     rules = tomllib.loads((ROOT / "config" / "dlp_patterns.toml").read_text(encoding="utf-8"))
     assert rules["extend"]["useDefault"] is True and all(r["id"].startswith("merlin-") for r in rules["rules"])
+
+
+def test_a_port_where_nothing_listens_costs_no_time(cfg, bench):
+    """Windows takes two seconds to refuse, and this is asked before each of Gemma's answers."""
+    import time
+    cfg["local_gpu"]["endpoint"] = "http://127.0.0.1:9/v1"
+    lease = gpu.Lease(cfg, bench().db, lambda: ("", ""))
+    began = time.monotonic()
+    lease.unload_qwen()
+    assert time.monotonic() - began < 0.6

@@ -23,7 +23,7 @@ class Service:
         self.ledger, self.counts = spend.Ledger(cfg, self.db), throttle.DailyCounts(cfg, self.db)
         self.asker = asker or ask.Asker(cfg, self.db, self.gate)
         self.ways: Dict[str, Callable[[Dict[str, Any]], Any]] = {
-            "/health": self.health, "/dlp": self.dlp, "/cli": lambda b: self.asker.state(), "/cli/ask": self.ask_cli, "/cli/research": self.research, "/spend": self.spend, "/spend/reserve": self.reserve,
+            "/health": self.health, "/dlp": self.dlp, "/cli": lambda b: self.asker.state(), "/cli/ask": self.ask_cli, "/cli/research": self.research, "/cli/general": self.general, "/spend": self.spend, "/spend/reserve": self.reserve,
             "/spend/settle": lambda b: {"micros": self.ledger.settle(int(b["row"]), str(b["model"]), int(b["tokens_in"]), int(b["tokens_out"]), int(b.get("total") or 0))},
             "/spend/keep": lambda b: {"micros": self.ledger.keep(int(b["row"]))}, "/spend/release": lambda b: {"micros": self.ledger.release(int(b["row"]))},
             "/calls/take": lambda b: {"ok": self.counts.take(str(b["day"]), str(b["model"]), b.get("cap"), int(b.get("at_least") or 0))},
@@ -49,6 +49,12 @@ class Service:
 
     def research(self, b: Dict[str, Any]) -> Dict[str, Any]:
         return self.asker.research(str(b["question"]))
+
+    def general(self, b: Dict[str, Any]) -> Dict[str, Any]:
+        """A general question to Merlin. There is no field for anything but the question and how it is to be answered."""
+        if set(b) - {"question", "live", "long", "who"} or b.get("who", "merlin") not in ask.WORLD.STYLE:
+            raise ValueError("a question, live, long and who")
+        return self.asker.general(str(b["question"]), bool(b.get("live")), bool(b.get("long")), str(b.get("who") or "merlin"))
 
     def spend(self, b: Dict[str, Any]) -> Dict[str, Any]:
         self.ledger.before(int(b.get("before") or 0), int(b.get("estimated") or 0))

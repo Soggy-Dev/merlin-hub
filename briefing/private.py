@@ -365,6 +365,8 @@ class Private:
             for whose in ("merlin", "banker"):
                 for text in FIXED_BY[whose]:
                     self.voice.say(text, how["banker" if whose == "banker" else "voice"], how["banker_speed" if whose == "banker" else "speed"], keep=True, aloud=False)
+        if self.talk is not None:
+            threading.Thread(target=self.talk.wake, daemon=True).start()
         for part, go in ((self.ears, getattr(self.ears, "wake", None)), (self.voice, lines)):
             if part is not None and part.here:
                 threading.Thread(target=go, daemon=True).start()

@@ -114,7 +114,7 @@ not_games = ["msedge.exe", "chrome.exe", "firefox.exe", "brave.exe", "explorer.e
 endpoint = ""
 model = ""
 
-# for: "audit" = everyday audits go there first by themselves; "opinion" = the Second opinion buttons. Each run starts in an empty folder, without tools, and never with a key.
+# for: "audit" = everyday audits go there first by themselves; "opinion" = the Second opinion buttons; "chat" = general questions to Merlin that need exact facts; "live" = those about something recent, with its web search; "research" = "ask Grok". Each run starts in an empty folder and never with a key.
 # sees_engineering: may it get drone, CAD and CFD entries? sees_code: may it get program code?
 [executors.claude_cli]
 account = "claude"
@@ -144,13 +144,16 @@ sees_code = true
 account = "gemini"
 program = "~/AppData/Local/agy/bin/agy.exe"
 model = "gemini-helium-high"                              # `agy models` lists the names
-# Every tool is denied, plan mode changes nothing, and bought credits stay off. Never add --dangerously-skip-permissions.
+quick_model = "gemini-helium-medium"                         # for general questions: somebody is waiting
+quick_timeout_sec = 45
+# Files, commands, pages and connectors are denied, and bought credits stay off. Never add --dangerously-skip-permissions.
+# Its web search can't be denied (no permission covers it), so audits and second opinions are told not to use it; "live" needs it.
 args = ["-p=", "--input-format", "stream-json", "--output-format", "stream-json", "--mode", "plan", "--no-server", "--disable-slash-commands", "--print-timeout", "6m",
         "--settings", '{"permissions":{"deny":["command(*)","read_file(*)","write_file(*)","read_url(*)","execute_url(*)","download_url(*)","mcp(*)"]},"useG1Credits":false}']
 status_args = ["login", "--status"]                       # signed out it would wait for a browser
 tos_class = "PERMITTED"
 timeout_sec = 400
-for = ["audit", "opinion"]
+for = ["audit", "opinion", "chat", "live"]
 sees_engineering = true                                   # you confirmed on 2026-12-24 that data collection is off in agy, so drone audits go there before the paid key. Set it to false if you ever turn it on again
 sees_code = true
 
@@ -164,7 +167,8 @@ args = ["-p", "--output-format", "streaming-messages-json", "--permission-mode",
 env = { GROK_TELEMETRY_ENABLED = "false", GROK_TELEMETRY_TRACE_UPLOAD = "false", GROK_MEMORY = "0", GROK_SUBAGENTS = "0", GROK_WEB_FETCH = "0", GROK_WRITE_FILE = "0", GROK_CLAUDE_AGENTS_ENABLED = "0", GROK_CLAUDE_RULES_ENABLED = "0", GROK_CLAUDE_SKILLS_ENABLED = "0", GROK_CLAUDE_MCPS_ENABLED = "0", GROK_CLAUDE_HOOKS_ENABLED = "0", GROK_CURSOR_AGENTS_ENABLED = "0", GROK_CURSOR_RULES_ENABLED = "0", GROK_CURSOR_SKILLS_ENABLED = "0", GROK_CURSOR_MCPS_ENABLED = "0", GROK_CURSOR_HOOKS_ENABLED = "0", GROK_CODEX_SKILLS_ENABLED = "0", GROK_CODEX_HOOKS_ENABLED = "0" }
 tos_class = "PERMITTED"                                   # approved by you on 2026-12-24
 timeout_sec = 300
-for = ["research", "opinion"]
+quick_timeout_sec = 75
+for = ["research", "opinion", "live"]                     # "live" only when Gemini's search gave nothing: its free week is small
 sees_engineering = false
 sees_code = false
 

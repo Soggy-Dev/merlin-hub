@@ -1,4 +1,5 @@
-"""Google's Antigravity CLI, `agy`, on your personal Google plan. It replaced the Gemini CLI. Without tools: its deny list in config/merlin.toml covers every one of them."""
+"""Google's Antigravity CLI, `agy`, on your personal Google plan. It replaced the Gemini CLI. Its deny list in config/merlin.toml covers files, commands,
+pages and connectors. Its own web search has no setting: a question about something recent needs it, and everything else is told not to use it."""
 import json
 
 from .base import Cli, Result, events
@@ -21,4 +22,4 @@ class Gemini(Cli):
         good = done.returncode == 0 and bool(text.strip()) and not wrong and end.get("status", "SUCCESS") == "SUCCESS"
         model = str(end.get("model") or next((r["model"] for r in rows if isinstance(r.get("model"), str)), "") or self.own["model"])
         return Result(good, text if good else "", n("input_tokens", "prompt_tokens"), n("output_tokens", "completion_tokens") + n("thinking_tokens", "reasoning_tokens"), int(end.get("num_turns") or 1), model=model,
-                      problem="" if good else str(wrong if isinstance(wrong, str) else json.dumps(wrong)) if wrong else "")
+                      searched=any((s := r.get("step_update")) and isinstance(s, dict) and s.get("tool_name") == "search_web" and s.get("state") == "DONE" for r in rows), problem="" if good else str(wrong if isinstance(wrong, str) else json.dumps(wrong)) if wrong else "")

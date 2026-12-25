@@ -183,6 +183,19 @@ def test_when_a_plan_fills_up_only_the_owners_own_questions_go_on(make, monkeypa
     assert not a.ask("gemini_cli", "", DAY, "audit")["ok"] and a.ask("gemini_cli", "", DAY, "opinion")["ok"]
 
 
+def test_the_last_of_the_window_is_kept_for_live_questions(make, cfg):
+    """Plain facts have the free key as well, a live search doesn't. Also when the last question was only just asked."""
+    a, start, b = make(out=LIVE)
+    cap = cfg["windows"]["gemini_cli"]["5HR"]["tokens"]
+    a.throttle.used("gemini_cli", int(cap * 0.75))
+    assert a.throttle.look("gemini_cli")[0] == throttle.PACING
+    for _ in range(2):
+        got = a.general("Why is the sky blue?")
+        assert not got["ok"] and not got["private"] and not start.calls
+        b.clock.at += timedelta(minutes=5)
+    assert a.general("Who won the race on Sunday?", live=True)["ok"]
+
+
 def test_not_installed_or_not_for_this(make, cfg):
     a, start, _ = make(out=CLAUDE)
     assert "isn't used for this" in a.ask("claude_cli", "", DAY, "audit")["why"]
@@ -199,6 +212,100 @@ def test_settings_that_would_open_too_much(cfg, change):
     change(cfg["executors"])
     with pytest.raises(config.Wrong):
         config.check(cfg)
+
+
+SEARCHED = b'{"event":"step_update","step_update":{"step_type":"tool","tool_name":"search_web","state":"DONE"}}\n'
+LIVE = SEARCHED + b'{"event":"result","status":"SUCCESS","response":"**Demo** won on Sunday [1].\\nSources: https://sport.example/r, https://sport.example/r","usage":{"input_tokens":9,"output_tokens":4}}\n'
+word = lambda w: b'{"event":"result","status":"SUCCESS","response":"%s","usage":{}}\n' % w  # noqa: E731
+
+
+def sent(call):
+    return json.loads(call[1])["message"]["content"] if call[1].startswith("{") else call[1]
+
+
+def test_a_general_question_goes_to_the_quick_model_with_nothing_but_the_question(make, cfg):
+    a, start, _ = make()
+    got = a.general("Explain Iron Man, the first movie.")
+    assert got["ok"] and got["said"] == "Looks right." and not got["private"]
+    argv, _, seconds, folder, _ = start.calls[0]
+    assert argv[argv.index("--model") + 1] == cfg["executors"]["gemini_cli"]["quick_model"] and seconds == 45 and str(config.ROOT) not in folder and "--dangerously-skip-permissions" not in argv
+    assert sent(start.calls[0]) == ask.WORLD.prompt("Explain Iron Man, the first movie.", f"{a.clock().astimezone():%A %d %B %Y}") and not any("Iron Man" in x for x in argv)
+    assert "Search the web first" not in sent(start.calls[0]) and not any(x["title"] in sent(start.calls[0]) for x in OWN)
+
+
+@pytest.mark.parametrize("live", [False, True])
+@pytest.mark.parametrize("question", [
+    "Which airfoil suits a 318 mm chord?", "Why does V999 stall?", "What do people think of the Falcon wing R9 mesh study?", "Why does it say the page reads the list again when a letter comes in?",
+    "What is my account balance at Bank of Nowhere?", "What does this do?\ndef go(x):\n    return x", r"What is in C:\merlin-hub\local today?", "Is ITAR a problem for this part?"])
+def test_what_is_the_owners_own_goes_to_nobody_as_a_general_question(make, question, live):
+    a, start, _ = make(out=GROK)
+    got = a.general(question, live)
+    assert not got["ok"] and got["private"] and not start.calls  # and no second one is tried
+
+
+def test_a_general_question_never_goes_out_unchecked(make):
+    a, start, _ = make()
+    a.entries = lambda: 1 / 0
+    assert a.general("Why is the sky blue?")["private"] and not start.calls
+    a.entries = lambda: OWN
+    a.gate.check = lambda *_, **__: dlp_gate.Verdict(False, ["It could not be checked"], ["scanner"])
+    assert a.general("Why is the sky blue?")["private"] and not start.calls
+
+
+def test_something_recent_is_searched_and_grok_comes_second(make):
+    a, start, _ = make(out=LIVE)
+    got = a.general("Who won the race on Sunday?", live=True)
+    assert got["said"] == "Demo won on Sunday." and got["links"] == ["https://sport.example/r"] and len(start.calls) == 1
+    a, start, _ = make(out=AGY)  # it answered from memory, so that isn't taken for news
+    assert not a.general("Who won the race on Sunday?", live=True)["ok"]
+    assert ["--no-memory" in c[0] for c in start.calls] == [False, True] and start.calls[1][2] == 75
+    a, start, _ = make(out=GROK)
+    assert "motor costs 300" in a.general("Who won the race on Sunday?", live=True)["said"] and "https" not in a.general("Who won the race on Sunday?", live=True)["said"]
+
+
+def test_it_may_say_that_it_does_not_know_or_must_search(make):
+    a, start, _ = make(out=word(b"UNSURE"))
+    assert (a.general("How many hairs has a cat?")["word"], len(start.calls)) == ("UNSURE", 1)
+    a, start, _ = make(out=word(b"SEARCH."))
+    a.general("Who is the mayor of Demo Town?")
+    assert "Search the web first" not in sent(start.calls[0]) and "web search" in sent(start.calls[1])
+
+
+def test_the_owner_is_not_kept_waiting_between_two_questions(make):
+    a, start, b = make()
+    before = b.clock.at
+    assert a.general("Why is the sky blue?")["ok"] and a.general("Why is the sea salty?")["ok"] and b.clock.at == before
+
+
+def test_what_an_answer_looks_like():
+    read = ask.WORLD.read
+    assert read("**Tony** builds a suit. See [here](https://a.example/x), it says (https://b.example/z).\n- It flies [2].")["said"] == "Tony builds a suit. See here, it says. It flies."
+    assert read("UNSURE")["word"] == "UNSURE" and read("I am unsure of that.")["word"] == "" and read("Search engines find pages.")["word"] == ""
+    assert read("It won.\nSources: https://a.example/x, https://b.example/y, https://c.example/z")["links"] == ["https://a.example/x", "https://b.example/y"]
+
+
+def test_audits_and_opinions_are_told_not_to_search(make):
+    a, start, _ = make()
+    a.ask("gemini_cli", "Check it.", WING, "opinion")
+    assert "don't search the web" in sent(start.calls[0])
+
+
+@pytest.mark.parametrize("name", ["claude_cli", "codex_cli"])
+@pytest.mark.parametrize("kind", ["chat", "live"])
+def test_claude_and_chatgpt_never_get_a_general_question(cfg, name, kind):
+    cfg["executors"][name]["for"].append(kind)
+    with pytest.raises(config.Wrong):
+        config.check(cfg)
+    assert not set(ask.WAYS["chat"] + ask.WAYS["live"]) & {"claude_cli", "codex_cli"}
+
+
+def test_the_service_takes_only_a_question(cfg, make):
+    a, start, b = make()
+    s = service.Service(cfg, b.db, dlp_gate.Gate(cfg), b.router.lease, a)
+    assert s.ways["/cli/general"]({"question": "Why is the sky blue?", "live": False, "long": True, "who": "banker"})["ok"]
+    for more in ({"notes": "x"}, {"before": "x"}, {"who": "somebody"}):
+        with pytest.raises(ValueError):
+            s.ways["/cli/general"]({"question": "Why is the sky blue?", **more})
 
 
 def test_the_service_passes_it_on(cfg, make):

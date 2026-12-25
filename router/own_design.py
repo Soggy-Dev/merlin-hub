@@ -1,4 +1,4 @@
-"""Does a question for live research give away something of the owner's own? Asked before Grok, which keeps what it is sent.
+"""Does a question for live research, or a general one to Merlin, give away something of the owner's own? Asked before Grok, which keeps what it is sent, and before Gemini.
 
 "Best motors for a 25 kg VTOL" is a general question and may go. The same question with the name of one of the owner's designs, a sentence out of an entry, or an exact figure
 from one, may not. It is compared with every entry about engineering, code or money, the archive and the trash too. If that can't be done, nothing is sent.
@@ -68,10 +68,10 @@ def _own(e: Any) -> bool:
     return e.get("source_agent") != "GROK" and (e.get("domain") in ("ENGINEERING", "SOFTWARE") or e.get("audit_route") in ("drone", "private") or bool(e.get("export_state")))
 
 
-def why_not(question: str, read: Callable[[], List[Any]] = entries) -> str:
-    """Why this question may not go to Grok, in plain words, or "" when it may. Never says what matched where."""
-    if len(_words(question)) < 3 or len(question) > LONGEST:
-        return f"Ask Grok one short question, between 3 words and {LONGEST} letters"
+def why_not(question: str, read: Callable[[], List[Any]] = entries, least: int = 3) -> str:
+    """Why this question may not leave, in plain words, or "" when it may. Never says what matched where. `least`: words it must have."""
+    if len(_words(question)) < least or len(question) > LONGEST:
+        return f"Ask one short question, between {least} words and {LONGEST} letters"
     if WHERE.search(question):
         return "It holds an address or the path of a file, so it stays here"
     if any(re.search(rf"(?<!\w){re.escape(w.strip())}(?!\w)", question, re.I) for w in config.secret("MERLIN_DRONE_WORDS").split(",") if w.strip()):

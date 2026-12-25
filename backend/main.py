@@ -750,6 +750,24 @@ async def api_expert(req: ExpertRequest, x_merlin_secret: Optional[str] = Header
         raise HTTPException(status_code=e.code, detail=str(e))
 
 
+class GeneralRequest(BaseModel):
+    question: str = Field(..., max_length=400)
+    long: bool = False
+    who: str = Field("merlin", max_length=10)
+
+    model_config = {"extra": "forbid"}  # the question; there is no field for a note, an entry or what was said before
+
+
+@app.post("/api/general")
+async def api_general(req: GeneralRequest, x_merlin_secret: Optional[str] = Header(default=None)):
+    """A general question to Merlin, on the free Gemini key. Only the briefing on this computer asks this; the gateway doesn't forward it."""
+    _require_secret(x_merlin_secret)
+    try:
+        return await expert.general(req.question, req.long, req.who)
+    except expert.Refused as e:
+        raise HTTPException(status_code=e.code, detail=str(e))
+
+
 @app.get("/api/audit/running")
 async def api_audits_running():
     """For a page that waits for an audit. It needs no router, so the wait ends too when the router stopped half-way."""

@@ -39,6 +39,13 @@ LINES: Dict[str, Dict[str, List[str]]] = {
     "no_odds": {"merlin": ["Nobody can know that, Sir, and I won’t invent odds. What I can give you is the facts.", "I can’t see the future, Sir, and anyone who says so is selling something. Here is where it stands."], "banker": ["No one can know that, Sir, and I should not presume to name odds. Permit me to give you the facts."]},
     "unheard": {"merlin": ["I didn’t catch that, Sir. Once more?"], "banker": ["I beg your pardon, Sir?"]},
     "unknown": {"merlin": ["I have nothing on that, Sir."], "banker": ["I regret that I have nothing on the matter, Sir."]},
+    # ---- general questions, see general.py
+    "deeper": {"merlin": ["Shall I go deeper?", "I can go deeper, if you like."], "banker": ["Shall I go into more detail?", "I should be glad to say more."]},
+    "unsure": {"merlin": ["I don’t know that for certain, Sir. Shall I look it up?"], "banker": ["I do not know that for certain, Sir. Shall I look it up?"]},
+    "not_found": {"merlin": ["I looked, Sir, and found nothing I’d trust."], "banker": ["I have looked, Sir, and found nothing that I should trust."]},
+    "cant_look": {"merlin": ["I can’t look that up just now, Sir, and I’d rather not guess."], "banker": ["I am unable to look that up at present, Sir, and I should not care to guess."]},
+    "stays_here": {"merlin": ["I don’t know that for certain, Sir, and the question touches on something private, so I won’t send it out to look it up."], "banker": ["I do not know that for certain, Sir, and as the question touches on private matters, I shall not send it out."]},
+    "very_well": {"merlin": ["Very good, Sir."], "banker": ["As you wish, Sir."]},
     "found": {"merlin": ["This is what I have on that, Sir."], "banker": ["This is what I hold on the matter, Sir."]},
     "simulation": {"merlin": ["A simulation is running, Sir, so I’m leaving the heavy thinking for later."], "banker": ["A simulation is under way, Sir. The more laborious thinking must wait."]},
     "card_taken": {"merlin": ["The graphics card is spoken for, Sir, so I’m leaving the heavy thinking for later."], "banker": ["The graphics card is otherwise engaged, Sir. The more laborious thinking must wait."]},
