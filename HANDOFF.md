@@ -38,7 +38,7 @@ Updated 2026-12-25, morning. This file is public, like the whole repo. On the ow
 3. **The owner's own voice**: all timings come from a computer voice.
 4. **A real game, a real solver and the pause button**: only tested with a stand-in. The hub refuses the button's address to anything but the hall and the dashboard, so it has to be pressed there.
 5. **Light mode with the real services**: tried in a browser with made-up entries and answers only. The hall that was running during the job is still the old one: stop and start M.E.R.L.I.N. with its icons, which builds the new one in about a minute. The launcher's new order and "Ready" are seen then for the first time too. The same start switches the watch over the hall's window on.
-6. **The hall's crash has no known cause.** It was seen twice, both times in a test browser: once minimised with little memory free, and once on Dec 25 with about 5 GB free, on a page that had already failed on purpose. Nine repeats with the exit code watched did not crash. The next one in the real hall is written down.
+6. **The hall's crash has no known cause.** It was seen twice, both times in a test browser: once minimised with little memory free, and once on Dec 25 with about 5 GB free, on a page that had already failed on purpose. Twelve repeats with the exit codes watched did not crash. The next one in the real hall is written down.
 7. **Phase 3** (Graphify's ignore files only) starts when the owner says "start Phase 3".
 
 ## Good to know
