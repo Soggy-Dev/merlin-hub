@@ -5,7 +5,7 @@ import { nextTry } from "@/components/again";
 import { useAgents } from "@/components/agents";
 import { toneOf, type Entry } from "@/components/hall/entry";
 import { useRecords } from "@/components/hall/records";
-import { askRoom, askSmall, holdFull, type Room } from "../room";
+import { askRoom, holdFull, type Room } from "../room";
 import css from "./light.module.css";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000", WS_URL = process.env.NEXT_PUBLIC_WS_URL || "ws://localhost:8000/ws";
@@ -19,7 +19,7 @@ export default function LightPage() {
 
   useEffect(() => { document.title = "M.E.R.L.I.N, light mode"; setAuto(location.search.includes("auto")); setOpen(location.hash.slice(1) || null); }, []);
   useEffect(() => {
-    const look = () => { void askRoom().then(setRoom); void askSmall(); };
+    const look = () => { void askRoom().then(setRoom); };
     look();
     const t = setInterval(look, 60_000);
     return () => clearInterval(t);

@@ -535,7 +535,7 @@ class Explaining(Case):
         cfg = {"brain": {"gemma": {"url": "http://127.0.0.1:1", "model": "m", "free_gb": 0, "graphics_gb": 0}, "smart": {"model": ""}}}
         sent = []
         with mock.patch.object(brain, "_post", side_effect=lambda url, body, t: sent.append((url, body)) or {"message": {"content": "{}", "tool_calls": [{"function": {"name": "delete_entry"}}]}}), \
-                mock.patch.object(brain.Gemma, "awake", return_value=True), mock.patch.object(brain, "card_taken", return_value=""), mock.patch.object(brain, "here", return_value=False):
+                mock.patch.object(brain.Gemma, "there", return_value=["gemma4:e2b"]), mock.patch.object(brain, "card_taken", return_value=""), mock.patch.object(brain, "here", return_value=False):
             self.assertEqual(article.explain(brain.Gemma(cfg), "merlin", {"title": "Demo drone", "site": "Demo Wire", "day": "", "text": ORDERS}), "")
         self.assertEqual(set(sent[0][1]), {"model", "stream", "think", "keep_alive", "options", "messages", "format"})
         self.assertEqual([m["role"] for m in sent[0][1]["messages"]], ["system", "user"])
@@ -588,7 +588,7 @@ class Explaining(Case):
         machine.simulation.return_value = ""
         cfg = {"brain": {"gemma": {"url": "http://127.0.0.1:1", "model": "small", "free_gb": 1, "graphics_gb": 5}, "smart": {"model": "big", "free_gb": 6, "graphics_gb": 6}}}
         fast = brain.Gemma(cfg)
-        for loaded, free, explains, chats in ((["big"], 1.0, "big", "big"), (["small"], 9.0, "big", "small"), ([], 9.0, "big", "small"), (["small"], 2.0, "small", "small")):
+        for loaded, free, explains, chats in ((["big"], 1.0, "big", "big"), (["small"], 9.0, "small", "small"), ([], 9.0, "big", "small"), (["small"], 2.0, "small", "small")):
             reply = lambda *a, **k: io.BytesIO(json.dumps({"models": [{"name": n} for n in loaded]}).encode())  # noqa: E731
             with mock.patch("urllib.request.urlopen", reply), mock.patch.object(brain, "memory", return_value={"free": free}):
                 self.assertEqual((brain.smart(cfg, fast).cfg["model"], brain.quick(cfg, fast).cfg["model"]), (explains, chats))

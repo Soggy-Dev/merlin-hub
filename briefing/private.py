@@ -36,6 +36,8 @@ class Refusal(Exception):
 
 
 class Private:
+    warm = None  # keeps him loaded, see warm.py
+
     def __init__(self, cfg: Dict[str, Any], ask=None, ask_prices=None):
         self.cfg = cfg
         password = cfg.get("backup_password")
@@ -214,7 +216,7 @@ class Private:
         new, self.opened = time.time() - self.opened > 150, time.time()
         if new:
             self.ready({})
-        return {**self.how(), "game": self.game()}
+        return {**self.how(), "game": self.game(), "warm": self.warm.state() if self.warm else None}
 
     def open(self) -> bool:
         """Whether the hall is open, and nobody is playing: then the ears and the voice stay in memory."""
@@ -357,17 +359,21 @@ class Private:
         except talking.Refused as e:
             raise Refusal(str(e))
 
+    def lines(self) -> None:
+        """The voice, and the short lines he says again and again."""
+        if not self.voice.here:
+            return
+        self.voice.wake()
+        how = self.how()
+        for whose in ("merlin", "banker"):
+            for text in FIXED_BY[whose]:
+                self.voice.say(text, how["banker" if whose == "banker" else "voice"], how["banker_speed" if whose == "banker" else "speed"], keep=True, aloud=False, short=text in manner.LINES["thinking"][whose])
+
     def ready(self, b: Dict[str, Any]) -> Dict[str, Any]:
-        """The hall was opened or the button is being held: the ears and the voice are fetched into memory before they are needed, and the short lines are made."""
-        def lines():
-            self.voice.wake()
-            how = self.how()
-            for whose in ("merlin", "banker"):
-                for text in FIXED_BY[whose]:
-                    self.voice.say(text, how["banker" if whose == "banker" else "voice"], how["banker_speed" if whose == "banker" else "speed"], keep=True, aloud=False, short=text in manner.LINES["thinking"][whose])
-        if self.talk is not None:
+        """The hall was opened or the button is being held. As a rule everything is loaded already, see warm.py; this is for what had to go."""
+        if self.talk is not None and self.warm is None:
             threading.Thread(target=self.talk.wake, daemon=True).start()
-        for part, go in ((self.ears, getattr(self.ears, "wake", None)), (self.voice, lines)):
+        for part, go in ((self.ears, getattr(self.ears, "wake", None)), (self.voice, self.lines)):
             if part is not None and part.here:
                 threading.Thread(target=go, daemon=True).start()
         return {}

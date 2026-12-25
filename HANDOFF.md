@@ -19,6 +19,7 @@ Updated 2026-12-24, night. This file is public, like the whole repo. On the owne
   1. **Free Gemini key, done**: `[free_key]` counts every request of a Google day together (spoken, second model, audits, "think harder"). The last 100 of 240 are for spoken questions, and audits wait. `/usage` on the router, `/api/usage` on the hub, shown on Gemini's card by `components/hall/Allowance.tsx`.
   2. **Grok, done**: one run per question (`Asker._once`; the same research question again within a day is refused, a live one within an hour gets the same answer), 8 steps at most, no retries (left alone, Grok repeats a failed request up to 15 times). A run without an answer counts too. Today's tokens are on his card. Not yet tried with the real Grok, because no test calls were wanted. The calls of Dec 24, 23:39 to 23:41 UTC did not come from M.E.R.L.I.N.: see the private notes.
   3. **Natural voice, done** (same voice): `briefing/units.py` and `words.py` turn every number and unit into words, rounded for the ear and by context ("60 nm" with a motor is newton meters); the screen keeps the exact value. `voice.pieces` cuts only after a sentence, at a comma or before a new clause, each voice has one steady loudness, and the hall hands the pieces to the sound card ahead of time (`voice.ts`). The instructions in `backend/world.py`, `general.py` and `manner.EAR` ask for connected sentences and what a number means. Eight threads instead of six make up for the longer first piece: first sound of a general answer 0.94 s instead of 0.83. Ten answers before and after are in `local/voice-samples/`.
+  4. **Preload, done**: `briefing/warm.py` loads ears, voice and model when the icon starts M.E.R.L.I.N., tries each once and keeps them; about 20 s after the briefing starts he is ready, and the hall and the opening say "Ready". The card is given back for a solver, a game, the pause switch or less than 2 GB of free memory, and the model comes back by itself. The big find: the hub asked the same model with another context (4096 instead of 8192), or the smaller Gemma, and each time Ollama loaded anew for 12 s. `backend/local_model.py` now uses whichever is loaded, with the same context. The hall changes to light mode at 95 % of memory instead of 90.
 
 ## Left
 1. **Live questions on the plan**: ask one ("Who won the last Formula One race?") once the allowance is free. The hub now stops waiting for `agy` as soon as its answer is there, which should save up to 5 s; that is tested only with a stand-in program. The quick model was changed from `gemini-helium-low` to `gemini-helium-medium` after the last live answer in the hall, and Grok as the second choice has only been tested with made-up answers.
@@ -57,8 +58,8 @@ The desktop icon starts everything. After a change, restart what changed:
 | Tests | Command | Last result |
 |---|---|---|
 | Router | `.venv\Scripts\python -m pytest -q tests` | 193 passed |
-| Hub | `bash local/dev/hubtests.sh v2`, then `v1` | 207 each, 26 skipped |
-| Briefing and voice | `bash local/dev/brief.sh` | 248 passed |
+| Hub | `bash local/dev/hubtests.sh v2`, then `v1` | 212 each, 26 skipped |
+| Briefing and voice | `bash local/dev/brief.sh` | 253 passed |
 | Hall | `cd frontend; npm test; npx tsc --noEmit` | 50 passed, no type errors |
 
 `bash local/dev/all.sh` runs all four side by side in half a minute, and `bash local/dev/commit.sh "<message>"` runs Betterleaks, commits and pushes. `tools/load.py` measures what each part asks of the computer.

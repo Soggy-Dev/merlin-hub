@@ -60,6 +60,17 @@ def game() -> str:
         return ""
 
 
+def taken() -> str:
+    """For the briefing, which keeps its model loaded: who has the card, or "". Asking changes nothing."""
+    try:
+        s = config.load()["service"]
+        ask = urllib.request.Request(f"http://{s['host']}:{s['port']}/gpu", b"{}", {"Content-Type": "application/json", "X-Merlin-Secret": config.secret(s["secret_env"])})
+        with urllib.request.urlopen(ask, timeout=3) as r:
+            return str(json.loads(r.read()).get("why") or "")
+    except (OSError, ValueError, KeyError, config.Wrong):
+        return machine.simulation()
+
+
 class Windows:
     """Which programs have a window, where they are installed, and whether one fills its screen. Titles and contents are never read."""
 

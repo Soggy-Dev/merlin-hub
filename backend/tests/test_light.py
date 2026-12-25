@@ -42,8 +42,13 @@ class LightTests(unittest.TestCase):
         self.assertEqual(asked[1][:2], ("POST", "http://model:11434/api/generate"))
         self.assertIn(b'"keep_alive":0', asked[1][2].replace(b" ", b""))
 
+    def test_the_bigger_one_of_the_same_family_goes_too(self):
+        done, asked = unload(["gemma:big"])
+        self.assertTrue(done)
+        self.assertIn(b"gemma:big", asked[1][2])
+
     def test_a_model_that_is_not_loaded_is_left_alone(self):
-        done, asked = unload(["another"])
+        done, asked = unload(["another:x"])
         self.assertFalse(done)
         self.assertEqual(len(asked), 1)
 

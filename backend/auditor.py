@@ -16,6 +16,7 @@ import agents
 import checks
 import details
 import light
+import local_model
 import merlin_router
 import quota
 import rating
@@ -58,7 +59,7 @@ LOCAL_SORT = os.getenv("MERLIN_LOCAL_SORT", "true").strip().lower() in ("1", "tr
 SORT_AGAIN_SECONDS = 600  # how often entries that Gemma could not sort are tried again
 _sorting = asyncio.Lock()
 
-ollama_client = AsyncOpenAI(base_url=OLLAMA_BASE_URL, api_key="ollama-local")
+ollama_client = local_model.Client(OLLAMA_BASE_URL)
 # max_retries=0: the SDK would otherwise silently re-send 429s. Retries are decided in _call_audit_chain,
 # which respects Retry-After, per-model daily caps and the fallback chain.
 gemini_client = (
@@ -717,7 +718,7 @@ async def ask_topic(title: str, summary: str, files: List[str]) -> str:
         reply = await ollama_client.chat.completions.create(
             model=LOCAL_VISION_MODEL, messages=[{"role": "user", "content": prompt}], temperature=0, max_tokens=200, reasoning_effort="none", timeout=90
         )
-        if light.on():
+        if light.on() and not getattr(reply, "was_loaded", False):  # one that Merlin keeps ready stays
             await light.send_away(OLLAMA_BASE_URL, LOCAL_VISION_MODEL)
     topic = topics.exact(str(_extract_json(reply.choices[0].message.content or "").get("topic", "")))
     if not topic:
@@ -751,7 +752,7 @@ async def _ask_gemma(system: str, user: str, most: int) -> Dict[str, Any]:
             messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
             temperature=0, max_tokens=most, reasoning_effort="none", timeout=90,
         )
-        if light.on():
+        if light.on() and not getattr(answer, "was_loaded", False):
             await light.send_away(OLLAMA_BASE_URL, LOCAL_VISION_MODEL)
     try:
         return _extract_json(answer.choices[0].message.content or "")

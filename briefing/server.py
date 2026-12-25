@@ -12,7 +12,8 @@ from typing import Any, Dict
 
 from . import always, caller
 from . import ears as speech
-from . import machine, music, names, talk, write
+from . import machine, music, names, talk, warm, write
+from .sources.inside import memory
 from .brain import game
 from .catalog import SOURCES
 from .net import Reader
@@ -75,12 +76,19 @@ class Worker(threading.Thread):
             private.ears, private.talk = self.ears, talk.Talk(cfg, store, private, brain)
             self.ears.chosen, self.ears.names = private.ears_model, lambda: names.gather(private, store)
             private.playing = game
+            self.warm = private.warm = warm.Warm(cfg, brain, self.ears, private.lines)
             self.always = always.Listener(lambda sound: self.ears.hear(sound, sure=True), private.talk.clear)
 
+    def stay(self) -> bool:
+        """Whether the ears and the voice stay in memory: always, unless little of it is left and the hall is closed."""
+        return bool(self.private) and (self.private.open() or memory()["free"] >= warm.SHORT)
+
     def run(self):
+        if self.private:
+            self.warm.start()
         while True:
             try:
-                self.ears.rest(keep=bool(self.private and self.private.open()))
+                self.ears.rest(keep=self.stay())
                 if self.private and self.private.place.due():
                     self.private.place.update(self.store)
                 refresh(self.cfg, self.store)
@@ -93,7 +101,7 @@ class Worker(threading.Thread):
                 if self.private:
                     self.private.read_all(brain=self.brain)
                     self.private.price_all()
-                    self.private.voice.rest(keep=self.private.open())
+                    self.private.voice.rest(keep=self.stay())
             except Exception as e:  # only its kind: what it says could hold something private
                 print(f"[briefing] private: {type(e).__name__}", flush=True)
             for _ in range(6):
@@ -267,7 +275,7 @@ def handler(cfg, store, brain, worker, private=None):
                     self.told(how, dict(urllib.parse.parse_qsl(query))) if how else self.reply(404, {"error": "not found"})
                 return
             if self.path == "/health":
-                self.reply(200, {"status": "ok", "music": music.here()})
+                self.reply(200, {"status": "ok", "music": music.here(), "warm": private.warm.state() if private and private.warm else None})
             elif self.path == "/music":
                 self.play()
             elif private and self.path in ("/brief", "/sources") and not self.of_the_hall():  # weather, place and calendar are in there

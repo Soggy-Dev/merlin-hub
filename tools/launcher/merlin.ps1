@@ -63,6 +63,8 @@ if ($Stop) {
     $b = Get-Listener $BriefPort; if (Test-Ours $b $Root 'briefing') { Stop-Process -Id $b.ProcessId -Force }
     $r = Get-Listener $RouterPort; if (Test-Ours $r $Root 'router') { Stop-Process -Id $r.ProcessId -Force }
     $q = Get-Listener 8080; if ($q -and $q.CommandLine -and $q.CommandLine.Contains('llama-server') -and $q.CommandLine.Contains('--sleep-idle-seconds')) { Stop-Process -Id $q.ProcessId -Force } # Qwen's server, started by the router
+    # The language model stays loaded for half an hour after its last use, so it is sent away here.
+    try { foreach ($m in (Invoke-RestMethod 'http://127.0.0.1:11434/api/ps' -TimeoutSec 3).models) { if ($m.name -like 'gemma4:*' -or $m.name -like 'nemotron*') { [void](Invoke-RestMethod 'http://127.0.0.1:11434/api/generate' -Method Post -ContentType 'application/json' -Body (@{ model = $m.name; keep_alive = 0 } | ConvertTo-Json) -TimeoutSec 10) } } } catch { }
     $said = 'M.E.R.L.I.N. has stopped. Your entries are kept.'
     $docker = Get-Command docker -ErrorAction SilentlyContinue
     if ($docker -and (Invoke-Quiet $docker.Source 'info' $Root 'docker-info' 15) -eq 0) {
@@ -137,6 +139,11 @@ try {
         $py = Join-Path $Root 'local\briefenv\Scripts\python.exe'; if (-not (Test-Path $py)) { $py = (Get-Command python -ErrorAction SilentlyContinue).Source }
         if ($py) { [void](Start-Quiet $py "`"$(Join-Path $Root 'router\start.py')`" serve" $Root 'router'); Write-Log 'Started the router' } else { Write-Log 'Python was not found, so there is no router and nothing is sent to Gemini' }
     }
+    # The briefing: reads its sources and answers questions. Without Python the hall simply has no brief. It starts before the hub, because it loads his voice, ears and model meanwhile.
+    if (-not (Test-Port $BriefPort)) {
+        $py = Join-Path $Root 'local\briefenv\Scripts\python.exe'; if (-not (Test-Path $py)) { $py = (Get-Command python -ErrorAction SilentlyContinue).Source }
+        if ($py) { [void](Start-Quiet $py "`"$(Join-Path $Root 'briefing\start.py')`"" $Root 'briefing'); Write-Log 'Started the briefing' } else { Write-Log 'Python was not found, so there is no briefing' }
+    }
 
     if (-not (Test-Port $HubPort) -or -not (Test-Url "http://127.0.0.1:$HubPort/api/health" 3)) {
         $docker = Get-Command docker -ErrorAction SilentlyContinue
@@ -169,10 +176,13 @@ try {
             if ((Invoke-Quiet $docker.Source "compose --profile tunnel up -d --no-deps $part" $Root "compose-$part" 300) -eq 0) { Write-Log "Started: $part" } else { Write-Log "Could not start $part. See $Data\compose-$part.err.log" }
         }
     }
-    # The briefing: reads its sources and answers questions. Without Python the hall simply has no brief.
-    if (-not (Test-Port $BriefPort)) {
-        $py = Join-Path $Root 'local\briefenv\Scripts\python.exe'; if (-not (Test-Path $py)) { $py = (Get-Command python -ErrorAction SilentlyContinue).Source }
-        if ($py) { [void](Start-Quiet $py "`"$(Join-Path $Root 'briefing\start.py')`"" $Root 'briefing'); Write-Log 'Started the briefing' } else { Write-Log 'Python was not found, so there is no briefing' }
+    # Merlin loads his ears, his voice and his language model while the rest starts. "Ready" waits for that, but never longer than a minute and a half.
+    $until = (Get-Date).AddSeconds(90)
+    while (Test-Port $BriefPort) {
+        $warm = $null; try { $warm = (Invoke-RestMethod "http://127.0.0.1:$BriefPort/health" -TimeoutSec 3).warm } catch { }
+        if ($warm -and $warm.ready) { Write-Log "Merlin is ready. $($warm.why)"; break }
+        if ((Get-Date) -gt $until) { Write-Log 'Merlin was not ready after 90 seconds. See briefing.log'; break }
+        Set-Boot 'Warming Merlin up' $null; Start-Sleep -Milliseconds 700
     }
     Set-Boot 'Ready' $null
 } catch { Set-Boot 'Starting' "$($_.Exception.Message)"; Show-Problem "Something unexpected went wrong: $($_.Exception.Message)"; exit 1 }

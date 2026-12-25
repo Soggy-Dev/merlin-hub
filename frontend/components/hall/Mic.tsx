@@ -151,7 +151,7 @@ export default function Mic({ away, onDo, onEntry }: { away: boolean; onDo: (d: 
   if (!place || away || (m && !m.hears)) return null;
   const plain = !!m?.captions, silent = !!(shown?.said && trouble), full = !!shown && (plain || silent || !!shown.note || mending !== null || (!!shown.ask && !waiting)); // the words only with captions, or if they can't be heard
   const lamp = state === "opening" ? "opening" : state === "listening" ? "listening" : speaking ? "speaking" : state === "working" ? "thinking" : waiting ? "listening" : "off";
-  const words = state === "opening" ? "Opening the microphone…" : state === "listening" ? `Listening${using && `: ${using}`}` : lamp === "speaking" ? "Speaking" : lamp === "thinking" ? "Thinking" : waiting ? "Listening for a name" : DEAF[why] ?? "";
+  const words = state === "opening" ? "Opening the microphone…" : state === "listening" ? `Listening${using && `: ${using}`}` : lamp === "speaking" ? "Speaking" : lamp === "thinking" ? "Thinking" : m?.warm && !m.warm.ready ? "Warming up" : waiting ? "Ready, listening for a name" : DEAF[why] || (m?.warm?.ready ? "Ready" : "");
   return createPortal(
     <>
       {shown && (full || (shown.links && shown.sources.length > 0)) && <aside ref={box} className={css.words} aria-label="Merlin">
