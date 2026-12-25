@@ -31,6 +31,9 @@ function stone(light: THREE.Texture): Record<string, THREE.Material> {
   all.lamp_cool = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.6, 2.6, 4.2) }); all.lamp_warm = new THREE.MeshBasicMaterial({ color: new THREE.Color(4.2, 2.2, 0.8) }); all.sky = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.35, 0.75, 1.7) });
   return all;
 }
+/** The room's files stay in memory after the first visit (about 1 MB), so that coming back fetches nothing. */
+const kept = new Map<string, Promise<string>>();
+const own = (url: string) => { let at = kept.get(url); if (!at) { at = fetch(url).then(async (r) => { if (!r.ok) throw new Error(`${url}: ${r.status}`); return URL.createObjectURL(await r.blob()); }); at.catch(() => kept.delete(url)); kept.set(url, at); } return at; };
 function motes() { const n = 170, p = new Float32Array(n * 3), m = new Float32Array(n * 4), g = new THREE.BufferGeometry(); for (let i = 0; i < n; i++) { const a = Math.random() * 6.283, r = 2.7 * Math.sqrt(Math.random()); p.set([ROOM.x + r * Math.cos(a), Math.random() * 8, ROOM.z + r * Math.sin(a)], i * 3); m.set([Math.random(), Math.random(), Math.random(), Math.random()], i * 4); } g.setAttribute("position", new THREE.BufferAttribute(p, 3)); g.setAttribute("aMore", new THREE.BufferAttribute(m, 4)); return g; }
 const fontsOf = () => { const s = getComputedStyle(document.querySelector("main") ?? document.body), of = (k: string, or: string) => s.getPropertyValue(k).trim() || or; return { title: of("--font-display", "Georgia, serif"), text: of("--font-garamond", "Georgia, serif") }; };
 
@@ -42,7 +45,7 @@ export default function Treasury({ still, way }: { still: boolean; way: Way }) {
     let gone = false; const trash: { dispose: () => void }[] = [];
     void (async () => {
       const fonts = fontsOf(), loader = new GLTFLoader(); withDraco(loader);
-      const [model, light, env] = await Promise.all([loader.loadAsync("/models/vault.glb"), new LightMapLoader().loadAsync("/hall/light_vault.webp"), loadEnvironment(), ...[`700 40px ${fonts.title}`, `500 40px ${fonts.text}`, `600 40px ${fonts.text}`].map((f) => document.fonts.load(f, "0A").catch(() => []))]) as unknown as [{ scene: THREE.Group }, THREE.Texture, THREE.Texture | null];
+      const [model, light, env] = await Promise.all([own("/models/vault.glb").then((u) => loader.loadAsync(u)), own("/hall/light_vault.webp").then((u) => new LightMapLoader().loadAsync(u)), loadEnvironment(), ...[`700 40px ${fonts.title}`, `500 40px ${fonts.text}`, `600 40px ${fonts.text}`].map((f) => document.fonts.load(f, "0A").catch(() => []))]) as unknown as [{ scene: THREE.Group }, THREE.Texture, THREE.Texture | null];
       light.channel = 1; light.colorSpace = THREE.SRGBColorSpace; light.anisotropy = 4; light.needsUpdate = true; const made = stone(light); trash.push({ dispose: () => { (light.image as ImageBitmap).close?.(); light.dispose(); } }, ...Object.values(made));
       model.scene.traverse((o) => { const m = o as THREE.Mesh; if (!m.isMesh) return; trash.push(m.geometry); const old = m.material as THREE.Material; m.material = made[old.name] ?? made.iron; old.dispose(); });
       if (gone) return trash.forEach((t) => t.dispose());
@@ -50,7 +53,7 @@ export default function Treasury({ still, way }: { still: boolean; way: Way }) {
       const lamp = new THREE.PointLight("#ffb46a", 5.5, 6, 1.6), sky = new THREE.DirectionalLight("#7fb2ff", 1.5); lamp.position.set(13.1, 2.9, ROOM.z + 0.5); sky.position.set(ROOM.x - 2.2, 9, ROOM.z - 1.2); sky.target.position.set(14.4, 1.2, ROOM.z); room.add(lamp, sky, sky.target);
       const dust = new THREE.Points(motes(), new THREE.ShaderMaterial({ vertexShader: MOTE_VERT, fragmentShader: MOTE_FRAG, uniforms: uni, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })); (dust.material as THREE.ShaderMaterial).uniforms = uni; dust.frustumCulled = false; dust.renderOrder = 6; room.add(dust); trash.push(dust.geometry, dust.material as THREE.Material);
       const w = new Hanging(fonts, still, Math.min(8, gl.capabilities.getMaxAnisotropy())); wall.current = w; w.show(look()); room.add(w.group);
-      const figure = await loader.loadAsync((await fetchLooks()).banker?.url ?? BLANK.url).catch(() => loader.loadAsync(BLANK.url)).catch(() => null); if (gone) return; // without him the room still works
+      const figure = await own((await fetchLooks()).banker?.url ?? BLANK.url).then((u) => loader.loadAsync(u)).catch(() => loader.loadAsync(BLANK.url)).catch(() => null); if (gone) return; // without him the room still works
       if (figure) { const b = new Banker(figure.scene, still); room.add(b.group); man.current = { b, met: false, since: 0, told: "", read: 0 }; trash.push(b); if (process.env.NODE_ENV !== "production") (window as unknown as { __banker?: Banker }).__banker = b; }
       await gl.compileAsync(room, EYE.camera ?? new THREE.PerspectiveCamera(), room); if (gone) return;
       const pictures = new Set<THREE.Texture>([light]); w.group.traverse((o) => { const m = (o as THREE.Mesh).material as THREE.MeshBasicMaterial | undefined; if (m?.map) pictures.add(m.map); });

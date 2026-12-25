@@ -144,7 +144,7 @@ function Dust({ still }: { still: boolean }) {
 
 /** Whether the hall is being drawn at its restful pace. */
 const PULSE = { calm: false };
-const CALM_AFTER = 30_000, CALM_GAP = 1000 / 30;
+const CALM_AFTER = 8_000, REST_AFTER = 180_000, GAP = 1000 / 60, CALM_GAP = 1000 / 30, REST_GAP = 1000 / 20; // at most 60 pictures a second, also on a screen that shows 165: a third of the work, and nobody sees it. 30 when nothing is touched, 20 after three minutes
 
 /** Draws the frames: every one the screen can show while somebody is here or something happens, 30 a second when nothing has for a while, none when the hall can't be seen. */
 function Pulse({ asleep, live }: { asleep: boolean; live: React.RefObject<Live> }) {
@@ -160,7 +160,7 @@ function Pulse({ asleep, live }: { asleep: boolean; live: React.RefObject<Live> 
       const L = live.current;
       if (!STAGE.open || (SAFE.t > 0 && !SAFE.inside) || (L.letters.length && !SAFE.inside) || L.gaze || L.busy || L.burns.length || L.sorting) acted = at;
       PULSE.calm = at - acted > CALM_AFTER;
-      if (PULSE.calm && at - last < CALM_GAP - 3) return;
+      if (at - last < (at - acted > REST_AFTER ? REST_GAP : PULSE.calm ? CALM_GAP : GAP) - 3) return;
       last = at;
       advance((at - begun) / 1000);
     };
@@ -184,9 +184,9 @@ function Pace() {
     if (s.n < 90) return;
     const mean = s.sum / s.n, ratio = gl.getPixelRatio(), full = sharpest();
     s.n = s.sum = 0;
-    if (mean > 0.0185) {
+    if (mean > 0.022) { // the cap itself makes 18 ms on some screens
       s.good = 0;
-      if (++s.slow < 2 && mean < 0.025) return; // one hiccup is not a slow chip
+      if (++s.slow < 2 && mean < 0.03) return; // one hiccup is not a slow chip
       if (ratio > 0.72) { if (s.raised) s.wait = Math.min(64, s.wait * 2); setDpr(Math.max(0.7, ratio * 0.86)); s.skip = 30; } // that was too much: try again later, and later still each time
       s.slow = 0; s.raised = false;
     } else {

@@ -11,7 +11,7 @@ from .sources.inside import memory
 
 LOOK = 5  # seconds between two looks
 RENEW = 600  # Ollama lets a model go after brains.STAY without use, so it is told again well before that
-SHORT = 2.0  # GB of free memory below which the model leaves
+SHORT = 1.2  # GB of free memory below which the model leaves
 SPARE = 1.5  # GB that must be free beyond what the model needs, before it comes back after that
 REST = 600  # seconds it then stays away at least, so that it doesn't come and go
 

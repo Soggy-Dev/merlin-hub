@@ -53,15 +53,16 @@ services:
       - "host.docker.internal:host-gateway"
 
   frontend:
-    build: ./frontend
+    build:
+      context: ./frontend
+      args:  # written into the pages when they are built: after a change, run it with --build
+        - NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL:-http://localhost:8000}
+        - NEXT_PUBLIC_WS_URL=${NEXT_PUBLIC_WS_URL:-ws://localhost:8000/ws}
     container_name: merlin-frontend
     ports:
       # This computer only, like the backend.
       - "127.0.0.1:3000:3000"
       - "[::1]:3000:3000"
-    environment:
-      - NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL:-http://localhost:8000}
-      - NEXT_PUBLIC_WS_URL=${NEXT_PUBLIC_WS_URL:-ws://localhost:8000/ws}
     volumes:  # a new agent or character model needs no rebuild
       - ./frontend/public/agents.json:/app/public/agents.json:ro
       - ./frontend/public/topics.json:/app/public/topics.json:ro
