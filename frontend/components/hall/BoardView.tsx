@@ -6,7 +6,7 @@ import { askOpinion, auditInfo, dollars, moneyLine, startAudit, type AuditInfo, 
 import { appOf, copy, useReply } from "../reply";
 import { auditedBy } from "../status";
 import { topicName, type Topic } from "../topics";
-import { BOARDS, boardFor, onGreat, slateOn, waits, type BoardId } from "./board";
+import { BOARDS, boardFor, onGreat, slateOn, waits, type BoardId } from "./slates";
 import { AskLine, BriefPage, useBriefing } from "./Briefing";
 import Chart from "./Chart";
 import { ASK_EXPORT, setExport, setExportTopic } from "../guard";

@@ -6,6 +6,7 @@ import { alone, hearing, look, open, pcm, useHearing, weigh, which, type Ear } f
 import Gear from "./Gear";
 import { onScreen, SCREEN } from "./screen";
 import { duck, early, readManner, speak, stop, tune, useVoice, type Who } from "./voice";
+import { loud } from "./music";
 import { useSteady } from "../steady";
 import css from "./mic.module.css";
 
@@ -37,7 +38,8 @@ interface Heard { speech: boolean; off?: string; began?: boolean; over?: boolean
 const DEAF: Record<string, string> = { muted: "Muted: he doesn’t speak, and doesn’t listen for his name", locked: "Not listening: the computer is locked", game: "Not listening while a game is running", off: "" };
 
 /** Talking to Merlin, and in the vault to the banker. The microphone is on while the button or the space bar is held, and, unless that is switched off under the gear, all the time the hall is open: then the briefing program on this computer waits for a name. */
-export default function Mic({ away, onDo, onEntry }: { away: boolean; onDo: (d: Deed) => void; onEntry: (id: string) => void }) {
+export default function Mic({ away, onDo, onEntry, typed }: { away: boolean; onDo: (d: Deed) => void; onEntry: (id: string) => void; typed?: React.RefObject<((text: string) => void) | null> }) {
+  const [ink, setInk] = useState(false), [fresh, setFresh] = useState(false); // `ink`: asked in writing, so the answer is written too. `fresh`: he has just become ready
   const { manner: m, speaking, trouble } = useVoice(), place = useSyncExternalStore(watch, top, () => null);
   const [state, setState] = useState<State>("idle"), [shown, setShown] = useState<Shown | null>(null), [waiting, setWaiting] = useState(false), [gear, setGear] = useState(false), [using, setUsing] = useState(""), [again, setAgain] = useState(0), [mending, setMending] = useState<string | null>(null), asked = useRef("");
   const known = useHearing(), mic = which(known);
@@ -63,6 +65,7 @@ export default function Mic({ away, onDo, onEntry }: { away: boolean; onDo: (d: 
   });
   const answer = useSteady(async (text: string) => { const mine = ++turn.current; asked.current = ""; setMending(null); setState("working"); setShown({ ...NOTHING, heard: text }); try { await ask({ text }, text, mine); } catch (e) { if (mine === turn.current) { setState("idle"); setShown({ ...NOTHING, heard: text, note: (e as Error).message }); } } });
 
+  useEffect(() => { if (!typed) return; typed.current = (text) => { setInk(true); stop(); void answer(text); }; return () => { typed.current = null; }; }, [typed, answer]);
   /** What was heard, on its way to an answer. If the ears aren't sure, he asks first; "yes" then means what he asked. */
   const take = useSteady(async (text: string, ask: string) => {
     const doubt = asked.current; asked.current = "";
@@ -81,7 +84,7 @@ export default function Mic({ away, onDo, onEntry }: { away: boolean; onDo: (d: 
   });
   // ---- while it is held
   const begin = useSteady(async () => {
-    if (held.current || away) return;
+    if (held.current || away) return; setInk(false);
     held.current = true; turn.current++; since.current = performance.now(); kept.current = steady.current ? lately.current.slice(-PRE) : []; stop(); setMending(null); setShown(null); setState(steady.current ? "listening" : "opening"); setUsing(steady.current?.name ?? "");
     void tell("private/ready", {}).catch(() => {});
     if (m?.captions) void follow(turn.current); // only where the words are shown: it keeps the ears busy
@@ -144,14 +147,18 @@ export default function Mic({ away, onDo, onEntry }: { away: boolean; onDo: (d: 
     return () => { gone = true; back(); steady.current?.close(); steady.current = null; lately.current = []; setWaiting(false); duck(false); };
   }, [listens, heard, mic, again]);
 
+  const ready = !!m?.warm?.ready;
+  useEffect(() => { if (!ready) return; setFresh(true); const t = setTimeout(() => setFresh(false), 12_000); return () => clearTimeout(t); }, [ready]);
+
   // ---- what was said goes away by itself, unless it is being read
   const box = useRef<HTMLElement>(null);
   useEffect(() => { if (!shown || speaking || state !== "idle" || mending !== null) return; const t = setInterval(() => { if (!box.current?.matches(":hover, :focus-within")) setShown(null); }, shown.sources.length || shown.ask ? 25_000 : 11_000); return () => clearInterval(t); }, [shown, speaking, state, mending]);
   const shut = useCallback(() => { turn.current++; asked.current = ""; setMending(null); stop(); setShown(null); setState("idle"); }, []);
-  if (!place || away || (m && !m.hears)) return null;
-  const plain = !!m?.captions, silent = !!(shown?.said && trouble), full = !!shown && (plain || silent || !!shown.note || mending !== null || (!!shown.ask && !waiting)); // the words only with captions, or if they can't be heard
+  const deaf = !!m && !m.hears; if (!place || away || (deaf && !typed)) return null;
+  const plain = !!m?.captions || ink, silent = !!(shown?.said && trouble), full = !!shown && (plain || silent || !!shown.note || mending !== null || (!!shown.ask && !waiting)); // the words only with captions, or if they can't be heard
   const lamp = state === "opening" ? "opening" : state === "listening" ? "listening" : speaking ? "speaking" : state === "working" ? "thinking" : waiting ? "listening" : "off";
   const words = state === "opening" ? "Opening the microphone…" : state === "listening" ? `Listening${using && `: ${using}`}` : lamp === "speaking" ? "Speaking" : lamp === "thinking" ? "Thinking" : m?.warm && !m.warm.ready ? "Warming up" : waiting ? "Ready, listening for a name" : DEAF[why] || (m?.warm?.ready ? "Ready" : "");
+  loud.does = state === "idle" && !speaking ? "off" : lamp;
   return createPortal(
     <>
       {shown && (full || (shown.links && shown.sources.length > 0)) && <aside ref={box} className={css.words} aria-label="Merlin">
@@ -163,7 +170,7 @@ export default function Mic({ away, onDo, onEntry }: { away: boolean; onDo: (d: 
         <button type="button" className={css.shut} aria-label="Close" onClick={shut}>×</button>
       </aside>}
       {gear && <Gear onLeave={() => setGear(false)} />}
-      <div className={css.mic} data-state={state} data-lamp={gear ? "listening" : lamp}>
+      {!deaf && <div className={css.mic} data-state={state} data-lamp={gear ? "listening" : lamp}>
         <button type="button" className={css.hold} aria-label="Hold to talk to Merlin" title={`${words && `${words}. `}Hold to talk to Merlin. ${known.hearing.key.name} does the same.`} aria-pressed={state === "listening"}
           onPointerDown={(e) => { if (e.button === 0) { e.preventDefault(); void begin(); } }} onContextMenu={(e) => e.preventDefault()} onKeyDown={(e) => { if (e.key === " " || e.key === "Enter") { e.preventDefault(); e.stopPropagation(); if (!e.repeat) void begin(); } }} onKeyUp={(e) => { if (e.key === " " || e.key === "Enter") { e.preventDefault(); void end(); } }}>
           <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden><rect x="9" y="3.5" width="6" height="11" rx="3" /><path d="M5.8 11.5a6.2 6.2 0 0 0 12.4 0M12 17.7v3M9 20.7h6" /></svg><i className={css.light} />
@@ -174,7 +181,7 @@ export default function Mic({ away, onDo, onEntry }: { away: boolean; onDo: (d: 
         {m && <button type="button" className={css.gear} aria-label="Mute" title={m.muted ? "Muted. Click to let him speak and listen again." : "Mute: he doesn’t speak, and doesn’t listen for his name"} aria-pressed={m.muted} onClick={() => void tune({ muted: !m.muted })}>
           <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z" />{m.muted ? <path d="M15.5 9.5l5 5M20.5 9.5l-5 5" /> : <path d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.8a7.4 7.4 0 0 1 0 10.4" />}</svg>
         </button>}
-        <p className={css.state} role="status" data-quiet={!plain && state !== "opening" && state !== "listening"}>{words}</p>
-      </div>
+        <p className={css.state} role="status" data-quiet={!m?.captions && !fresh && state !== "opening" && state !== "listening" && (!m?.warm || m.warm.ready)}>{words}</p>
+      </div>}
     </>, place);
 }

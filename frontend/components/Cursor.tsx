@@ -1,5 +1,6 @@
 "use client";
 
+import { usePathname } from "next/navigation";
 import { useEffect, useRef } from "react";
 
 // A ring + dot cursor that eases toward the pointer and snaps onto interactive elements.
@@ -9,11 +10,12 @@ const HOT = "a, button, select, input, textarea, label, summary, [role='button']
 export default function Cursor() {
   const ring = useRef<HTMLDivElement>(null);
   const dot = useRef<HTMLDivElement>(null);
+  const plain = usePathname() === "/hall/light"; // light mode keeps the computer's own pointer, which costs nothing
 
   useEffect(() => {
     const fine = window.matchMedia("(pointer: fine)").matches;
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (!fine || reduce) return;
+    if (!fine || reduce || plain) return;
 
     let tx = -100, ty = -100; // pointer
     let rx = -100, ry = -100; // ring
@@ -46,9 +48,10 @@ export default function Cursor() {
         tw = th = 34;
         if (!document.body.dataset.sceneHot) document.body.classList.remove("cursor-hot");
       }
+      go();
     };
-    const onDown = () => (down = true);
-    const onUp = () => (down = false);
+    const onDown = () => { down = true; go(); };
+    const onUp = () => { down = false; go(); };
 
     const tick = () => {
       const px = snapX ?? tx;
@@ -64,13 +67,15 @@ export default function Cursor() {
         ring.current.style.borderRadius = snapX === null ? "2px" : "4px";
       }
       if (dot.current) dot.current.style.transform = `translate3d(${tx - 2}px, ${ty - 2}px, 0)`;
-      raf = requestAnimationFrame(tick);
+      const there = Math.abs(px - rx) + Math.abs(py - ry) + Math.abs(tw - w) + Math.abs(th - h) < 0.1;
+      raf = there ? 0 : requestAnimationFrame(tick); // it rests with the mouse: drawn on and on, it kept the whole page being put together at the screen's full rate
     };
+    const go = () => { raf ||= requestAnimationFrame(tick); };
 
     window.addEventListener("pointermove", move, { passive: true });
     window.addEventListener("pointerdown", onDown);
     window.addEventListener("pointerup", onUp);
-    raf = requestAnimationFrame(tick);
+    go();
     return () => {
       cancelAnimationFrame(raf);
       window.removeEventListener("pointermove", move);
@@ -78,8 +83,9 @@ export default function Cursor() {
       window.removeEventListener("pointerup", onUp);
       document.body.classList.remove("has-cursor", "cursor-hot");
     };
-  }, []);
+  }, [plain]);
 
+  if (plain) return null;
   return (
     <>
       <div ref={ring} className="relic-cursor-ring" aria-hidden />

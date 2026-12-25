@@ -151,10 +151,12 @@ function Pulse({ asleep, live }: { asleep: boolean; live: React.RefObject<Live> 
   const advance = useThree((s) => s.advance), off = useRef(asleep);
   off.current = asleep;
   useEffect(() => {
-    let raf = 0, begun = performance.now(), last = begun, acted = begun, slept = 0;
+    let raf = 0, begun = performance.now(), last = begun, acted = begun, slept = 0, seen = begun;
     const wake = () => { acted = performance.now(); }, on = ["pointermove", "pointerdown", "keydown", "wheel", "focus"] as const;
     const beat = (at: number) => {
       raf = requestAnimationFrame(beat);
+      const gap = at - seen; seen = at;
+      if (document.hidden || gap > 900) return; // out of sight: some windows go on at one picture a second when they are minimised
       if (off.current) { slept ||= at; return; }
       if (slept) { begun += at - slept; last = acted = at; slept = 0; }
       const L = live.current;

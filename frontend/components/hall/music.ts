@@ -6,7 +6,7 @@ const URL_ = process.env.NEXT_PUBLIC_BRIEFING_URL || "http://127.0.0.1:8787", KE
 /** How loud the music is right now, 0 to 1: bass, middle, treble. All 0 while the switch is off, and then the orb is as it always was. */
 const heard = { low: 0, mid: 0, high: 0 };
 /** How loud Merlin is right now; the orb pulses with the words too. */
-export const loud = { voice: 0 };
+export const loud: { voice: number; does: "off" | "opening" | "listening" | "thinking" | "speaking" } = { voice: 0, does: "off" }; // `does`: the lamp of the talk button
 export const shown = { low: 0, mid: 0, high: 0, beat: 0, mean: 0 };
 
 /** Once per frame: rises at once with a beat, falls back softly. */
