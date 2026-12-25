@@ -4,6 +4,7 @@ Merlin is a calm butler: short, a little dry, honest, "Sir" about once in a repl
 Three rules that a test checks: nobody ever tells the owner to buy or sell, debt and missed bills get one calm line, and a good mood needs good numbers."""
 import random
 import re
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 WHO = {"merlin": "Merlin", "banker": "The banker"}
@@ -47,9 +48,10 @@ LINES: Dict[str, Dict[str, List[str]]] = {
     "unsure": {"merlin": ["I don’t know that for certain, Sir. Shall I look it up?"], "banker": ["I do not know that for certain, Sir. Shall I look it up?"]},
     "not_found": {"merlin": ["I looked, Sir, and found nothing I’d trust."], "banker": ["I have looked, Sir, and found nothing that I should trust."]},
     "cant_look": {"merlin": ["I can’t look that up just now, Sir, and I’d rather not guess."], "banker": ["I am unable to look that up at present, Sir, and I should not care to guess."]},
-    "from_plan": {"merlin": ["The free Gemini key is used up for today, Sir, so I asked your Google plan."], "banker": ["The free Gemini key is exhausted for today, Sir, so I have consulted your Google plan."]},
-    "from_here": {"merlin": ["The free Gemini key is used up for today, Sir, so this is only from the model on this computer."], "banker": ["The free Gemini key is exhausted for today, Sir, so this comes only from the model on this computer."]},
-    "used_up": {"merlin": ["The free Gemini key is used up for today, Sir, and I’d rather not guess."], "banker": ["The free Gemini key is exhausted for today, Sir, and I should not care to guess."]},
+    "from_plan": {"merlin": ["{limits}, Sir, so I asked your Google plan."], "banker": ["{limits}, Sir, so I have consulted your Google plan."]},
+    "from_grok": {"merlin": ["{limits}, Sir, so I asked Grok."], "banker": ["{limits}, Sir, so I have consulted Grok."]},
+    "from_here": {"merlin": ["{limits}, Sir, so this is only from the model on this computer."], "banker": ["{limits}, Sir, so this comes only from the model on this computer."]},
+    "used_up": {"merlin": ["{limits}, Sir, and I’d rather not guess."], "banker": ["{limits}, Sir, and I should not care to guess."]},
     "stays_here": {"merlin": ["I don’t know that for certain, Sir, and the question touches on something private, so I won’t send it out to look it up."], "banker": ["I do not know that for certain, Sir, and as the question touches on private matters, I shall not send it out."]},
     "very_well": {"merlin": ["Very good, Sir."], "banker": ["As you wish, Sir."]},
     "found": {"merlin": ["This is what I have on that, Sir."], "banker": ["This is what I hold on the matter, Sir."]},
@@ -123,6 +125,27 @@ def say(who: str, key: str, /, **values: Any) -> str:
 def steady(day: Any, who: str, key: str, /, **values: Any) -> str:
     """For the briefing: the same line all day, another tomorrow."""
     return _fill(random.Random(f"{day}{who}{key}").choice(LINES[key][who]), values)
+
+
+def until(at: str, now: Optional[datetime] = None) -> str:
+    """" until 4:29 PM", with the day when that isn't today. "" when nobody knows."""
+    if not at:
+        return ""
+    here, now = datetime.fromisoformat(at.replace("Z", "+00:00")).astimezone(), (now or datetime.now(timezone.utc)).astimezone()
+    days = (here.date() - now.date()).days
+    return f" until {'' if not days else 'tomorrow at ' if days == 1 else f'{here:%A} at ' if days < 7 else f'{here:%B} {here.day} at '}{here:%I:%M %p}".replace(" 0", " ")
+
+
+def limits(rows: List[Dict[str, Any]], now: Optional[datetime] = None) -> str:
+    """Whose limit is in the way and until when, as router/ask.py found it. The provider's own and the hub's careful one below it are never mixed up."""
+    said = []
+    for r in rows:
+        of = r["of"].replace("'", "’")
+        what = {"google": f"Google’s limit is reached for {of}", "grok": "Grok’s free limit is reached", "hub": f"{'by an estimate, ' if r.get('guess') else ''}the hub’s safety limit is reached for {of}"}.get(
+            r["what"], f"{'Grok' if 'Grok' in of else 'Google'} is refusing questions for the moment, though there is room left, and rests")
+        said.append(what + until(r["until"], now))
+    text = ", and ".join(said)
+    return text[:1].upper() + text[1:]
 
 
 SIR = r",? Sir(?=[,.;:?])"  # as an address; "Sir Demo Person" in a headline is somebody's name

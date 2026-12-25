@@ -78,11 +78,11 @@ async def ask_plan(name: str, system: str, text: str, kind: str, **more: Any) ->
 
 
 async def research(question: str) -> Dict[str, Any]:
-    """Live research by Grok: {ok, text, model, seconds, why, links: [{url, seen}]}. The router compares the question with the owner's own designs first, see router/own_design.py."""
+    """Live research by Grok, or by Gemini when his free week is full: {ok, text, model, seconds, why, by, note, links: [{url, seen}]}. The router compares the question with the owner's own designs first, see router/own_design.py."""
     if not plan("grok_cli"):
         return {"ok": False, "why": "The subscriptions are only used with the new routing"}
     try:
-        return await asyncio.to_thread(ask, "/cli/research", {"question": question}, plan("grok_cli")["timeout_sec"] + 90)
+        return await asyncio.to_thread(ask, "/cli/research", {"question": question}, plan("grok_cli")["timeout_sec"] + (plan("gemini_cli") or {}).get("timeout_sec", 0) + 90)
     except (Away, No) as exc:
         return {"ok": False, "why": str(exc)[:1].upper() + str(exc)[1:]}
 

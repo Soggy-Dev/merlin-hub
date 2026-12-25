@@ -10,6 +10,7 @@ import pytest
 from router import ask, config, dlp_gate, quick, service
 from router.executors import base, gemini_cli
 
+from conftest import agy_usage
 from test_ask import OWN, Start
 
 Q = "When did the Berlin Wall fall?"
@@ -145,7 +146,8 @@ def test_the_key_keeps_enough_for_spoken_questions(make, cfg):
     now = counts.key(day)
     assert (now["used"], now["left"], now["left_for_audits"], now["spoken"]) == (3, 3, 0, 0)
     assert [list(a.spoken(f"{Q} {n}"))[-1]["ok"] for n in range(4)] == [True, True, True, False]
-    assert list(a.spoken(Q))[-1]["used_up"] and counts.key(day)["spoken"] == 3 and len(g.calls) == 3
+    limit = list(a.spoken(Q))[-1]["limit"]
+    assert (limit["what"], limit["of"], limit["until"][:16]) == ("hub", "the free Gemini key", "2026-12-11T08:00") and counts.key(day)["spoken"] == 3 and len(g.calls) == 3
     b.clock.sleep(24 * 3600)
     assert counts.key(a.free.day())["used"] == 0 and list(a.spoken(Q))[-1]["ok"]
 
@@ -156,9 +158,9 @@ def test_the_second_model_counts_too_and_google_may_say_that_the_day_is_over(mak
     assert a.free.counts.key(a.free.day())["used"] == 2
     over = quick.Refused(429, '"quotaId": "GenerateRequestsPerDayPerProject"')
     a, _, _ = make(first=[over], second=[over])
-    assert list(a.spoken(Q))[-1]["used_up"] and a.free.used_up()
+    assert list(a.spoken(Q))[-1]["limit"]["what"] == "google" and a.free.used_up()  # it said so itself
     a, _, _ = make(first=[quick.Refused(429, "slow down")], second=[OSError()])
-    assert not list(a.spoken(Q))[-1]["used_up"]
+    assert not list(a.spoken(Q))[-1]["limit"]
 
 
 def test_the_cards_see_the_day(cfg, make):
@@ -179,13 +181,17 @@ def test_a_test_is_played_again_and_leaves_half_to_the_owner(make, cfg):
     assert list(a.spoken("Why is the sky blue?"))[-1]["ok"] and list(a.spoken(Q))[-1]["ok"] and len(g.calls) == 4  # the owner's own are always asked anew
 
 
-def test_a_test_never_takes_more_than_half_of_a_plan(make, cfg):
-    a, _, _ = make()
-    cap = cfg["windows"]["gemini_cli"]["5HR"]["tokens"]
-    assert a.general(Q, test=True)["ok"] and a.general(Q, test=True)["ok"] and len(a.clis["gemini_cli"].start.calls) == 1
-    a.throttle.used("gemini_cli", int(cap * 0.3))  # 30%, and one more like that would be 60
-    got = a.general("Why is the sea salty?", test=True)
-    assert not got["ok"] and "kept for the owner" in got["why"] and a.general("Why is the sea salty?")["ok"]
+def test_a_test_never_takes_more_than_half_of_a_plan_or_goes_on_blind(make, cfg):
+    a, _, b = make()
+    start = a.clis["gemini_cli"].start
+    assert a.general(Q, test=True)["ok"] and a.general(Q, test=True)["ok"] and len(start.calls) == 1
+    for says in (agy_usage(five=45), None):  # 55% used, and one that can't be read
+        start.plans.agy = says
+        a.meters.look("gemini_cli", 0)
+        got = a.general("Why is the sea salty?", test=True)
+        assert not got["ok"] and "kept for the owner" in got["why"] and len(start.calls) == 1
+    assert a.general("Why is the sea salty?")["ok"]  # the owner's own is asked all the same
+    assert a.throttle.today("gemini_cli")["runs"] == 1  # and only that one is counted
 
 
 def test_settings_that_would_open_too_much(cfg):

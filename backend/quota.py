@@ -190,6 +190,7 @@ class ModelBudget:
     def __init__(self, counts: Optional[usage.Counts] = None) -> None:
         self._counts = counts or (usage.RouterCounts() if merlin_router.V2 else usage.Counts())
         self._cooldown_until: Dict[str, float] = {}  # model -> monotonic deadline
+        self._full_at_google: Dict[str, str] = {}  # model -> the day for which Google itself said that it is used up
 
     def _ask(self, what, *args):
         try:
@@ -218,8 +219,10 @@ class ModelBudget:
     def cooldown_remaining(self, model: str) -> float:
         return max(0.0, self._cooldown_until.get(model, 0.0) - time.monotonic())
 
-    def cooldown(self, model: str, seconds: float) -> None:
+    def cooldown(self, model: str, seconds: float, google_full: bool = False) -> None:
         self._cooldown_until[model] = time.monotonic() + seconds
+        if google_full:
+            self._full_at_google[model] = _pacific_day()
 
     def capped(self, chain: List[ModelChoice]) -> List[ModelChoice]:
         """The models that have used all their requests for today, or may not touch what is left of the free key."""
@@ -249,13 +252,13 @@ class ModelBudget:
     def limits(self, chain: List[ModelChoice]) -> str:
         """Which daily caps are reached, in plain words. Empty when none is."""
         today = self._today()
-        full = [f"{m.said} has reached its daily cap of {cap_of(m)}." for m in chain if self._full(m, today)]
-        return " ".join([*full, *(["The rest of the free Gemini key's day is kept for your spoken questions."] if self.kept(chain) else [])])
+        full = [f"The hub's safety limit is reached for {m.said}: {cap_of(m)} requests a day, until midnight in California." for m in chain if self._full(m, today)]
+        return " ".join([*full, *(["The hub's safety limit for audits is reached: the rest of the free Gemini key's day is kept for your spoken questions, until midnight in California."] if self.kept(chain) else [])])
 
     def why_not(self, chain: List[ModelChoice]) -> str:
         """Why each model that cannot be used now is out."""
         full, usable = self.capped(chain), self.usable(chain)
-        resting = [f"{m.said} is resting after a refused or failed request." for m in chain if m not in full and m not in usable]
+        resting = [f"Google's limit is reached for {m.said}, until midnight in California." if self._full_at_google.get(m.key) == _pacific_day() else f"{m.said} is resting after a refused or failed request." for m in chain if m not in full and m not in usable]
         return " ".join(filter(None, [self.limits(chain), *resting]))
 
     def snapshot(self, chain: List[ModelChoice]) -> List[dict]:

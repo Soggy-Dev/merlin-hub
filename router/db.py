@@ -43,7 +43,8 @@ CREATE TABLE IF NOT EXISTS quota_windows (
   told_pct REAL, told_until TEXT,               -- what the provider itself said, which wins over the estimate
   PRIMARY KEY (provider, window_type)
 );
-CREATE TABLE IF NOT EXISTS usage_events (provider TEXT NOT NULL, at TEXT NOT NULL, tokens INTEGER NOT NULL DEFAULT 0, cached INTEGER NOT NULL DEFAULT 0); -- cached: how many of the tokens were read before
+CREATE TABLE IF NOT EXISTS usage_events (provider TEXT NOT NULL, at TEXT NOT NULL, tokens INTEGER NOT NULL DEFAULT 0, cached INTEGER NOT NULL DEFAULT 0, test INTEGER NOT NULL DEFAULT 0); -- cached: how many of the tokens were read before; test: not one of the owner's own questions
+CREATE TABLE IF NOT EXISTS grok_answers (asked TEXT PRIMARY KEY, at TEXT NOT NULL, answer_json TEXT NOT NULL); -- asked: a hash of the question. The same one again doesn't cost his free week anything
 CREATE INDEX IF NOT EXISTS idx_usage ON usage_events(provider, at);
 CREATE TABLE IF NOT EXISTS api_spend_ledger (
   spend_id INTEGER PRIMARY KEY AUTOINCREMENT, month_ym TEXT NOT NULL, provider TEXT NOT NULL,
@@ -96,8 +97,10 @@ class Database:
         self.file.parent.mkdir(parents=True, exist_ok=True)
         with self.open() as c:
             c.executescript("PRAGMA journal_mode = WAL;" + SCHEMA)
-            if "cached" not in [r["name"] for r in c.execute("PRAGMA table_info(usage_events)")]:  # a database from before 2026-12-25
-                c.execute("ALTER TABLE usage_events ADD COLUMN cached INTEGER NOT NULL DEFAULT 0")
+            there = [r["name"] for r in c.execute("PRAGMA table_info(usage_events)")]
+            for name in ("cached", "test"):  # a database from before 2026-12-25
+                if name not in there:
+                    c.execute(f"ALTER TABLE usage_events ADD COLUMN {name} INTEGER NOT NULL DEFAULT 0")
 
     @contextmanager
     def open(self) -> Iterator[sqlite3.Connection]:

@@ -3,9 +3,9 @@ what leaves this computer for it: the question alone, never an entry, a figure o
 
   easy    the model on this computer: advice, a joke, a chat, and the well-known facts of known.py, which code checks
   facts   Gemini's fast model on the free key, heard from its first sentence on, and the owner's own plan when that can't: exact names, dates and numbers, which a small model makes up
-          without noticing, and everything technical, medical, legal or about money. "Go deeper" goes the same way. When the free key's day is used up he says so, and the plan or the
+          without noticing, and everything technical, medical, legal or about money. "Go deeper" goes the same way. When a limit is in the way he says which one and until when, and the plan or the
           model on this computer answers
-  live    a web search by Gemini, and by Grok when that finds nothing: anything recent
+  live    a web search by Gemini, and by Grok when that can't answer: anything recent
 Claude, ChatGPT and the paid key are never asked."""
 import json
 import re
@@ -45,9 +45,20 @@ SERIOUS = (r"\b(?:dose|dosage|medicines?|medications?|pills?|tablets?|vitamins?|
            r"|volts?|voltage|amps?|wir(?:e|ing)|solder\w*|batter(?:y|ies)|engines?|torque|gas leak|chemicals?|bleach|ammonia)\b")  # advice where a mistake does harm: never from the small model
 EXACT = (r"^(?:so |and |but |tell me )?(?:who|whose|when|where|which)\b|^what(?:'s| is| are| was| were)\b(?!.*\b(?:good|nice|fun|best|better|like|wrong|up)\b)|\bhow (?:many|much|long|tall|high|far|old|big|large|fast|heavy|deep|hot|cold|wide)\b|\bwhat (?:year|date|day|country|city|state|team|language|movie|film|book)\b|\b(?:capital|population|distance|speed of|temperature|boil\w*|melt\w*|record|named|called|founded|born|died|dose|dosage|medicine|medication|pills?|symptoms?|legal|illegal|laws?|tax(?:es)?|visa|aircraft|aerodynam\w*|airfoils?|aerofoils?|stall\w*|drag|torque|voltage|thrust to weight|center of gravity|stability|composites?)\b|\d")
 
-RULES = ("You are answering aloud. You can chat, give everyday advice and explain in general terms how things work. Asked for a joke, a riddle or a poem, give a short, clean one. The owner can also ask you about their entries, calendar, weather, stocks and news, or to open a page, but none of that is in front of you now: never state anything about it.\n"
-         "Write for the ear: whole, connected sentences, as people talk, with everyday words. No markup, no lists, no brackets. Be concrete: asked for names, ideas or tips, give two or three of them at once. Don't offer anything more. {long} Never invent a fact. If a good answer needs an exact name, date, number or quotation, or you are not certain of it, reply with the single word LOOKUP.")
-SHORT, LONG = "Answer in 2 or 3 connected sentences, at most 50 words. The first one has at most 9 words, and the others follow on from it.", "Give a longer answer of 5 to 8 connected sentences, at most 140 words. The first one has at most 9 words."
+# For the model on this computer. How it sounds comes from the three examples more than from the rules; the owner chose it by ear on 2026-12-25.
+TALKS = {
+    "merlin": "You are a calm, courteous butler. Your answers are read out by a voice, so you talk the way a well-read person talks to a friend at the table: in flowing, properly punctuated sentences, never in clipped ones.",
+    "banker": "You are a private banker of the old school, formal and polite. Your answers are read out by a voice, so you talk in flowing, properly punctuated sentences, never in clipped ones, and you never shorten a word: 'it is', not 'it's'.",
+}
+RULES = ("Every sentence tells the listener something they want to know: how, why, who or what happened. Leave out remarks about how remarkable or lovely it is. Don't say 'Sir'.\n{day}\n"
+         "{long} The first one already answers the question. No lists and no markup. Asked for a joke, tell a short one with a punch line, and nothing else.\n"
+         "The owner's own entries, calendar, money and news aren't in front of you: never state anything about them.\n"
+         "Everything well known you simply answer, and jokes, names and advice you simply give. Only if the question is about something from the last few months, reply with the one word LOOKUP and nothing else. "
+         "Never make up a name, a date or a number.\n\nThis is how your answers sound:\n"
+         "Question: Why does bread rise?\nAnswer: Bread rises because the yeast in the dough feeds on its sugars and gives off a gas. That gas is caught in thousands of tiny bubbles, which is why the loaf swells and turns light in the oven.\n"
+         "Question: Who wrote Dracula?\nAnswer: Dracula was written by Bram Stoker, an Irish author who managed a London theatre for most of his life. It came out in 1897 and has hardly been out of print since.\n"
+         "Question: Any tips for a long flight?\nAnswer: Choose an aisle seat if you can, so you can get up and stretch without climbing over anybody. A bottle of water and a decent pair of headphones will do most of the rest.")
+SHORT, LONG = "Answer in 2 sentences, or 3 at most, of roughly 15 to 25 words each.", "Give the longer version, in 5 to 7 sentences of roughly 15 to 25 words each, and tell it as a story that moves forward."
 ALONE = ("Rewrite the owner's last question so that it can be understood on its own. Put names in place of he, she, it, him, that, there or \"the second one\", taken from the talk before it. "
          "If it already stands on its own, repeat it unchanged. Never answer it, and add nothing that wasn't asked. Reply with the question only.")
 
@@ -106,7 +117,7 @@ def alone(brain: Any, text: str, before: List[Tuple[str, str]]) -> str:
 def think(brain: Any, who: str, question: str, before: List[Tuple[str, str]], long: bool = False) -> str:
     """The answer of the model on this computer, or "" when it isn't sure. A number that it brings up itself counts as unsure: that is where small models make things up."""
     asked = (f"What was said before:\n{talk_before(before)}\n\n" if before else "") + f"Question: {question}"
-    said = brain.ask(f"{manner.STYLE[who]} Don't say 'Sir'.\nToday is {datetime.now():%A, %B %d, %Y}.\n{RULES.format(long=LONG if long else SHORT)}", asked, most=260 if long else 110, stay=brains.STAY)
+    said = brain.ask(f"{TALKS[who]} {RULES.format(day=f'Today is {datetime.now():%A, %B %d, %Y}.', long=LONG if long else SHORT)}", asked, most=300 if long else 130, stay=brains.STAY)
     said = " ".join(re.sub(r"[*_`#]+", "", said).split())
     if not said or re.search(r"\bLOOK ?UP\b", said):
         return ""
@@ -186,9 +197,9 @@ def router() -> Tuple[str, str]:
 
 
 def look(question: str, live: bool, long: bool, who: str, test: bool = False) -> Dict[str, Any]:
-    """{ok, said, word, links, model, private} from the owner's plans. The router compares the question with the owner's own designs and runs DLP first, so without a router nothing leaves at all."""
+    """{ok, said, word, links, model, private, limits} from the owner's plans. The router compares the question with the owner's own designs and runs DLP first, so without a router nothing leaves at all."""
 
-    nothing = {"ok": False, "said": "", "word": "", "links": [], "model": "", "private": False}
+    nothing = {"ok": False, "said": "", "word": "", "links": [], "model": "", "private": False, "limits": []}
     try:
         url, secret = router()
     except ValueError:

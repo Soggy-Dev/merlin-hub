@@ -26,7 +26,7 @@ export function useGrok(tell: (text: string) => void, onDone: () => void) {
     setBusy(question); setWrong("");
     const got = await askGrok(question);
     setBusy("");
-    if (got.why) { setWrong(got.why); tell(`Grok didn’t answer. ${got.why}`); } else { tell("Grok’s answer is in."); onDone(); }
+    if (got.why) { setWrong(got.why); tell(`Grok didn’t answer. ${got.why}`); } else { tell(got.notice || "Grok’s answer is in."); onDone(); }
   };
   return { busy, wrong, ask };
 }

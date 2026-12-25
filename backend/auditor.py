@@ -346,7 +346,7 @@ async def _call_audit_chain(
                     print(f"[auditor] {sub_id}: {model.said} refused ({said}), asking once more in {wait:.0f}s", flush=True)
                     await asyncio.sleep(wait)
                     continue
-                quota.budget.cooldown(model.key, rest)
+                quota.budget.cooldown(model.key, rest, quota.is_quota_error(exc) and quota.is_daily_quota(exc))
                 print(f"[auditor] {sub_id}: {model.said} did not answer ({said})", flush=True)
                 tries.append({"model": model.name, "problem": said})
                 break

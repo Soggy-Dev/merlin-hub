@@ -1,6 +1,6 @@
 """Asks one of your plans about one made-up entry with a planted mistake, through the router's own checks, and shows the model, the time and the answer.
 
-    python tools/try_cli.py claude | codex | gemini | grok      (nothing of yours is sent)
+    python tools/try_cli.py claude | codex | gemini      (nothing of yours is sent; Grok is never used for tests)
 """
 import json
 import sys
@@ -20,7 +20,7 @@ def main() -> None:
     a = ask.Asker(cfg, db.Database(config.path(cfg["paths"]["database"])), dlp_gate.Gate(cfg))
     if why := a.kept(name):
         raise SystemExit(why)
-    got = a.ask(name, SYSTEM, json.dumps(ENTRY, indent=1), "opinion", ref="made-up test")
+    got = a.ask(name, SYSTEM, json.dumps(ENTRY, indent=1), "opinion", ref="made-up test", test=True)
     print(f"{ask.NAMES[name]}: {'answered' if got['ok'] else 'no answer'}\nmodel:   {got['model'] or '-'}\ntime:    {got['seconds']} s\n{'answer' if got['ok'] else 'reason'}:  {got['text'] or got['why']}")
     print(f"planted mistake (40 x 6 = 240) found: {'240' in got['text']}")
 

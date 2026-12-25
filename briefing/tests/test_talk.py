@@ -228,7 +228,7 @@ class World(Case):
     def setUp(self):
         super().setUp()
         self.out, self.reply = [], {"ok": True, "said": "It is a film from 2008. Demo Actor plays the lead.", "word": "", "links": [], "model": "gemini-helium-low", "private": False}
-        self.plan, self.halfway, self.used_up, case = None, False, False, self  # `plan`: what the owner's plan says, if not the same. `halfway`: the first sentence comes before the rest is there
+        self.plan, self.halfway, self.limit, case = None, False, None, self  # `plan`: what the owner's plan says, if not the same. `halfway`: the first sentence comes before the rest is there
 
         class Answer:
             """Stands in for the free key. {ok: False} in `reply`: it can't answer."""
@@ -236,7 +236,7 @@ class World(Case):
                 case.out.append((q, False, long))
                 r = case.reply
                 self.said = re.split(r"(?<=[.!?]) ", r["said"]) if r["said"] else []
-                self.whole = {"end": True, "ok": bool(self.said), "word": r["word"], "model": "gemini-quick", "private": r["private"], "used_up": case.used_up}
+                self.whole = {"end": True, "ok": bool(self.said), "word": r["word"], "model": "gemini-quick", "private": r["private"], "limit": case.limit}
                 self.end = {} if case.halfway else self.whole
 
             def first(self, seconds=0):
@@ -319,23 +319,45 @@ class World(Case):
         self.assertEqual(self.out, [("Explain Iron Man, the first movie.", False, True), ("Explain Iron Man, the first movie.", False, True, "plan")])
 
     def test_he_says_so_when_the_free_key_is_used_up(self):
+        soon = datetime.now().astimezone().replace(hour=23, minute=59, second=0, microsecond=0)
+        at = "11:59 PM"
         self.reply.update(said="", ok=False)
-        self.used_up = True
+        self.limit = {"what": "hub", "of": "the free Gemini key", "until": soon.isoformat()}
+        why = f"The hub’s safety limit is reached for the free Gemini key until {at}, Sir, "
         self.plan = {"ok": True, "said": "The plan knows it.", "word": "", "links": [], "model": "gemini-helium-medium", "private": False}
         for ask in ("Explain Iron Man, the first movie.", "go deeper"):
             a = self.whole(ask)
-            self.assertTrue(a["said"].startswith(manner.LINES["from_plan"]["merlin"][0] + " The plan knows it."), a)
+            self.assertTrue(a["said"].startswith(why + "so I asked your Google plan. The plan knows it."), a)
             self.assertEqual(a["said"].count("Sir"), 1)
         self.t.forget()
         self.plan = {**self.plan, "ok": False, "said": ""}
         self.model.says = ["It is a film about a man in a metal suit."]
         a = self.whole("Explain Iron Man, the first movie.")
-        self.assertTrue(a["said"].startswith(manner.LINES["from_here"]["merlin"][0]), a)
+        self.assertTrue(a["said"].startswith(why + "so this is only from the model on this computer."), a)
         self.model.says = ["LOOKUP"]  # it isn't sure, so nothing is made up
         self.t.forget()
-        self.assertIn(self.whole("Who directed Iron Man, the first movie?")["said"], manner.LINES["used_up"]["merlin"])
+        self.assertEqual(self.whole("Who directed Iron Man, the first movie?")["said"], why + "and I’d rather not guess.")
         self.model.says = ["Take 12 of them."]
-        self.assertIn(self.whole("Which dose of ibuprofen is safe?")["said"], manner.LINES["used_up"]["merlin"])  # medicine is never answered by the small model
+        self.assertEqual(self.whole("Which dose of ibuprofen is safe?")["said"], why + "and I’d rather not guess.")  # medicine is never answered by the small model
+
+    def test_he_says_whose_limit_it_is_and_until_when(self):
+        now = datetime(2026, 12, 25, 12, 0).astimezone()
+        at = lambda *x: datetime(*x).astimezone().isoformat()  # noqa: E731
+        google, hub, grok = {"what": "google", "of": "your Google plan", "until": at(2026, 12, 25, 16, 29)}, {"what": "hub", "of": "your Google plan", "until": at(2026, 12, 31, 16, 3)}, {"what": "grok", "of": "Grok's free week", "until": at(2026, 12, 28, 19, 57)}
+        self.assertEqual(manner.limits([google], now), "Google’s limit is reached for your Google plan until 4:29 PM")
+        self.assertEqual(manner.limits([hub, grok], now), "The hub’s safety limit is reached for your Google plan until Thursday at 4:03 PM, and Grok’s free limit is reached until Monday at 7:57 PM")
+        self.assertEqual(manner.limits([{**hub, "of": "Grok's free week", "until": "", "guess": True}], now), "By an estimate, the hub’s safety limit is reached for Grok’s free week")
+        self.assertIn("Google is refusing questions for the moment", manner.limits([{**google, "what": "busy"}], now))
+        self.assertEqual((manner.until(at(2026, 12, 26, 3, 0), now), manner.until(at(2027, 1, 9, 10, 0), now), manner.until("", now)), (" until tomorrow at 3:00 AM", " until January 9 at 10:00 AM", ""))
+        self.plan = {"ok": False, "said": "", "word": "", "links": [], "model": "", "private": False, "limits": [google, grok]}
+        said = self.whole("Who won the race last Sunday?")["said"]
+        self.assertTrue(said.startswith("Google’s limit is reached for your Google plan until ") and "and Grok’s free limit is reached until" in said and said.endswith(", Sir, and I’d rather not guess."), said)
+        self.assertTrue(manner.say("banker", "used_up", limits=manner.limits([google], now)).endswith("until 4:29 PM, Sir, and I should not care to guess."))
+        self.plan = {**self.plan, "ok": True, "said": "Demo Person won.", "model": "grok-4.7", "limits": [google]}
+        self.assertIn(", Sir, so I asked Grok. Demo Person won.", self.whole("Who won the race last Sunday?")["said"])
+        self.plan = {**self.plan, "said": "", "word": "UNSURE", "model": "gemini-helium", "limits": [grok]}
+        said = self.whole("Who won the race last Sunday?")["said"]
+        self.assertTrue(said.startswith(manner.LINES["not_found"]["merlin"][0] + " Grok’s free limit is reached until"), said)
 
     def test_what_turns_out_to_be_recent_is_searched(self):
         self.reply.update(said="", word="SEARCH")

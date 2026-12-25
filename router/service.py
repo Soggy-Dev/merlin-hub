@@ -11,7 +11,7 @@ from datetime import timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Callable, Dict, Iterator, Optional
 
-from . import ask, config, db, dlp_gate, gpu, spend, throttle
+from . import ask, config, db, dlp_gate, gpu, meter, spend, throttle
 
 NAMES = {"127.0.0.1", "localhost", "host.docker.internal"}
 MOST = 8_000_000
@@ -39,12 +39,27 @@ class Service:
         """The owner's limits for the paid key, in millionths of a dollar. The hub runs in a container and can't read them itself."""
         return {"cap": self.ledger.cap, "stop": self.ledger.stop, "ask": self.ledger.ask}
 
-    def usage(self, _: Dict[str, Any]) -> Dict[str, Any]:
-        """What today has used, for the characters' cards. Google's day begins at midnight US Pacific time, Grok's here at midnight on this computer."""
+    def usage(self, b: Dict[str, Any]) -> Dict[str, Any]:
+        """What today has used, for the characters' cards, and with `plans` how full the two plans are that say so themselves. Google's day begins at midnight US Pacific time. Nobody waits
+        here for a program: an old reading is shown with its time while a new one is fetched."""
         now = db.google_time(self.asker.clock())
         midnight = now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
         return {"free_key": {**self.counts.key(f"{now:%Y-%m-%d}"), "used_up": self.asker.free.used_up(), "resets_at": db.stamp(midnight)},
-                "grok": {**self.asker.throttle.today("grok_cli"), "max_steps": self.cfg["executors"]["grok_cli"]["max_steps"]}}
+                "grok": {**self.asker.throttle.today("grok_cli"), "max_steps": self.cfg["executors"]["grok_cli"]["max_steps"], **(self.plan("grok_cli") if b.get("plans") else {})},
+                **({"google_plan": self.plan("gemini_cli")} if b.get("plans") else {})}
+
+    def plan(self, name: str) -> Dict[str, Any]:
+        """{state, windows, read_at, stopped}. `state`: known, estimate (only Grok), unknown, or reading while the first look is under way."""
+        m, t = self.asker.meters, self.asker.throttle
+        r, now = m.last(name), m.clock()
+        if name not in m.failed or now - m.failed[name] > meter.AGAIN:
+            if not r or (now - r.at).total_seconds() >= self.cfg["plan_meter"]["fresh_sec"]:
+                m.fetch(name)
+        with self.db.open() as c:
+            rows, room = t.windows(name, c), t.look(name, c)
+        limit = self.asker._limit(name, *room)
+        return {"state": "known" if r else "reading" if name not in m.failed else "estimate" if rows else "unknown", "read_at": db.stamp(r.at) if r else "", "stopped": limit["why"] if limit else "",
+                "windows": [{"kind": w.kind, "used": w.used, "left": round(w.left, 1), "resets_at": db.stamp(w.resets) if w.resets else ""} for w in rows]}
 
     def dlp(self, b: Dict[str, Any]) -> Dict[str, Any]:
         to = str(b["destination"])
@@ -183,6 +198,8 @@ def main() -> None:
     service = Service(cfg)
     http = server(service, secret)
     threading.Thread(target=service.watch, daemon=True).start()
+    for name in meter.KINDS:  # so that the first question doesn't have to wait for it
+        service.asker.meters.fetch(name)
     print(f"[router] listening on {cfg['service']['host']}:{cfg['service']['port']}", flush=True)
     http.serve_forever()
 

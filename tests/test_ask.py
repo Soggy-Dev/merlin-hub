@@ -7,6 +7,7 @@ from datetime import timedelta
 
 import pytest
 
+from conftest import Plans, agy_usage, grok_usage
 from router import ask, config, db, dlp_gate, own_design, quick, service, throttle
 
 SCAN = dlp_gate.Gate.scan
@@ -32,11 +33,13 @@ def nobody(*_):
 
 class Start:
     def __init__(self, out=AGY, code=0, err=b"", signed_in=True):
-        self.calls, self.out, self.code, self.err, self.signed_in = [], out, code, err, signed_in
+        self.calls, self.out, self.code, self.err, self.signed_in, self.plans = [], out, code, err, signed_in, Plans()
 
     def __call__(self, argv, stdin, timeout, cwd, extra=None):
         if "--status" in argv:
             return subprocess.CompletedProcess(argv, 0 if self.signed_in else 1, b"", b"")
+        if "usage" in argv:
+            return self.plans(argv)
         self.calls.append((argv, stdin.decode(), timeout, cwd, extra))
         return subprocess.CompletedProcess(argv, self.code, self.out, self.err)
 
@@ -90,7 +93,7 @@ def test_grok_has_only_its_search_an_empty_folder_and_a_time_limit(make, how):
     assert got["ok"] and got["model"] == "grok-4.7"
     argv, said, seconds, folder, extra = start.calls[0]
     denied = {argv[i + 1] for i, x in enumerate(argv) if x == "--deny"}
-    assert argv[argv.index("--tools") + 1] == "web_search,XSearch" and argv.count("--tools") == 1 and {"Bash", "Edit", "Write", "Read", "Grep", "WebFetch", "MCPTool"} <= denied
+    assert argv[argv.index("--tools") + 1] == "web_search" and argv.count("--tools") == 1 and {"Bash", "Edit", "Write", "Read", "Grep", "WebFetch", "MCPTool"} <= denied
     assert not {"--always-approve", "--yolo", "--add-dir", "--continue", "--resume"} & set(argv) and "bypassPermissions" not in argv and "--no-memory" in argv and argv[argv.index("--permission-mode") + 1] == "dontAsk"
     assert seconds <= 300 and str(config.ROOT) not in folder and "merlin-" in folder
     assert extra["GROK_TELEMETRY_ENABLED"] == "false" and extra["GROK_MEMORY"] == "0" and all(extra[f"GROK_CLAUDE_{x}_ENABLED"] == "0" for x in ("AGENTS", "RULES", "SKILLS", "MCPS", "HOOKS"))  # none of the owner's own files goes along
@@ -175,30 +178,11 @@ def test_a_plan_that_ended_or_is_full(make):
     assert "doesn't cover this any more" in a.ask("grok_cli", "", DAY)["why"]
     a, start, b = make(out=b"", code=1, err=b"429 usage limit reached")
     why = a.ask("gemini_cli", "", DAY, "audit")["why"]
-    assert "reached its limit" in why
+    assert "Google is refusing questions for the moment, though 98% of your plan is left" in why
     assert not a.ask("gemini_cli", "", DAY, "audit")["ok"] and len(start.calls) == 1  # it rests, and nothing is bought
     b.clock.at += timedelta(hours=1)
     start.out, start.code, start.err = AGY, 0, b""
     assert a.ask("gemini_cli", "", DAY, "audit")["ok"]
-
-
-def test_when_a_plan_fills_up_only_the_owners_own_questions_go_on(make, monkeypatch):
-    a, start, _ = make()
-    monkeypatch.setattr(a.throttle, "look", lambda *_: (throttle.SOFT, None))
-    assert not a.ask("gemini_cli", "", DAY, "audit")["ok"] and a.ask("gemini_cli", "", DAY, "opinion")["ok"]
-
-
-def test_the_last_of_the_window_is_kept_for_live_questions(make, cfg):
-    """Plain facts have the free key as well, a live search doesn't. Also when the last question was only just asked."""
-    a, start, b = make(out=LIVE)
-    cap = cfg["windows"]["gemini_cli"]["5HR"]["tokens"]
-    a.throttle.used("gemini_cli", int(cap * 0.75))
-    assert a.throttle.look("gemini_cli")[0] == throttle.PACING
-    for _ in range(2):
-        got = a.general("Why is the sky blue?")
-        assert not got["ok"] and not got["private"] and not start.calls
-        b.clock.at += timedelta(minutes=5)
-    assert a.general("Who won the race on Sunday?", live=True)["ok"]
 
 
 def test_not_installed_or_not_for_this(make, cfg):
@@ -211,8 +195,8 @@ def test_not_installed_or_not_for_this(make, cfg):
 
 
 @pytest.mark.parametrize("change", [lambda e: e["grok_cli"].update(sees_engineering=True), lambda e: e["grok_cli"].update(sees_code=True), lambda e: e["gemini_cli"]["args"].append("--dangerously-skip-permissions"), lambda e: e["grok_cli"]["args"].append("--yolo"),
-                                    lambda e: e["grok_cli"]["for"].append("audit"), lambda e: e["grok_cli"]["args"].remove("--no-memory"), lambda e: e["grok_cli"]["env"].update(GROK_MAX_RETRIES="3"), lambda e: e["grok_cli"].update(max_steps=30), lambda e: e["grok_cli"]["env"].pop("GROK_CLAUDE_AGENTS_ENABLED"),
-                                    lambda e: e["grok_cli"]["args"].__setitem__(e["grok_cli"]["args"].index("--tools") + 1, "web_search,Shell")])
+                                    lambda e: e["grok_cli"]["for"].append("audit"), lambda e: e["grok_cli"]["args"].remove("--no-memory"), lambda e: e["grok_cli"]["env"].update(GROK_MAX_RETRIES="3"), lambda e: e["grok_cli"].update(max_steps=30), lambda e: e["grok_cli"]["args"].append("--continue"), lambda e: e["grok_cli"]["args"].extend(["-r", "x"]), lambda e: e["grok_cli"]["args"].append("--fork-session"), lambda e: e["grok_cli"]["args"].append("--cwd=C:/x"), lambda e: e["grok_cli"]["env"].pop("GROK_CLAUDE_AGENTS_ENABLED"),
+                                    lambda e: e["grok_cli"]["args"].__setitem__(e["grok_cli"]["args"].index("--tools") + 1, "web_search,XSearch")])
 def test_settings_that_would_open_too_much(cfg, change):
     change(cfg["executors"])
     with pytest.raises(config.Wrong):
@@ -263,7 +247,7 @@ def test_grok_runs_once_per_question_with_few_steps_and_no_retries(make, cfg):
     again = a.research("what does a U8 motor cost today")
     assert not again["ok"] and "among your entries" in again["why"] and len(start.calls) == 1
     argv, _, _, _, env = start.calls[0]
-    assert env["GROK_MAX_RETRIES"] == "0" and int(argv[argv.index("--max-turns") + 1]) == cfg["executors"]["grok_cli"]["max_steps"] <= 10
+    assert env["GROK_MAX_RETRIES"] == "0" and int(argv[argv.index("--max-turns") + 1]) == cfg["executors"]["grok_cli"]["max_steps"] <= 6
     b.clock.sleep(25 * 3600)
     assert a.research("What does a U8 motor cost today?")["ok"] and len(start.calls) == 2
 
@@ -272,9 +256,9 @@ def test_a_run_without_an_answer_counts_and_is_not_started_again(make, cfg):
     stopped = "\n".join(json.dumps(r) for r in ({"type": "assistant", "message": {"content": [], "usage": {"input_tokens": 500, "cache_read_input_tokens": 9000, "output_tokens": 20}}}, {"type": "max_turns_reached"})).encode()
     a, start, b = make(out=stopped, code=1)
     got = a.research("What does a U8 motor cost today?")
-    assert "used up its 8 steps" in got["why"] and a.research("What does a U8 motor cost today?")["why"] == got["why"] and len(start.calls) == 1
+    assert "used up its 4 steps" in got["why"] and a.research("What does a U8 motor cost today?")["why"] == got["why"] and len(start.calls) == 1
     assert a.throttle.today("grok_cli") == {"runs": 1, "new": 520, "cached": 9000}
-    assert service.Service(cfg, b.db, a.gate, b.router.lease, a).usage({})["grok"] == {"runs": 1, "new": 520, "cached": 9000, "max_steps": 8}
+    assert service.Service(cfg, b.db, a.gate, b.router.lease, a).usage({})["grok"] == {"runs": 1, "new": 520, "cached": 9000, "max_steps": 4}
 
 
 def test_the_same_recent_question_is_not_searched_twice_by_grok(make):
@@ -292,7 +276,8 @@ def test_something_recent_is_searched_and_grok_comes_second(make):
     assert not a.general("Who won the race on Sunday?", live=True)["ok"]
     assert ["--no-memory" in c[0] for c in start.calls] == [False, True] and start.calls[1][2] == 75
     a, start, _ = make(out=GROK)
-    assert "motor costs 300" in a.general("Who won the race on Sunday?", live=True)["said"] and "https" not in a.general("Who won the race on Sunday?", live=True)["said"]
+    said = a.general("Who won the race on Saturday?", live=True)["said"]
+    assert "motor costs 300" in said and "https" not in said
 
 
 def test_it_may_say_that_it_does_not_know_or_must_search(make):

@@ -428,13 +428,19 @@ class Plans(Base):
             with self.assertRaises(HTTPException) as no:
                 run(main.api_research(SimpleNamespace(headers={}), asked))
             self.assertEqual((no.exception.status_code, made), (403, []))
-            self.assertEqual(run(main.api_research(ours, asked)), {"submission_id": "g1"})
+            self.assertEqual(run(main.api_research(ours, asked)), {"submission_id": "g1", "notice": ""})
             (agent, title, summary, topic, *_), more = made[0]
             self.assertEqual((agent, title, topic, main.RESEARCHING), ("GROK", "What drone news matters?", "RESEARCH", set()))
             for line in ("- A rule passed. https://news.example/a", "- X (unverified): Somebody crashed.", "- X (unverified): sold out.", "2. https://x.com/a/status/1 (on X, unverified)", "3. https://nowhere.example (not among its search results, check it)", "grok-4.7 in 52 seconds"):
                 self.assertIn(line, summary)
             self.assertIn("unverified", " ".join(more["extra"]["assumptions"]))
             main.details.clean(more["extra"])
+            self.router.found = {"ok": True, "model": "gemini-helium", "seconds": 20, "why": "", "by": "gemini_cli", "note": "Grok's free limit is reached. So Gemini looked it up.", "text": "One thing. https://news.example/a", "links": [{"url": "https://news.example/a", "seen": None}]}
+            self.assertEqual(run(main.api_research(ours, asked))["notice"], self.router.found["note"])
+            (agent, _, summary, *_), more = made.pop()
+            self.assertEqual((agent, more["extra"]["assumptions"][0]), ("GEMINI", "This is what Gemini found on the web. Nobody has checked it."))
+            self.assertIn("Grok's free limit is reached", summary)
+            self.assertIn("1. https://news.example/a (check it)", summary)
             self.router.found = {}
             with self.assertRaises(HTTPException) as no:
                 run(main.api_research(ours, asked))

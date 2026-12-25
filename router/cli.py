@@ -17,7 +17,7 @@ import tomllib
 from pathlib import Path
 from typing import Any, Dict, List
 
-from . import config, db, dlp_gate, fsm, service, spend
+from . import config, db, dlp_gate, fsm, meter, service, spend
 
 FLAGS = ("engineering", "export_controlled", "untrusted", "critical")
 
@@ -57,8 +57,13 @@ def status(router: fsm.Router) -> None:
     g, s = router.lease.tick(), router.ledger.summary()
     print(f"Graphics card  {'free' if g['free'] else g['why']}")
     print(f"Paid Gemini    {spend.usd(s['spent_micros'])} of {spend.usd(s['cap_usd'] * 1e6)} in {s['month']}, stops at {spend.usd(s['stop_usd'] * 1e6)}{' (' + s['older'] + ')' if 'ESTIMATE' in s['older'] else ''}{'; ' + why if (why := router.paid.closed()) else ''}")
+    for name in meter.KINDS:
+        router.meters.look(name)
     for r in router.throttle.overview():
-        if r["req_count"] or r["told_until"] or r["cooldown_until"]:
+        if r["provider"] in meter.KINDS:
+            how = f"{r['told_pct']:.0f}%, as its own program says" if r["told_pct"] is not None else f"{r['est_pct']:.0f}%, an ESTIMATE" if r["provider"] == "grok_cli" else "unknown, so it is asked all the same"
+            print(f"{r['provider']:<15}{r['window_type']:<7}{how}{', starts again ' + db.when(r['told_until']).astimezone().strftime('%d %b %H:%M') if r['told_until'] else ''}{', stopped' if r['halted'] else ''}")
+        elif r["req_count"] or r["told_until"] or r["cooldown_until"]:
             print(f"{r['provider']:<15}{r['window_type']:<7}{r['est_pct']:.0f}%{', halted' if r['halted'] else ''}{', rests until ' + db.when(r['cooldown_until']).astimezone().strftime('%d %b %H:%M') if r['cooldown_until'] and db.when(r['cooldown_until']) > db.now() else ''}")
     with router.db.open() as c:
         for r in c.execute("SELECT * FROM rounds WHERE status IN ('ACTIVE','PAUSED_CAP') ORDER BY created_at").fetchall():

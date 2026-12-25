@@ -85,6 +85,13 @@ class Free:
         now = self.counts.key(self.day())
         return not now["left"] or all(now["models"].get(m, 0) >= self.own["per_day"] or self.spent.get(m) == self.day() for m in self.own["models"])
 
+    def limit(self) -> Optional[Dict[str, Any]]:
+        """Whose limit it is once the day is used up: Google's, when it said so itself for every model, or the hub's own careful one. None while there is something left."""
+        if not self.used_up():
+            return None
+        midnight = db.google_time(self.clock()).replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
+        return {"what": "google" if all(self.spent.get(m) == self.day() for m in self.own["models"]) else "hub", "of": "the free Gemini key", "until": db.stamp(midnight)}
+
     def warm(self) -> Any:
         """The line, while the question is still being checked. None if there is none; then it is tried again with the question."""
         try:

@@ -24,17 +24,20 @@ export async function askOpinion(id: string, by: string): Promise<string> {
   } catch { return "Can’t reach the hub."; }
 }
 
-/** Has Grok look something up on the web. The hub files the answer as an entry; `why` says why there is none. */
-export async function askGrok(question: string): Promise<{ id: string; why: string }> {
+/** Has Grok look something up on the web. The hub files the answer as an entry; `why` says why there is none, `notice` that Gemini did it because Grok's free week is full. */
+export async function askGrok(question: string): Promise<{ id: string; why: string; notice: string }> {
   try {
     const r = await fetch(`${API_URL}/api/research`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ question }) }), out = await r.json().catch(() => null);
-    return r.ok ? { id: String(out?.submission_id ?? ""), why: "" } : { id: "", why: typeof out?.detail === "string" ? out.detail : `The hub said no (error ${r.status}).` };
-  } catch { return { id: "", why: "Can’t reach the hub." }; }
+    return r.ok ? { id: String(out?.submission_id ?? ""), why: "", notice: String(out?.notice ?? "") } : { id: "", notice: "", why: typeof out?.detail === "string" ? out.detail : `The hub said no (error ${r.status}).` };
+  } catch { return { id: "", notice: "", why: "Can’t reach the hub." }; }
 }
 
-/** What today has used of the owner's allowances. Google's own limits aren't known here: `per_day` is what M.E.R.L.I.N. allows itself. */
+/** How full a plan is, in percent, as the provider's own program says. `estimate`: worked out here, because Grok's couldn't be read. `stopped`: whose limit is reached, and until when. */
+export interface PlanUse { state: "known" | "estimate" | "unknown" | "reading"; read_at: string; stopped: string; windows: { kind: "5HR" | "WEEKLY"; used: number; left: number; resets_at: string }[] }
+/** What today has used of the owner's allowances. Of the free key Google doesn't say how full it is: `per_day` is what M.E.R.L.I.N. allows itself. */
 export interface Usage {
-  grok?: { runs: number; new: number; cached: number; max_steps: number }; // tokens since midnight
+  google_plan?: PlanUse;
+  grok?: Partial<PlanUse> & { runs: number; new: number; cached: number; max_steps: number }; // tokens since midnight, tests left out
   free_key?: { used: number; left: number; per_day: number; kept_for_spoken: number; left_for_audits: number; spoken: number; used_up: boolean; resets_at: string };
 }
 export const usageToday = async (): Promise<Usage> => { try { const r = await fetch(`${API_URL}/api/usage`); return r.ok ? await r.json() : {}; } catch { return {}; } };

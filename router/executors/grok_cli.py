@@ -9,7 +9,7 @@ class Grok(Cli):
     name = "grok_cli"
 
     def argv(self, folder, schema, turns):
-        return super().argv(folder, schema, turns) + ["--max-turns", str(min(max(turns, 6), self.own["max_steps"]))]
+        return super().argv(folder, schema, turns) + ["--max-turns", str(self.own["max_steps"])]
 
     def read(self, done, folder: str) -> Result:
         rows = events(done.stdout)

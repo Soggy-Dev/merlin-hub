@@ -7,6 +7,7 @@ import tempfile
 import threading
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from .. import config
@@ -158,6 +159,8 @@ class Cli:
     def run(self, prompt: str, schema: Optional[str] = None, turns: int = 8, seconds: float = 0) -> Result:
         with tempfile.TemporaryDirectory(prefix="merlin-", ignore_cleanup_errors=True) as folder:
             try:
+                if config.ROOT in Path(folder).resolve().parents:  # a program that looks for a project from there would take this one's files along
+                    return Result(False, problem="its folder would lie inside M.E.R.L.I.N.'s own, so it wasn't started")
                 argv = self.argv(folder, schema, turns)
                 done = self.start(argv, self.feed(prompt), min(self.own["timeout_sec"], seconds or 1e9), folder, self.own.get("env"))
             except FileNotFoundError as exc:

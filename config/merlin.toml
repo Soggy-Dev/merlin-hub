@@ -31,7 +31,15 @@ backoff_429_sec = [60, 300, 900]
 circuit_breaker_429_threshold = 2
 circuit_breaker_cooldown_sec = 900
 
-# Providers don't publish their plans' limits in tokens, so these are guesses. The ones here are examples, low on purpose. Your own go in local/settings/merlin.toml, after you compare with each provider's usage page.
+# How full Gemini's and Grok's plans really are is read from their own programs (`agy usage`, `grok usage`), see router/meter.py. That asks no model anything and uses nothing of the plan.
+# The two limits here are examples, cautious on purpose. Your own go in local/settings/merlin.toml.
+[plan_meter]
+gemini_least_left_pct = 25                                # nothing goes to Gemini's plan once less than this is left of its five hours or its week. When it can't be read, it is asked all the same
+grok_most_used_pct = 50                                   # Grok is skipped from here on, in percent of his free week
+fresh_sec = 600                                           # a reading is used this long
+grok_reuse_hours = 6                                      # the same question again gets Grok's answer from before, unless it asks for the latest
+
+# Claude and ChatGPT don't say how full they are before they are asked, so these are guesses. The ones here are examples, low on purpose. Your own go in local/settings/merlin.toml, after you compare with each provider's usage page.
 [windows.claude_cli]
 "5HR" = { tokens = 100_000, requests = 10 }
 DAILY = { tokens = 200_000, requests = 20 }
@@ -40,14 +48,8 @@ WEEKLY = { tokens = 1_000_000, requests = 100 }
 "5HR" = { tokens = 100_000, requests = 10 }
 DAILY = { tokens = 200_000, requests = 20 }
 WEEKLY = { tokens = 1_000_000, requests = 100 }
-[windows.gemini_cli]
-"5HR" = { tokens = 100_000, requests = 10 }
-DAILY = { tokens = 200_000, requests = 20 }
-WEEKLY = { tokens = 1_000_000, requests = 100 }
-[windows.grok_cli]
-"5HR" = { tokens = 100_000, requests = 10 }
-DAILY = { tokens = 200_000, requests = 20 }
-WEEKLY = { tokens = 1_000_000, requests = 100 }
+[windows.grok_cli]                                        # only for an estimate, and only while `grok usage` can't be read
+WEEKLY = { tokens = 200_000 }
 
 [quick]                                                   # spoken general questions: Google's fast models on the free key, read out while they are still being written
 url = "https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent?alt=sse"
@@ -169,17 +171,18 @@ quick_timeout_sec = 45
 args = ["-p=", "--input-format", "stream-json", "--output-format", "stream-json", "--mode", "plan", "--no-server", "--disable-slash-commands", "--print-timeout", "6m",
         "--settings", '{"permissions":{"deny":["command(*)","read_file(*)","write_file(*)","read_url(*)","execute_url(*)","download_url(*)","mcp(*)"]},"useG1Credits":false}']
 status_args = ["login", "--status"]                       # signed out it would wait for a browser
+usage_args = ["usage", "--json"]                          # how much is left, straight from Google
 tos_class = "PERMITTED"
 timeout_sec = 400
-for = ["audit", "opinion", "chat", "live"]
+for = ["audit", "opinion", "chat", "live", "research"]    # "research" only when Grok was asked by name and his free week is full
 sees_engineering = true                                   # you confirmed on 2026-12-24 that data collection is off in agy, so drone audits go there before the paid key. Set it to false if you ever turn it on again
 sees_code = true
 
-[executors.grok_cli]                                      # Grok Build, on your own plan: live research on the web and X, and second opinions on everyday entries. Its data collection can't be turned off ("Account managed"), so your drone work, code and money never go to it
+[executors.grok_cli]                                      # Grok Build, on your own Free plan: live research on the web, and second opinions on everyday entries. X search is left out, because the Free plan refuses it and each try costs a step. Its data collection can't be turned off ("Account managed"), so your drone work, code and money never go to it
 account = "grok"
 program = "~/.grok/bin/grok.exe"
 model = ""
-args = ["-p", "--output-format", "streaming-messages-json", "--permission-mode", "dontAsk", "--deny", "Bash", "--deny", "Edit", "--deny", "Write", "--deny", "Read", "--deny", "Grep", "--deny", "WebFetch", "--deny", "MCPTool", "--allow", "WebSearch", "--tools", "web_search,XSearch",
+args = ["-p", "--output-format", "streaming-messages-json", "--permission-mode", "dontAsk", "--deny", "Bash", "--deny", "Edit", "--deny", "Write", "--deny", "Read", "--deny", "Grep", "--deny", "WebFetch", "--deny", "MCPTool", "--allow", "WebSearch", "--tools", "web_search",
         "--disallowed-tools", "run_terminal_cmd,write,search_replace,read_file,grep,list_dir,web_fetch,Agent,Execute,Delete,search_tool,use_tool,image_gen,image_edit,image_to_video,reference_to_video", "--sandbox", "strict", "--no-plan", "--no-subagents", "--no-memory", "--no-auto-update"]
 # The second half keeps your own Claude and Cursor files from going along with a question: it loads them by itself, also in an empty folder.
 # GROK_MAX_RETRIES: left alone, it sends a request that failed again up to 15 times by itself.
@@ -187,8 +190,9 @@ env = { GROK_MAX_RETRIES = "0", GROK_TELEMETRY_ENABLED = "false", GROK_TELEMETRY
 tos_class = "PERMITTED"                                   # approved by you on 2026-12-24
 timeout_sec = 300
 quick_timeout_sec = 75
-max_steps = 8                                             # one run stops after so many steps, each a search or a piece of thinking
-for = ["research", "opinion", "live"]                     # "live" only when Gemini's search gave nothing: its free week is small
+usage_args = ["usage"]
+max_steps = 4                                             # one run stops after so many steps: two searches, the answer and one to spare. Each step reads everything before it again
+for = ["research", "opinion", "live"]                     # "live" only when Gemini can't answer: its free week is small
 sees_engineering = false
 sees_code = false
 

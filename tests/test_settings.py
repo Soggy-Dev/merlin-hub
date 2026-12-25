@@ -26,9 +26,9 @@ def own(tmp_path, monkeypatch):
 
 
 def test_the_owners_limits_count_and_everything_else_stays(own):
-    cfg = own('[api_cap]\nmonthly_hard_cap_usd = 7\n[windows.grok_cli]\n"5HR" = { tokens = 123_000 }\n[gpu_lease]\ngame_folders = ["\\\\Toys\\\\"]\n')
+    cfg = own('[api_cap]\nmonthly_hard_cap_usd = 7\n[windows.claude_cli]\n"5HR" = { tokens = 123_000 }\n[gpu_lease]\ngame_folders = ["\\\\Toys\\\\"]\n')
     assert cfg["api_cap"] == {**PUBLIC["api_cap"], "monthly_hard_cap_usd": 7}
-    assert cfg["windows"]["grok_cli"]["5HR"] == {**PUBLIC["windows"]["grok_cli"]["5HR"], "tokens": 123_000}
+    assert cfg["windows"]["claude_cli"]["5HR"] == {**PUBLIC["windows"]["claude_cli"]["5HR"], "tokens": 123_000}
     assert cfg["gpu_lease"]["game_folders"] == ["\\Toys\\"] and cfg["executors"] == PUBLIC["executors"]
 
 
@@ -56,7 +56,8 @@ def test_the_public_examples_are_low_and_catch_every_game():
     cap = PUBLIC["api_cap"]
     assert cap["monthly_hard_cap_usd"] <= 1 and cap["kill_switch_pct"] <= 50 and cap["ask_above_usd"] <= 0.10 and PUBLIC["metered_api"]["daily_requests"] <= 5
     assert PUBLIC["quick"]["per_day"] <= 20 and PUBLIC["free_key"]["per_day"] <= 40
-    assert all(w["5HR"]["tokens"] <= 100_000 and w["DAILY"]["tokens"] <= 200_000 and w["WEEKLY"]["tokens"] <= 1_000_000 for w in PUBLIC["windows"].values())
+    assert all(w[kind]["tokens"] <= most for w in PUBLIC["windows"].values() for kind, most in (("5HR", 100_000), ("DAILY", 200_000), ("WEEKLY", 1_000_000)) if kind in w)
+    assert "gemini_cli" not in PUBLIC["windows"] and PUBLIC["plan_meter"]["gemini_least_left_pct"] >= 20 and PUBLIC["plan_meter"]["grok_most_used_pct"] <= 60
 
     class Screen:
         with_windows = lambda self: {1: self.path_}  # noqa: E731

@@ -589,7 +589,7 @@ async def api_run_audit(sub_id: str, request: Request, req: Optional[AuditReques
         closed = _paid_open(req.neon)
         if route == "drone":  # the entry keeps what it says now
             if closed:
-                again = quota.next_daily_reset() if auditor.paid_client is not None and "reached its daily cap" in closed else None
+                again = quota.next_daily_reset() if auditor.paid_client is not None and "safety limit is reached" in closed else None
                 raise HTTPException(status_code=429 if again else 409, detail={"message": closed, "again_at": again.isoformat()} if again else closed.rstrip("."))
         else:  # the local model may still find that it is drone work; then the paid key decides
             usable, limits = quota.budget.usable(chain), quota.budget.limits(chain)
@@ -623,7 +623,7 @@ RESEARCHING: Set[str] = set()  # the question Grok is at work on: one at a time
 
 @app.post("/api/research")
 async def api_research(request: Request, req: ResearchRequest):
-    """Grok looks something up on the web and X, and its answer becomes an entry. Only the owner's own page can ask. The entry is made even when the page has gone."""
+    """Grok looks something up on the web, and its answer becomes an entry. Gemini does when Grok's free week is full, and then `notice` says so. Only the owner's own page can ask. The entry is made even when the page has gone."""
     if (request.headers.get("origin") or "").lower() not in ALLOWED_ORIGINS:
         raise HTTPException(status_code=403, detail="Only the hall or the dashboard may ask Grok")
     if RESEARCHING:
@@ -636,7 +636,7 @@ async def api_research(request: Request, req: ResearchRequest):
             if not got["ok"]:
                 return got
             title, summary, extra = research.entry(question, got)
-            return {"ok": True, "id": await trigger_ingest("GROK", title, summary, "RESEARCH", [], [], extra=extra)}
+            return {"ok": True, "notice": got.get("note") or "", "id": await trigger_ingest(research.finder(got)[0], title, summary, "RESEARCH", [], [], extra=extra)}
         finally:
             RESEARCHING.discard(question)
 
@@ -644,7 +644,7 @@ async def api_research(request: Request, req: ResearchRequest):
     got = await asyncio.shield(asyncio.create_task(go()))
     if not got["ok"]:
         raise HTTPException(status_code=409, detail=got["why"].rstrip(".") + ".")
-    return {"submission_id": got["id"]}
+    return {"submission_id": got["id"], "notice": got["notice"]}
 
 
 @app.post("/api/submissions/{sub_id}/opinion")
@@ -770,7 +770,7 @@ async def api_usage():
     if not merlin_router.V2:
         return {}
     try:
-        return await asyncio.to_thread(merlin_router.ask, "/usage", {})
+        return await asyncio.to_thread(merlin_router.ask, "/usage", {"plans": True})
     except (merlin_router.Away, merlin_router.No):
         return {}
 

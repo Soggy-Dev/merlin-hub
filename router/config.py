@@ -35,10 +35,15 @@ def check(cfg: Dict[str, Any]) -> None:
     if len(used) != len(set(used)):
         raise Wrong("two executors use the same account")
     grok = cfg["executors"]["grok_cli"]
-    if grok["sees_engineering"] or grok["sees_code"] or not set(grok["for"]) <= {"opinion", "research", "live"} or "--no-memory" not in grok["args"] or grok["args"][grok["args"].index("--tools") + 1 if "--tools" in grok["args"] else 0] != "web_search,XSearch" or any(grok["env"].get(f"GROK_CLAUDE_{x}_ENABLED") != "0" for x in ("AGENTS", "RULES", "SKILLS", "MCPS", "HOOKS")):
+    if grok["sees_engineering"] or grok["sees_code"] or not set(grok["for"]) <= {"opinion", "research", "live"} or "--no-memory" not in grok["args"] or grok["args"][grok["args"].index("--tools") + 1 if "--tools" in grok["args"] else 0] != "web_search" or any(grok["env"].get(f"GROK_CLAUDE_{x}_ENABLED") != "0" for x in ("AGENTS", "RULES", "SKILLS", "MCPS", "HOOKS")):
         raise Wrong("executors.grok_cli keeps what it is sent, so it never gets drone work or code, and it has no memory, no files of yours and no tool but its search")
-    if grok["env"].get("GROK_MAX_RETRIES") != "0" or not 1 <= grok["max_steps"] <= 10:
-        raise Wrong("executors.grok_cli: one run per question, without retries (GROK_MAX_RETRIES = \"0\") and with 1 to 10 steps (max_steps)")
+    if grok["env"].get("GROK_MAX_RETRIES") != "0" or not 1 <= grok["max_steps"] <= 6:
+        raise Wrong("executors.grok_cli: one run per question, without retries (GROK_MAX_RETRIES = \"0\") and with 1 to 6 steps (max_steps)")
+    if any(re.match(r"(?:-c|-r|-s|--continue|--resume|--fork\S*|--session-id|--add-dir|--cwd|--worktree)(?:=|$)", a) for a in grok["args"]):
+        raise Wrong("executors.grok_cli: every question starts fresh in an empty folder, so no earlier session and no other folder may be named")
+    own = cfg["plan_meter"]
+    if not 0 <= own["gemini_least_left_pct"] <= 100 or not 0 < own["grok_most_used_pct"] <= 100 or not 0 < own["fresh_sec"] <= 3600 or not 0 <= own["grok_reuse_hours"] <= 24:
+        raise Wrong("plan_meter: percentages from 0 to 100, fresh_sec up to 3600 and grok_reuse_hours up to 24")
     if any("skip-permissions" in a or a in ("--yolo", "--always-approve", "--full-auto") or "bypass" in a for e in cfg["executors"].values() for a in e["args"]):
         raise Wrong("no executor may skip its permission questions")
     if any({"chat", "live"} & set(e["for"]) for name, e in cfg["executors"].items() if name not in ("gemini_cli", "grok_cli")):

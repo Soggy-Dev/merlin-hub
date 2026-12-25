@@ -1,4 +1,5 @@
 import copy
+import json
 import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
@@ -13,6 +14,32 @@ from router.executors.local_gpu import Local  # noqa: E402
 
 REAL = config.load(own=Path("no-such-file.toml"))  # the public settings: no test depends on the owner's own limits, or shows them
 LIMITS = {"tokens": 300_000, "requests": 30}  # made up, like the money below
+
+
+def agy_usage(five=100.0, week=98.0, resets=("2026-12-10T21:00:00Z", "2026-12-14T22:03:22Z"), email="somebody@example.com"):
+    """What `agy usage --json` prints. Percentages are what is LEFT, as Google gives them. None: the number is left out of the list."""
+    row = lambda name, window, left, at: {"id": f"gemini-{window}", "name": name, "window": window, **({} if left is None else {"remaining_fraction": left / 100}), "reset_time": at}  # noqa: E731
+    text = "".join(f"Gemini Models\t{n}\t{x or 0:.0f}%\t{at}\n" for n, x, at in (("Weekly Limit Remaining", week, resets[1]), ("Five Hour Limit Remaining", five, resets[0])))
+    return json.dumps({"account": email, "response": text, "command": {"data": {"groups": [
+        {"name": "Gemini Models", "buckets": [row("Weekly Limit Remaining", "weekly", week, resets[1]), row("Five Hour Limit Remaining", "5h", five, resets[0])]},
+        {"name": "Claude and GPT Models", "buckets": [row("Weekly Limit Remaining", "weekly", 0, resets[1])]}]}}}).encode()
+
+
+def grok_usage(used=20, resets="December 14, 19:57"):
+    return f"Plan: Free\nWeekly limit: {used}%\nNext reset: {resets}\n".encode()
+
+
+class Plans:
+    """What `usage` says for both, apart from the questions, and how often it was asked."""
+
+    def __init__(self):
+        self.agy, self.grok, self.asked = agy_usage(), grok_usage(), []
+
+    def __call__(self, argv):
+        name = "gemini_cli" if "--json" in argv else "grok_cli"
+        self.asked.append(name)
+        out = self.agy if name == "gemini_cli" else self.grok
+        return subprocess.CompletedProcess(argv, 1 if out is None else 0, out or b"", b"")
 
 
 class Clock:
@@ -33,9 +60,11 @@ class Spawner:
     """Stands in for the CLIs: nothing is started, and every call is counted."""
 
     def __init__(self, out=b"", code=0, err=b""):
-        self.calls, self.out, self.code, self.err = [], out, code, err
+        self.calls, self.out, self.code, self.err, self.plans = [], out, code, err, Plans()
 
     def __call__(self, argv, stdin, timeout, cwd, extra=None):
+        if "usage" in argv:
+            return self.plans(argv)
         self.calls.append((argv, stdin))
         out = self.out(argv, cwd) if callable(self.out) else self.out
         return subprocess.CompletedProcess(argv, self.code, out, self.err)
@@ -76,7 +105,9 @@ def cfg(tmp_path, monkeypatch):
     c["dlp"]["private_rules"] = str(tmp_path / "none.toml")
     c["metered_api"]["enabled"] = True
     c["api_cap"].update(monthly_hard_cap_usd=4.0, kill_switch_pct=75, ask_above_usd=0.3)
-    c["windows"] = {name: {"5HR": dict(LIMITS), "DAILY": {k: 3 * v for k, v in LIMITS.items()}, "WEEKLY": {k: 9 * v for k, v in LIMITS.items()}} for name in c["windows"]}
+    c["windows"] = {name: {"5HR": dict(LIMITS), "DAILY": {k: 3 * v for k, v in LIMITS.items()}, "WEEKLY": {k: 9 * v for k, v in LIMITS.items()}} for name in ("claude_cli", "codex_cli")}
+    c["windows"]["grok_cli"] = {"WEEKLY": {"tokens": 200_000}}
+    c["plan_meter"].update(gemini_least_left_pct=20, grok_most_used_pct=70)
     c["quick"]["per_day"], c["metered_api"]["daily_requests"] = 60, 30
     c["free_key"].update(per_day=150, kept_for_spoken=70)
     c["local_gpu"]["approved_for"] = ["audit"]

@@ -12,7 +12,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
-from . import config, db, dlp_gate, lightcheck, spend, throttle
+from . import config, db, dlp_gate, lightcheck, meter, spend, throttle
 from .executors import base, metered_api
 from .executors.claude_cli import Claude
 from .executors.codex_cli import Codex
@@ -56,7 +56,8 @@ class Router:
         self.cfg, self.clock, self.sleep = cfg, clock, sleep
         self.db = base_ or db.Database(config.path(cfg["paths"]["database"]))
         self.gate = gate or dlp_gate.Gate(cfg)
-        self.throttle = throttle.Throttle(cfg, self.db, clock, dice)
+        self.meters = meter.Meters(cfg, spawn, clock)
+        self.throttle = throttle.Throttle(cfg, self.db, clock, dice, self.meters)
         self.ledger = spend.Ledger(cfg, self.db, clock)
         self.lease = local.lease if local else Lease(cfg, self.db, clock=clock)
         self.local = local or Local(cfg, self.lease)
@@ -240,6 +241,7 @@ class Router:
 
         # A subscription: only while its plan has room.
         if to in CLIS:
+            self.meters.before(to, meter.PATIENCE)  # not while the database is locked
             with self.db.change() as c:
                 state, until = self.throttle.look(to, c)
                 shift = state == throttle.SOFT and not t["critical"]
@@ -256,7 +258,7 @@ class Router:
                     return
                 to = LOCAL
             elif state not in (throttle.OPEN, throttle.SOFT):
-                self._wait(t, {throttle.HARD: f"{to} is over {self.cfg['throttle']['hard_window_pct']} percent of its plan", throttle.RESTING: f"{to} is resting after a refusal"}.get(state, "it waits for its turn"), until=until,
+                self._wait(t, {throttle.HARD: f"the hub's safety limit is reached for {to}", throttle.RESTING: f"{to} is resting after a refusal"}.get(state, "it waits for its turn"), until=until,
                            status="WAITING_QUOTA" if state in (throttle.HARD, throttle.RESTING) else "QUEUED")
                 return
         elif to == PAID:

@@ -65,7 +65,7 @@ class CapTests(unittest.TestCase):
             sent += self.audit(GOOD_REPLY)
             self.restart()
         self.assertEqual(sent, ["primary"] * 3 + ["second"] * 2)
-        self.assertIn("primary has reached its daily cap of 3. second has reached its daily cap of 2", self.reason)
+        self.assertIn("The hub's safety limit is reached for primary: 3 requests a day, until midnight in California. The hub's safety limit is reached for second: 2 requests a day", self.reason)
 
     def test_failures_and_retries_count(self):
         self.assertEqual(self.audit(SOON, SOON, GOOD_REPLY), ["primary", "primary", "second"])
@@ -123,11 +123,11 @@ class CapTests(unittest.TestCase):
         self.assertEqual(self.press()[0]["notice"], "")
         [self.audit(GOOD_REPLY) for _ in range(3)]
         answer, started = self.press()
-        self.assertEqual((answer["notice"], started), ("primary has reached its daily cap of 3. This audit uses second.", 1))
+        self.assertEqual((answer["notice"], started), ("The hub's safety limit is reached for primary: 3 requests a day, until midnight in California. This audit uses second.", 1))
         [self.audit(GOOD_REPLY) for _ in range(2)]
         refused, started = self.press()
         self.assertEqual((refused.status_code, started), (429, 0))  # and the entry is left as it was
-        self.assertIn("second has reached its daily cap of 2.", refused.detail["message"])
+        self.assertIn("The hub's safety limit is reached for second: 2 requests a day", refused.detail["message"])
         late = (datetime.fromisoformat(refused.detail["again_at"]) - quota.next_daily_reset()).total_seconds()
         self.assertTrue(0 <= late < 5, late)
 
