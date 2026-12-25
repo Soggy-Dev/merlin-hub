@@ -55,6 +55,10 @@ second_after_sec = 1.0                                    # no word by then: the
 first_word_sec = 5                                        # no word at all by then: Gemini's plan is asked
 per_day = 100                                             # requests to each model. My own guess: Google shows the real limit only in AI Studio
 
+[free_key]                                                # the free Gemini key as a whole: spoken questions, the second model beside them, "think harder" and the audits
+per_day = 240                                             # requests a day, of all its models together. My own careful guess, like the numbers per model
+kept_for_spoken = 100                                     # once only so many are left, audits wait for the next day and the rest is for your spoken questions
+
 [tests]                                                   # tools/twenty_questions.py and tools/try_cli.py
 answers = "local/test-answers.json"                       # what was answered once is played again, at the same speed
 most_pct = 50                                             # and tests never use more than this of a plan's 5 hours or of the free key's day: the rest is the owner's

@@ -7,7 +7,7 @@ tried once more, and that request counts too.
 import os
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace  # noqa: F401
 from datetime import datetime, time as clock, timedelta, timezone
 from typing import Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo
@@ -167,6 +167,7 @@ class ModelChoice:
     vision: bool  # may receive image attachments
     local: bool = False  # Ollama: no quota accounting
     paid: bool = False  # goes out on the paid key, see spend.py
+    spoken: bool = False  # the owner asked for it aloud, so it may use what the free key keeps for that
 
     @property
     def key(self) -> str:
@@ -202,7 +203,7 @@ class ModelBudget:
     def take(self, model: ModelChoice) -> Optional[str]:
         """Counts one request, before it is sent. Returns the day it counts for, or None when the cap is reached."""
         day = _pacific_day()
-        return day if self._ask(self._counts.take, day, model.key, cap_of(model)) else None
+        return day if self._ask(self._counts.take, day, model.key, cap_of(model), model.spoken) else None
 
     def take_named(self, name: str, cap: int) -> bool:
         """Counts one use of a feature that has a daily limit of its own, beside the models' caps."""
@@ -221,9 +222,19 @@ class ModelBudget:
         self._cooldown_until[model] = time.monotonic() + seconds
 
     def capped(self, chain: List[ModelChoice]) -> List[ModelChoice]:
-        """The models that have used all their requests for today."""
-        today = self._today()
-        return [m for m in chain if cap_of(m) is not None and today.get(m.key, (0, 0))[0] >= cap_of(m)]
+        """The models that have used all their requests for today, or may not touch what is left of the free key."""
+        today, kept = self._today(), self.kept(chain)
+        return [m for m in chain if m in kept or self._full(m, today)]
+
+    @staticmethod
+    def _full(m: ModelChoice, today: Dict[str, Tuple[int, int]]) -> bool:
+        return cap_of(m) is not None and today.get(m.key, (0, 0))[0] >= cap_of(m)
+
+    def kept(self, chain: List[ModelChoice]) -> List[ModelChoice]:
+        """The models that have to wait because the rest of the free key's day is for spoken questions."""
+        ask = [m for m in chain if not (m.local or m.paid or m.spoken)]
+        left = self._ask(self._counts.left_for_audits) if ask else None
+        return ask if left is not None and left <= 0 else []
 
     def usable(self, chain: List[ModelChoice]) -> List[ModelChoice]:
         full = self.capped(chain)
@@ -237,7 +248,9 @@ class ModelBudget:
 
     def limits(self, chain: List[ModelChoice]) -> str:
         """Which daily caps are reached, in plain words. Empty when none is."""
-        return " ".join(f"{m.said} has reached its daily cap of {cap_of(m)}." for m in self.capped(chain))
+        today = self._today()
+        full = [f"{m.said} has reached its daily cap of {cap_of(m)}." for m in chain if self._full(m, today)]
+        return " ".join([*full, *(["The rest of the free Gemini key's day is kept for your spoken questions."] if self.kept(chain) else [])])
 
     def why_not(self, chain: List[ModelChoice]) -> str:
         """Why each model that cannot be used now is out."""

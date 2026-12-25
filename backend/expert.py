@@ -6,6 +6,7 @@ import asyncio
 import json
 import os
 import re
+from dataclasses import replace
 
 import merlin_router
 import public_page
@@ -31,7 +32,7 @@ async def ask(url: str, question: str) -> dict:
         raise Refused(400, "A question has 2 to 300 letters.")
     if auditor.gemini_client is None:
         raise Refused(503, "Gemini isn’t set up, so nothing was sent.")
-    chain = [m for m in quota.build_chain(auditor.GEMINI_MODEL, True, "") if not m.local]
+    chain = [replace(m, spoken=True) for m in quota.build_chain(auditor.GEMINI_MODEL, True, "") if not m.local]
     try:
         if not quota.budget.usable(chain):
             raise Refused(429, "Gemini’s limit for today is used up, so nothing was sent.")

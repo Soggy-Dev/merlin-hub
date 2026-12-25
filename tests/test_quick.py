@@ -136,6 +136,38 @@ def test_never_the_paid_key_and_never_more_than_the_day_allows(make, cfg, monkey
     assert "same as the paid one" in list(a.spoken(Q))[0]["why"] and len(g.calls) == 2
 
 
+def test_the_key_keeps_enough_for_spoken_questions(make, cfg):
+    a, g, b = make()
+    cfg["free_key"].update(per_day=6, kept_for_spoken=3)
+    day, counts = a.free.day(), a.free.counts
+    assert [counts.take(day, "gemini-audit", 20) for _ in range(4)] == [True, True, True, False]  # three are kept
+    assert counts.take(day, "paid:gemini-helium", 20) and counts.take(day, "general", 20)  # the other key, and a feature that is no request of its own
+    now = counts.key(day)
+    assert (now["used"], now["left"], now["left_for_audits"], now["spoken"]) == (3, 3, 0, 0)
+    assert [list(a.spoken(f"{Q} {n}"))[-1]["ok"] for n in range(4)] == [True, True, True, False]
+    assert list(a.spoken(Q))[-1]["used_up"] and counts.key(day)["spoken"] == 3 and len(g.calls) == 3
+    b.clock.sleep(24 * 3600)
+    assert counts.key(a.free.day())["used"] == 0 and list(a.spoken(Q))[-1]["ok"]
+
+
+def test_the_second_model_counts_too_and_google_may_say_that_the_day_is_over(make):
+    a, _, _ = make(first=[2], second=["It fell in 1989."])
+    list(a.spoken(Q))
+    assert a.free.counts.key(a.free.day())["used"] == 2
+    over = quick.Refused(429, '"quotaId": "GenerateRequestsPerDayPerProject"')
+    a, _, _ = make(first=[over], second=[over])
+    assert list(a.spoken(Q))[-1]["used_up"] and a.free.used_up()
+    a, _, _ = make(first=[quick.Refused(429, "slow down")], second=[OSError()])
+    assert not list(a.spoken(Q))[-1]["used_up"]
+
+
+def test_the_cards_see_the_day(cfg, make):
+    a, _, b = make()
+    list(a.spoken(Q))
+    got = service.Service(cfg, b.db, a.gate, b.router.lease, a).usage({})["free_key"]
+    assert (got["used"], got["left"], got["used_up"]) == (1, cfg["free_key"]["per_day"] - 1, False) and got["resets_at"].startswith("2026-12-11T08:00")
+
+
 def test_a_test_is_played_again_and_leaves_half_to_the_owner(make, cfg):
     a, g, _ = make()
     cfg["quick"]["per_day"] = 4
@@ -157,7 +189,7 @@ def test_a_test_never_takes_more_than_half_of_a_plan(make, cfg):
 
 
 def test_settings_that_would_open_too_much(cfg):
-    for part, name, value in (("quick", "url", "https://evil.example/{model}"), ("quick", "models", []), ("tests", "most_pct", 80)):
+    for part, name, value in (("free_key", "kept_for_spoken", 9999), ("quick", "url", "https://evil.example/{model}"), ("quick", "models", []), ("tests", "most_pct", 80)):
         before, cfg[part][name] = cfg[part][name], value
         with pytest.raises(config.Wrong):
             config.check(cfg)

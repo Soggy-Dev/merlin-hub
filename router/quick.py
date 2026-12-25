@@ -63,6 +63,7 @@ class Free:
         self.cfg, self.own, self.clock, self.ask, self.connect = cfg, cfg["quick"], clock, ask, connect
         self.counts = throttle.DailyCounts(cfg, base)
         self.rests: Dict[str, datetime] = {}  # until when a model that was refused is left alone
+        self.spent: Dict[str, str] = {}  # the day on which Google itself said that a model's day is used up
 
     def day(self) -> str:
         return f"{db.google_time(self.clock()):%Y-%m-%d}"
@@ -75,9 +76,14 @@ class Free:
         return free
 
     def used_pct(self) -> float:
-        """How much of today's requests to the model that is used most is gone."""
-        on = self.counts.on(self.day())
-        return 100 * max(on.get(m, [0])[0] for m in self.own["models"]) / self.own["per_day"]
+        """How much of today is gone: of the requests to the model that is used most, or of the whole key."""
+        now = self.counts.key(self.day())
+        return 100 * max(now["used"] / now["per_day"], *(now["models"].get(m, 0) / self.own["per_day"] for m in self.own["models"]))
+
+    def used_up(self) -> bool:
+        """Whether no spoken question can be answered on this key any more today."""
+        now = self.counts.key(self.day())
+        return not now["left"] or all(now["models"].get(m, 0) >= self.own["per_day"] or self.spent.get(m) == self.day() for m in self.own["models"])
 
     def warm(self) -> Any:
         """The line, while the question is still being checked. None if there is none; then it is tried again with the question."""
@@ -106,7 +112,7 @@ class Free:
             nonlocal line
             while todo:
                 model = todo.pop(0)
-                if self.counts.take(self.day(), model, self.own["per_day"]):  # counted before it is sent
+                if self.counts.take(self.day(), model, self.own["per_day"], spoken=True):  # counted before it is sent
                     threading.Thread(target=run, args=(model, line), daemon=True).start()
                     asked.append(model)
                     line = None
@@ -144,6 +150,8 @@ class Free:
                 if isinstance(wrong, Refused):
                     self.counts.failed(self.day(), model)
                     if wrong.code == 429:
+                        if wrong.daily:
+                            self.spent[model] = self.day()
                         self.rests[model] = self.clock() + timedelta(seconds=6 * 3600 if wrong.daily else wrong.wait)
                 why = f"the free key gave no answer ({wrong if isinstance(wrong, Refused) else type(wrong).__name__ if wrong else 'it was empty'})"
                 if talks:

@@ -108,12 +108,22 @@ class DailyCounts:
         c.execute("UPDATE quota_windows SET window_start = ?, req_count = 0, failed_count = 0 WHERE provider = ? AND window_type = 'DAILY' AND window_start < ?", (day, name, day))
         return c.execute("SELECT req_count, failed_count, window_start FROM quota_windows WHERE provider = ? AND window_type = 'DAILY'", (name,)).fetchone()
 
-    def take(self, day: str, model: str, cap: Optional[int], at_least: int = 0) -> bool:
-        """Counts one request before it is sent. False, and nothing counted, once the cap is reached. `at_least`: what the hub's older table already counted today."""
+    @staticmethod
+    def _free(c, day: str) -> Dict[str, int]:
+        """Today's requests on the free key per model. "paid:..." went out on the other key, and "general" or "expert" count a feature whose requests are counted under their model already."""
+        return {r["provider"][7:]: r["req_count"] for r in c.execute("SELECT provider, req_count FROM quota_windows WHERE provider LIKE 'gemini:gem%' AND window_type = 'DAILY' AND window_start = ?", (day,))}
+
+    def take(self, day: str, model: str, cap: Optional[int], at_least: int = 0, spoken: bool = False) -> bool:
+        """Counts one request before it is sent. False, and nothing counted, once the cap is reached, or once the free key has only left what is kept for spoken questions and this is none.
+        `at_least`: what the hub's older table already counted today."""
         with self.db.change() as c:
             had = max(self._row(c, day, model)["req_count"], at_least)
             if cap is not None and had >= cap:
                 return False
+            if model.startswith("gem"):
+                key = self.cfg["free_key"]
+                if sum({**self._free(c, day), model: had}.values()) >= key["per_day"] - (0 if spoken else key["kept_for_spoken"]):
+                    return False
             c.execute("UPDATE quota_windows SET req_count = ? WHERE provider = ? AND window_type = 'DAILY'", (had + 1, f"gemini:{model}"))
             return True
 
@@ -121,6 +131,15 @@ class DailyCounts:
         with self.db.change() as c:
             self._row(c, day, model)
             c.execute("UPDATE quota_windows SET failed_count = failed_count + 1 WHERE provider = ? AND window_type = 'DAILY'", (f"gemini:{model}",))
+
+    def key(self, day: str) -> Dict[str, Any]:
+        """The free key today: how much is used and left, and how much of that an audit may still take."""
+        own = self.cfg["free_key"]
+        with self.db.open() as c:
+            models = self._free(c, day)
+        used = sum(models.values())
+        left = max(0, own["per_day"] - used)
+        return {"used": used, "left": left, "per_day": own["per_day"], "kept_for_spoken": own["kept_for_spoken"], "left_for_audits": max(0, left - own["kept_for_spoken"]), "spoken": sum(n for m, n in models.items() if m in self.cfg["quick"]["models"]), "models": models}
 
     def on(self, day: str) -> Dict[str, list[int]]:
         with self.db.open() as c:

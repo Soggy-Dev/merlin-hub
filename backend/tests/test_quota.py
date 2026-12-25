@@ -92,6 +92,15 @@ class CapTests(unittest.TestCase):
         with mock.patch.dict(quota.DAILY_CAPS, {"primary": 0}):
             self.assertEqual(self.audit(GOOD_REPLY), ["second"])
 
+    def test_an_audit_waits_when_the_rest_is_for_spoken_questions(self):
+        with mock.patch.object(self.counts, "left_for_audits", return_value=0):
+            self.assertEqual(self.audit(GOOD_REPLY), [])
+            self.assertIn("kept for your spoken questions", self.reason)
+            self.assertGreater(quota.budget.next_available_in(self.chain), 0)
+            aloud = [quota.replace(m, spoken=True) for m in self.chain]
+            paid = [quota.ModelChoice("primary", vision=True, paid=True)]
+            self.assertEqual((quota.budget.usable(aloud), quota.budget.usable(paid)), (aloud, paid))
+
     def test_nothing_is_sent_when_the_count_is_unreachable(self):
         for broken in ("on", "take"):
             with mock.patch.object(self.counts, broken, side_effect=OperationalError("x", {}, Exception("down"))):

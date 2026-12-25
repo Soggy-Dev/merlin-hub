@@ -8,6 +8,7 @@ class FakeRouter:
     def __init__(self):
         self.plans = {}  # what the owner's plans answer: a text, or nothing while nobody is signed in
         self.found = {}  # what Grok finds
+        self.left = 50  # what audits may still take of the free key today
         self.asked, self.kinds, self.card, self.away, self.spent, self.rows = [], [], "", False, 0, {}
 
     def ask(self, path, body=None, seconds=6):
@@ -15,6 +16,8 @@ class FakeRouter:
         self.asked.append((path, body))
         if self.away:
             raise merlin_router.Away(merlin_router.AWAY)
+        if path == "/usage":
+            return {"free_key": {"left_for_audits": self.left}}
         if path == "/dlp":
             kinds = [k for k in self.kinds if not (k == "cad" and body["destination"] == merlin_router.PAID) and not (k == "export" and body.get("cleared"))]
             return {"ok": not kinds, "reasons": [f"It holds {k}" for k in kinds], "kinds": kinds}

@@ -228,7 +228,7 @@ class World(Case):
     def setUp(self):
         super().setUp()
         self.out, self.reply = [], {"ok": True, "said": "It is a film from 2008. Demo Actor plays the lead.", "word": "", "links": [], "model": "gemini-helium-low", "private": False}
-        self.plan, self.halfway, case = None, False, self  # `plan`: what the owner's plan says, if not the same. `halfway`: the first sentence comes before the rest is there
+        self.plan, self.halfway, self.used_up, case = None, False, False, self  # `plan`: what the owner's plan says, if not the same. `halfway`: the first sentence comes before the rest is there
 
         class Answer:
             """Stands in for the free key. {ok: False} in `reply`: it can't answer."""
@@ -236,7 +236,7 @@ class World(Case):
                 case.out.append((q, False, long))
                 r = case.reply
                 self.said = re.split(r"(?<=[.!?]) ", r["said"]) if r["said"] else []
-                self.whole = {"end": True, "ok": bool(self.said), "word": r["word"], "model": "gemini-quick", "private": r["private"]}
+                self.whole = {"end": True, "ok": bool(self.said), "word": r["word"], "model": "gemini-quick", "private": r["private"], "used_up": case.used_up}
                 self.end = {} if case.halfway else self.whole
 
             def first(self, seconds=0):
@@ -264,10 +264,8 @@ class World(Case):
         self.whole("Who plays him?")
         self.assertEqual(self.out[-1], ("Who plays Iron Man in the first movie?", False, False))
         self.assertNotIn("alpha", str(self.model.asked))  # only the talk about the film went into that
-        a = self.say("Go deeper")
-        self.assertIn(a["said"], manner.LINES["thinking"]["merlin"])  # the plan takes longer, so he says so at once
-        self.t.ask({"later": a["later"]})
-        self.assertEqual(self.out[-1], ("Who plays Iron Man in the first movie?", False, True, "plan"))
+        self.assertEqual(self.say("Go deeper")["by"], "gemini-quick")  # the free key, as for any other general question
+        self.assertEqual(self.out[-1], ("Who plays Iron Man in the first movie?", False, True))
         self.assertIn(self.whole("go deeper")["said"], manner.LINES["that_is_all"]["merlin"])
 
     def test_yes_and_no_to_his_offer(self):
@@ -308,15 +306,36 @@ class World(Case):
         self.assertTrue(self.t.turns[-1]["said"].startswith("It is a film from 2008, Sir. Demo Actor"))
         self.assertEqual(len(self.out), 1)
 
-    def test_the_plan_comes_second_and_for_going_deeper_first(self):
+    def test_the_plan_comes_second_also_for_going_deeper(self):
         self.reply.update(said="", ok=False)
         self.plan = {"ok": True, "said": "The plan knows it.", "word": "", "links": [], "model": "gemini-helium-medium", "private": False}
         self.assertIn("The plan knows it", self.whole("Explain Iron Man, the first movie.")["said"])
         self.assertEqual([x[3:] for x in self.out], [(), ("plan",)])
         self.out.clear()
-        self.plan, self.reply = {**self.plan, "ok": False, "said": ""}, {**self.reply, "said": "A long story."}
-        self.assertIn("A long story", self.whole("go deeper")["said"])
-        self.assertEqual(self.out, [("Explain Iron Man, the first movie.", False, True, "plan"), ("Explain Iron Man, the first movie.", False, True)])
+        self.plan["said"] = "A long story."
+        a = self.whole("go deeper")
+        self.assertIn("A long story", a["said"])
+        self.assertNotIn("used up", a["said"])  # the key only failed this once
+        self.assertEqual(self.out, [("Explain Iron Man, the first movie.", False, True), ("Explain Iron Man, the first movie.", False, True, "plan")])
+
+    def test_he_says_so_when_the_free_key_is_used_up(self):
+        self.reply.update(said="", ok=False)
+        self.used_up = True
+        self.plan = {"ok": True, "said": "The plan knows it.", "word": "", "links": [], "model": "gemini-helium-medium", "private": False}
+        for ask in ("Explain Iron Man, the first movie.", "go deeper"):
+            a = self.whole(ask)
+            self.assertTrue(a["said"].startswith(manner.LINES["from_plan"]["merlin"][0] + " The plan knows it."), a)
+            self.assertEqual(a["said"].count("Sir"), 1)
+        self.t.forget()
+        self.plan = {**self.plan, "ok": False, "said": ""}
+        self.model.says = ["It is a film about a man in a metal suit."]
+        a = self.whole("Explain Iron Man, the first movie.")
+        self.assertTrue(a["said"].startswith(manner.LINES["from_here"]["merlin"][0]), a)
+        self.model.says = ["LOOKUP"]  # it isn't sure, so nothing is made up
+        self.t.forget()
+        self.assertIn(self.whole("Who directed Iron Man, the first movie?")["said"], manner.LINES["used_up"]["merlin"])
+        self.model.says = ["Take 12 of them."]
+        self.assertIn(self.whole("Which dose of ibuprofen is safe?")["said"], manner.LINES["used_up"]["merlin"])  # medicine is never answered by the small model
 
     def test_what_turns_out_to_be_recent_is_searched(self):
         self.reply.update(said="", word="SEARCH")

@@ -197,10 +197,10 @@ class Asker:
             pieces.close()
         got = end(why or ("" if said else "its answer couldn't be read"), ok=bool(said), model=model)
         self.db.event("CLI_ANSWERED" if said else "CLI_NO_ANSWER", None, executed_by=dlp_gate.FREE, **({"seconds": got["seconds"], "model": model} if said else {"why": got["why"][:200]}))
-        yield got
+        yield {**got, "used_up": not said and self.free.used_up()}  # then he says so, and the next way is taken
 
     def general(self, question: str, live: bool = False, long: bool = False, who: str = "merlin", test: bool = False) -> Dict[str, Any]:
-        """The same on the owner's plans, for what is recent, for "go deeper", and when the free key can't. `test`: see `spoken`."""
+        """The same on the owner's plans, for what is recent, and when the free key can't. `test`: see `spoken`."""
         key = self.saved.key(LIVE if live else CHAT, WORLD.prompt(question.strip(), "", who, long, live), self.cfg["executors"][Gemini.name].get("quick_model"))
         if test and (had := self.saved.get(key)):
             time.sleep(min(60, had[0][0]))

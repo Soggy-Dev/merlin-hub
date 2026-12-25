@@ -93,6 +93,7 @@ class Talk:
         self.lock = threading.RLock()
         self.said_so = threading.local()  # whether "one moment" was said already for the question this thread works on
         self.heard = ""  # the question as it was heard, with its capitals
+        self.used_up = False  # the free key said, for the question at hand, that its day is used up
         self.test = False  # asked by tools/twenty_questions.py: saved answers, and never more than half of the owner's allowance
 
     # ---------------------------------------------------------------- memory
@@ -387,7 +388,11 @@ class Talk:
                     return self.told(q, said, level, long, brain.cfg.get("model", ""))
             except brains.Unavailable:
                 pass
-        return (None if long or level == "live" else self.quickly(q, level)) or self.moment(lambda: self.looked(q, level, long))
+        self.used_up = False
+        if level != "live" and (a := self.quickly(q, level, long)):
+            return a
+        used_up = self.used_up
+        return self.moment(lambda: self.looked(q, level, long, used_up))
 
     def quickly(self, q: str, level: str, long: bool = False) -> Optional[Dict[str, Any]]:
         """The free key's answer from its first sentence on; the rest follows while that is said. None when it can't, and then the plan is asked. Only `q` leaves, and not when something private is in it."""
@@ -395,9 +400,10 @@ class Talk:
             return None
         a = general.Answer(q, long, self.who, self.test)
         if not (first := a.first()):
+            self.used_up = bool(a.end.get("used_up"))
             word, by = a.end.get("word"), a.end.get("model", "")
             if word == "SEARCH":
-                return self.moment(lambda: self.looked(q, "live"))
+                return self.moment(lambda: self.looked(q, "live", long))
             if word:
                 self.remember("general", q=q, level=level, long=long, offer="look")
                 return {"said": self.say("unsure"), "by": by}
@@ -413,32 +419,31 @@ class Talk:
             return {"said": " ".join([*more, *([] if long else [self.say("deeper")])]), "by": a.end.get("model", ""), "goes_on": True}
         return {**self.soon(manner.sir(first), rest), "goes_on": True}
 
-    def looked(self, q: str, level: str, long: bool = False) -> Dict[str, Any]:
-        """The answer from outside. Only `q` leaves, and not even that when something private is in it. Where that can't be, the model here does what it is sure of."""
+    def looked(self, q: str, level: str, long: bool = False, used_up: bool = False) -> Dict[str, Any]:
+        """The answer from outside. Only `q` leaves, and not even that when something private is in it. Where that can't be, the model here does what it is sure of.
+        `used_up`: the free key has nothing left today, so he says where the answer comes from instead."""
         live, private = level == "live", self.private.secret_in(q)
         got = {} if private else general.look(q, live, long, self.who, self.test)
         if got.get("said"):
-            return self.told(q, got["said"], level, long, got["model"], general.pages(got["links"]))
+            return self.told(q, got["said"], level, long, got["model"], general.pages(got["links"]), "from_plan" if used_up else "")
         if got.get("word"):  # it was asked, and didn't know
             self.remember("general", q=q, level=level, long=long, offer="" if live else "look")
             return {"said": self.say("not_found" if live else "unsure"), "by": got["model"]}
         private = private or bool(got.get("private"))
-        if long and not live and not private and (a := self.quickly(q, level, True)):
-            return a
         brain = brains.quick(self.cfg, self.brain)
-        if level == "easy" and brains.here(brain) and brain is not None:
+        if (level == "easy" or used_up and not live and not private and not re.search(general.SERIOUS, q.lower())) and brain is not None and brains.here(brain):
             try:
                 if said := general.think(brain, self.who, q, [], long):
-                    return self.told(q, said, level, long, brain.cfg.get("model", ""))
+                    return self.told(q, said, level, long, brain.cfg.get("model", ""), notice="from_here" if used_up else "")
             except brains.Unavailable:
                 pass
         self.remember("general", q=q, level=level, long=long, offer="")
-        return {"said": self.say("stays_here" if private else "cant_look")}
+        return {"said": self.say("stays_here" if private else "used_up" if used_up else "cant_look")}
 
-    def told(self, q: str, said: str, level: str, long: bool, by: str, pages: List[Dict[str, Any]] = []) -> Dict[str, Any]:
+    def told(self, q: str, said: str, level: str, long: bool, by: str, pages: List[Dict[str, Any]] = [], notice: str = "") -> Dict[str, Any]:
         more = not long and len(re.findall(r"[.!?](?:\s|$)", said)) > 1 and not re.search(r"\b(?:joke|riddle|poem|hello)\b", q.lower())
         self.remember("general", q=q, level=level, long=long, offer="deeper" if more else "", answer=said)
-        return {"said": manner.sir(said) + (f" {self.say('deeper')}" if more else ""), "by": by, "sources": [{**p, "by": NAMED.get(by.split("-")[0], "")} for p in pages]}
+        return {"said": (f"{self.say(notice)} {said}" if notice else manner.sir(said)) + (f" {self.say('deeper')}" if more else ""), "by": by, "sources": [{**p, "by": NAMED.get(by.split("-")[0], "")} for p in pages]}
 
     # ---------------------------------------------------------------- which one
 

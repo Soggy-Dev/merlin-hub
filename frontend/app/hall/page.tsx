@@ -8,6 +8,7 @@ import { useTopics } from "@/components/topics";
 import type { Agent } from "@/components/hall/HallCharacters";
 import GodsEye from "@/components/hall/GodsEye";
 import BoardView, { aloud, type Open } from "@/components/hall/BoardView";
+import Allowance from "@/components/hall/Allowance";
 import AskGrok, { useGrok } from "@/components/hall/AskGrok";
 import Mic, { type Deed } from "@/components/hall/Mic";
 import { SCREEN } from "@/components/hall/screen";
@@ -232,6 +233,7 @@ export default function HallPage() {
               : !records ? <p>The hub hasn’t answered yet, so their entries aren’t known.</p>
               : !theirs.length ? <p>No entries yet.</p>
               : <><p>{theirs.length === 1 ? "1 entry" : `${theirs.length} entries`}, {theirs.filter((e) => verdictOf(e.audit_status).audited).length} audited. The latest:</p><button type="button" onClick={() => onEntry(theirs[0].id)}>{theirs[0].short_title || theirs[0].title}</button></>}
+            <Allowance of={card} />
             {card === "GROK" && <AskGrok busy={grok.busy} wrong={grok.wrong} onAsk={(q) => void grok.ask(q)} />}
           </section>
         </div>

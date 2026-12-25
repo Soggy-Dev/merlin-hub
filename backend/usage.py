@@ -16,7 +16,11 @@ class Counts:
     def __init__(self, engine=None):
         self._engine = engine or db.engine
 
-    def take(self, day: str, model: str, cap: Optional[int]) -> bool:
+    def left_for_audits(self) -> Optional[int]:
+        """What the free key has left for anything but spoken questions. None: nobody keeps count of the whole key here."""
+        return None
+
+    def take(self, day: str, model: str, cap: Optional[int], spoken: bool = False) -> bool:
         """Counts one request before it is sent. False, and nothing counted, once the cap is reached: one statement, so two audits cannot share the last one."""
         if cap is not None and cap <= 0:
             return False
@@ -36,8 +40,11 @@ class Counts:
 class RouterCounts(Counts):
     """Counts here as before, and in the router too: its own tasks use the same paid key, so both must fit under the day's cap. Raises when the router is away, and then nothing is sent."""
 
-    def take(self, day: str, model: str, cap: Optional[int]) -> bool:
-        if cap is not None and not merlin_router.ask("/calls/take", {"day": day, "model": model, "cap": cap, "at_least": super().on(day).get(model, (0, 0))[0]})["ok"]:
+    def left_for_audits(self) -> Optional[int]:
+        return merlin_router.ask("/usage", {})["free_key"]["left_for_audits"]
+
+    def take(self, day: str, model: str, cap: Optional[int], spoken: bool = False) -> bool:
+        if cap is not None and not merlin_router.ask("/calls/take", {"day": day, "model": model, "cap": cap, "at_least": super().on(day).get(model, (0, 0))[0], "spoken": spoken})["ok"]:
             return False
         return super().take(day, model, cap)
 

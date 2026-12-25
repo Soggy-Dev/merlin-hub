@@ -3,7 +3,8 @@ what leaves this computer for it: the question alone, never an entry, a figure o
 
   easy    the model on this computer: advice, a joke, a chat, and the well-known facts of known.py, which code checks
   facts   Gemini's fast model on the free key, heard from its first sentence on, and the owner's own plan when that can't: exact names, dates and numbers, which a small model makes up
-          without noticing, and everything technical, medical, legal or about money. "Go deeper" is the other way round: the plan first
+          without noticing, and everything technical, medical, legal or about money. "Go deeper" goes the same way. When the free key's day is used up he says so, and the plan or the
+          model on this computer answers
   live    a web search by Gemini, and by Grok when that finds nothing: anything recent
 Claude, ChatGPT and the paid key are never asked."""
 import json

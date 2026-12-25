@@ -32,6 +32,12 @@ export async function askGrok(question: string): Promise<{ id: string; why: stri
   } catch { return { id: "", why: "Can’t reach the hub." }; }
 }
 
+/** What today has used of the owner's allowances. Google's own limits aren't known here: `per_day` is what M.E.R.L.I.N. allows itself. */
+export interface Usage {
+  free_key?: { used: number; left: number; per_day: number; kept_for_spoken: number; left_for_audits: number; spoken: number; used_up: boolean; resets_at: string };
+}
+export const usageToday = async (): Promise<Usage> => { try { const r = await fetch(`${API_URL}/api/usage`); return r.ok ? await r.json() : {}; } catch { return {}; } };
+
 /** What /api/audit/status says. */
 export interface AuditInfo {
   auto_audit_enabled: boolean; gemini_configured: boolean; resets_at: string; audits_in_flight: string[]; left_today: { free: number; paid: number };

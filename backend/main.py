@@ -750,6 +750,17 @@ async def api_expert(req: ExpertRequest, x_merlin_secret: Optional[str] = Header
         raise HTTPException(status_code=e.code, detail=str(e))
 
 
+@app.get("/api/usage")
+async def api_usage():
+    """What today has used of the owner's allowances, for the cards in the hall. Counts only. Empty while the router is away."""
+    if not merlin_router.V2:
+        return {}
+    try:
+        return await asyncio.to_thread(merlin_router.ask, "/usage", {})
+    except (merlin_router.Away, merlin_router.No):
+        return {}
+
+
 @app.get("/api/audit/running")
 async def api_audits_running():
     """For a page that waits for an audit. It needs no router, so the wait ends too when the router stopped half-way."""
@@ -767,14 +778,15 @@ async def api_audit_status():
         raise HTTPException(status_code=503, detail=exc.reason)
     except spend.Stopped as exc:
         raise HTTPException(status_code=503, detail=str(exc))
-    left = lambda rows: sum(max(0, m["daily_cap"] - m["calls_today"]) for m in rows if m["daily_cap"] is not None)  # noqa: E731
+    kept = quota.budget.kept(free)
+    left = lambda rows: 0 if kept and not all(m["paid"] for m in rows) else sum(max(0, m["daily_cap"] - m["calls_today"]) for m in rows if m["daily_cap"] is not None)  # noqa: E731
     one = spend.price(quota.PAID_MODEL, 5000, auditor.LONGEST_ANSWER)  # so many still fit in the month if each cost the most
     fit = 0 if money["stopped"] or not paid else int((money["cap_usd"] - money["spent_usd"]) * 1e6 // one)
     return {
         "auto_audit_enabled": quota.AUTO_AUDIT_ENABLED,
         "gemini_configured": not free[0].local,
         "paid": {"ready": bool(paid), "problem": auditor.PAID_PROBLEM, **money},
-        "left_today": {"free": left(m for m in models if not m["paid"]), "paid": min(fit, left(m for m in models if m["paid"] and m["model"] == quota.PAID_MODEL))},
+        "left_today": {"free": left([m for m in models if not m["paid"]]), "paid": min(fit, left([m for m in models if m["paid"] and m["model"] == quota.PAID_MODEL]))},
         "models": models,
         "resets_at": quota.next_daily_reset().isoformat(),
         "vision_models": [m.name for m in free if m.vision],
