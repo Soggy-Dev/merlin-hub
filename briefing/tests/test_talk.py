@@ -3,6 +3,7 @@ import io
 import json
 import re
 import tempfile
+from types import SimpleNamespace
 import time
 import unittest
 from datetime import date, datetime, timedelta
@@ -15,7 +16,7 @@ try:
 except ImportError:
     raise unittest.SkipTest("cryptography is not installed")
 
-from briefing import always, article, brain, ears, general, known, machine, manner, spoken, stocks, talk, voice, wording
+from briefing import always, article, brain, ears, general, heard, known, machine, manner, spoken, stocks, talk, voice, wording
 from briefing.private import Refusal
 from briefing.tests import test_near, test_stocks
 
@@ -949,6 +950,17 @@ class Hearing(unittest.TestCase):
         e.names, e._models = lambda: ["UMOK", "Merlin"], {"base.en": lambda sound, hint, quick: list(said)}
         return e.listen(b"\0" * 32000)
 
+    def test_whisper_neither_loops_nor_tries_for_long(self):
+        asked = {}
+
+        class Model:
+            def transcribe(self, sound, **how):
+                asked.update(how)
+                return [SimpleNamespace(text=t, avg_logprob=-0.2, no_speech_prob=0.0, compression_ratio=c) for t, c in ((" Go deeper.", 1.0), (" Thank you. Thank you. Thank you.", 5.0))], None
+        self.assertEqual([p[0] for p in ears._whisper("turbo", "no-such-folder", Model())(b"\0" * 32000, [], False)], ["Go deeper."])
+        self.assertLessEqual(len(asked["temperature"]), 2)
+        self.assertEqual(asked["max_new_tokens"], 50)  # two seconds
+
     def test_doubt_and_silence(self):
         self.assertEqual(self.ears(), {"text": "", "ask": ""})
         self.assertEqual(self.ears(("I would like to hear from you.", -1.3, 0.8)), {"text": "", "ask": ""})  # made up out of noise
@@ -960,10 +972,10 @@ class Hearing(unittest.TestCase):
         e = ears.Ears({"speech": "base.en", "data_path": tempfile.gettempdir() + "/no-such-folder"})
         say = {"parakeet": [("Uh whats a little", -0.1, 0.0, -1.3)], "turbo": [("What needs me?", -0.2, 0.0)]}
         e.names, e.installed, e._models = lambda: [], lambda: ["parakeet", "turbo"], {"parakeet": lambda sound, hint, quick: say["parakeet"]}
-        text, ask = e.catch(b"\0" * 32000)
+        text, ask, _ = e.catch(b"\0" * 32000)
         self.assertEqual((text, ask()), ("Uh whats a little",) * 2)  # its mean mark is fine, one piece of it isn't
         e.card = lambda sound, hint, quick: say["turbo"]
-        text, ask = e.catch(b"\0" * 32000)
+        text, ask, _ = e.catch(b"\0" * 32000)
         self.assertEqual((e.name(), text, ask()), ("turbo", "What needs me?", ""))
         say["turbo"] = [("What needs meat?", -0.7, 0.0)]
         self.assertEqual(e.catch(b"\0" * 32000)[1](), "What needs meat?")  # low, and the other one hears something else
@@ -972,7 +984,7 @@ class Hearing(unittest.TestCase):
         say["turbo"] = [("Stop.", -0.8, 0.0)]
         self.assertEqual(e.catch(b"\0" * 32000)[1](), "")
         heard = always.Listener(lambda sound: ("Merlin, open the fault.", lambda: "Merlin, open the vault."), detector=Loud)
-        out = [heard.feed(int(v).to_bytes(2, "little") * always.FRAME * 4, "a", False, False, []) for v in [9000] * 12 + [0] * 10]
+        out = [heard.feed(int(v).to_bytes(2, "little") * always.FRAME * 4, "a", False, False, []) for v in [9000] * 12 + [0] * 12]
         self.assertEqual([(a["text"], a["ask"]) for a in out if a.get("text")], [("open the fault.", "open the vault.")])
 
     def test_what_he_is_told_beforehand(self):
@@ -1011,7 +1023,7 @@ class Hearing(unittest.TestCase):
             self.assertEqual([(m["id"], m["wrong"], m["words"]) for m in r["models"]], [("base.en", 0, 6)])
             line = r["models"][0]["lines"][0]
             self.assertEqual((line["meant"], line["asks"]), (e.sentences()[2], False))
-            self.assertTrue(0.3 < line["seconds"] < 1.5, line)  # the pause that ends a sentence is part of it
+            self.assertTrue(0.7 < line["seconds"] < 1.9, line)  # the pause that ends a sentence is part of it
             own = Path(d) / "ears-test" / "sentences.json"
             own.write_text(json.dumps(["What needs me?", "Is the demo wing done?"]), encoding="utf-8")
             self.assertEqual((e.sentences()[7:], e.tested()["sentences"][2]["read"]), (["Is the demo wing done?"], True))
@@ -1022,8 +1034,20 @@ class Hearing(unittest.TestCase):
         self.assertEqual(always.heard_him("You're up 14 percent this month", True, True, own), {"text": "", "spoke": False})
         self.assertEqual(always.heard_him("Merlin, open the vault", True, False, own)["text"], "open the vault")
         self.assertEqual(always.heard_him("Stop.", True, False, own)["text"], "stop")
+        for t, meant in (("Merlin, Stock.", "stop"), ("Merlin, stopp", "stop"), ("Merlin, stocks today?", "stocks today?")):
+            self.assertEqual(always.heard_him(t, True, False, own)["text"], meant)  # badly heard over his voice
+        self.assertEqual(always.heard_him("Merlin, story", False, False, [])["text"], "story")
         self.assertEqual(always.heard_him("14 percent this month, Sir. Stop.", True, False, own)["text"], "stop")  # both at once
+        self.assertEqual(always.heard_him("Fourteen per cent this month sir", True, True, own, near=True), {"text": "", "spoke": False})  # badly heard, and loud
         self.assertEqual(always.heard_him("Merlin here, Sir", True, False, ["Merlin here, Sir."]), {"text": "", "spoke": False})  # he said the name himself
+
+    def test_a_question_about_what_he_has_just_told(self):
+        """It uses his own words. When some of it was said while he was silent, it can't have been him."""
+        own = ["Iron Man is a film from 2008, Sir. Jon Favreau directed it.", "The first movie began a long series. Robert Downey Junior plays him. Shall I go deeper, Sir?"]
+        for t in ("Explain Iron Man, the first movie.", "Who plays him?", "Go deeper."):
+            self.assertEqual(always.heard_him(t, True, True, own, free=True)["text"], t)
+        self.assertEqual(always.heard_him("Shall I go deeper, Sir? Go deeper.", True, True, own, free=True)["text"], "Go deeper.")  # the end of his sentence is in the same recording
+        self.assertEqual(always.heard_him("Robert Downey Junior plays him.", True, True, own)["text"], "")
 
     def test_the_others_have_names_too(self):
         hear = lambda t, **k: always.heard_him(t, k.get("speaking", False), False, [])  # noqa: E731
@@ -1033,6 +1057,29 @@ class Hearing(unittest.TestCase):
         self.assertEqual(hear("Banker.").get("who"), "banker")
         for t in ("I wrote it with Claude yesterday", "Merlin is a bird of prey", "the banker said no", "my Gemini horoscope"):
             self.assertEqual(hear(t)["text"], "", t)
+
+
+class LastHeard(unittest.TestCase):
+    def test_ten_for_a_day_and_only_when_it_is_on(self):
+        with tempfile.TemporaryDirectory() as d:
+            h, say = heard.Heard(Path(d) / "last-heard"), {"text": "what time is it?"}
+            h.keep(b"\1\0" * 16000, "Merlin, what time is it?", say, "Whisper", "always on")
+            self.assertEqual(h.rows(), {"on": False, "rows": []})
+            h.turn(True)
+            for n in range(12):
+                with mock.patch.object(heard.time, "time", return_value=time.time() - 60 + n):
+                    h.keep(b"\1\0" * 16000, f"Merlin, question {n}", say, "Whisper", "always on")
+            rows = h.rows()["rows"]
+            self.assertEqual((len(rows), rows[0]["heard"], rows[0]["model"], rows[0]["seconds"]), (10, "Merlin, question 11", "Whisper", 1.0))
+            self.assertEqual((h.sound(rows[0]["id"])[:4], h.sound("../on"), h.sound("0000000000000-00000000")), (b"RIFF", b"", b""))
+            with mock.patch.object(heard.time, "time", return_value=time.time() + 86_401):
+                h.tidy()
+            self.assertEqual(sorted(p.name for p in h.folder.iterdir()), ["on"])  # the recordings too
+            h.keep(b"\1\0" * 16000, "Merlin.", {"text": "", "called": True}, "Whisper", "always on")
+            self.assertEqual((h.rows()["rows"][0]["meant"], h.forget(), h.rows()["rows"]), ("his name", 1, []))
+            h.keep(b"\1\0" * 16000, "Merlin.", say, "Whisper", "always on")
+            h.turn(False)
+            self.assertEqual((h.on, list(h.folder.iterdir())), (False, []))
 
 
 class Listening(unittest.TestCase):
@@ -1057,17 +1104,17 @@ class Listening(unittest.TestCase):
         return out
 
     def test_a_question_comes_back_soon_after_the_last_word(self):
-        out = self.feed(40, 16)
+        out = self.feed(40, 40)
         got = [n for n, a in enumerate(out) if a.get("text")]
         self.assertEqual(out[got[0]]["text"], "what time is it?")
-        self.assertLessEqual((got[0] + 1) * 4 - 40, 16)  # half a second
+        self.assertLessEqual((got[0] + 1) * 4 - 40, always.DONE + 4)  # under a second
         self.assertEqual(len(got), 1)
 
     def test_what_names_nobody_never_comes_back(self):
         self.words = "The account number is 1234."
         out = self.feed(60, 40)
         self.assertFalse([a for a in out if a.get("text") or "1234" in str(a)])
-        self.assertEqual([a for a in self.feed(60, 40, open_=True) if a.get("text")][0]["text"], self.words)  # within eight seconds of an answer it needs no name
+        self.assertEqual([a for a in self.feed(60, 44, open_=True) if a.get("text")][0]["text"], self.words)  # within eight seconds of an answer it needs no name
 
     def test_silence_costs_nothing_and_another_microphone_starts_anew(self):
         self.feed(0, 200)
@@ -1077,15 +1124,99 @@ class Listening(unittest.TestCase):
         self.assertFalse(self.ear.on)
 
     def test_talking_over_him(self):
-        self.words = "no that is wrong"
-        self.assertTrue(any(a.get("cut") for a in self.feed(60, 0, speaking=True, own=["Good evening, Sir."])))
+        self.words = "no that is wrong"  # without a name it could be himself, badly heard
+        self.assertFalse(any(a.get("cut") for a in self.feed(60, 0, one="b", speaking=True, open_=True, own=["Good evening, Sir."])))
+        self.words = "what time is it"
+        self.assertTrue(any(a.get("cut") for a in self.feed(60, 0, speaking=True, open_=True, own=["Good evening, Sir."])))
         self.ear.feed(b"\0\0" * always.FRAME, "c", False, False, [])
         self.words = "Good evening Sir"
         self.assertFalse(any(a.get("cut") or a.get("text") for a in self.feed(60, 40, one="c", speaking=True, own=["Good evening, Sir."])))
 
+    def test_the_whole_sentence_with_what_came_before_it(self):
+        got = []
+        self.ear.hear = lambda sound: got.append(len(sound) // 2 // always.FRAME) or self.words
+        self.words = "Merlin, tell me about the first one and"
+        self.feed(0, 40)
+        self.assertFalse(any(a.get("text") for a in self.feed(40, 16)))  # half a second at a comma isn't the end
+        self.assertEqual(len([a for a in self.feed(40, 44) if a.get("text")]), 1)
+        self.assertGreaterEqual(got[-1], always.BEFORE - 3 + 40 + 16 + 40 + always.LOOK)  # both halves, and over half a second from before the first word
+        self.feed(40, 40)  # the next sentence begins right after
+        self.assertGreaterEqual(got[-1], always.BEFORE - 3 + 40 + always.LOOK)
+
+    def test_over_the_end_of_his_voice(self):
+        """He says "Yes, Sir?", and the question begins before he is silent."""
+        self.words = "Explain Iron Man, the first movie."
+        self.feed(12, 0, speaking=True, open_=True, own=["Yes, Sir?"])
+        out = self.feed(40, 40, open_=True, own=["Yes, Sir?"])
+        self.assertEqual([a["text"] for a in out if a.get("text")], [self.words])
+
+    def test_what_is_left_of_his_voice_after_the_echo_is_taken_out(self):
+        self.words = "John Fabro directed it, and the screen riders built it"  # soft, and badly heard
+        quiet, own = b"\x40\0" * always.FRAME, ["Jon Favreau directed it, and the screenwriters built it."]
+        out = [self.ear.feed(quiet * 4, "e", "1111", True, own) for _ in range(20)] + [self.ear.feed(bytes(always.FRAME * 8), "e", "1111", True, own) for _ in range(12)]
+        self.assertFalse(any(a.get("cut") or a.get("text") or a.get("began") for a in out))
+
+    def test_what_was_said_over_his_voice_is_read_twice(self):
+        """As the browser left it when it took his echo out, and as it was. The one that the speech model is surer of counts."""
+        calm, plain, own, sure = b"\2\4" * always.FRAME, b"\1\4" * always.FRAME, ["Good evening, Sir."], [-0.2]
+        self.ear.hear = lambda sound: ("Merlin, who plays him?", "", sure[0]) if calm not in sound else ("Merlin, ooh, please him.", "", -0.6)
+        def say(one):  # noqa: E306
+            out = [self.ear.feed(calm * 4 + plain * 4, one, "1111", True, own) for _ in range(6)] + [self.ear.feed(plain * 4, one, "0000", True, own) for _ in range(5)]
+            return [a["text"] for a in out + [self.ear.feed(bytes(always.FRAME * 8), one, "0000", True, own) for _ in range(10)] if a.get("text")]
+        self.assertEqual(say("e"), ["who plays him?"])
+        sure[0] = -0.9
+        self.assertEqual(say("f"), ["ooh, please him."])
+
+    def test_his_name_is_found_when_the_echo_canceller_took_it_out(self):
+        """Without his echo there is silence, in the plain sound there are both of them."""
+        plain, own = b"\1\4" * always.FRAME, ["Iron Man is a film from 2008, Sir. Jon Favreau directed it."]
+        def say(words, one):  # noqa: E306
+            self.ear.hear = lambda sound: (words, "", -0.2) if plain in sound else ("", "", -9.0)
+            out = [self.ear.feed(bytes(always.FRAME * 8) + plain * 4, one, "1111", True, own) for _ in range(14)]
+            cut = any(a.get("cut") for a in out)
+            return cut, [(a["text"], a.get("called", False)) for a in out + [self.ear.feed(bytes(always.FRAME * 8), one, "0000", True, own) for _ in range(16)] if a.get("text") or a.get("called")]
+        self.assertEqual(say("a film from 2008, Sir. Merlin, who plays him?", "g"), (True, [("who plays him?", False)]))
+        self.assertEqual(say("Jon Favreau directed it. Merlin.", "h"), (True, [("", True)]))
+        self.assertEqual(say("Jon Favreau directed it. Stop.", "i"), (True, [("stop", False)]))
+        for his in ("Iron Man is a film from 2008, Sir. Jon Favreau", "John Fabro directed it, sir."):
+            self.assertEqual(say(his, his), (False, []))
+
+    def test_the_version_that_lost_words_never_wins(self):
+        plain, less = b"\1\4" * always.FRAME, b"\2\4" * always.FRAME  # as it was, and without his echo
+        for sure, clean, want in ((-0.05, "Merlin, wall fall?", "When did the Berlin Wall fall?"), (-0.05, "Merlin, when did the big wall fall?", "when did the big wall fall?"), (-0.9, "Merlin, when did the big wall fall?", "When did the Berlin Wall fall?")):
+            self.setUp()
+            self.ear.hear = lambda sound: ("Merlin, When did the Berlin Wall fall?", "", -0.3) if plain in sound else (clean, "", sure) if less in sound else ("", "", -9.0)
+            out = [self.ear.feed(less * 4 + plain * 4, "k", "1111", True, ["Iron Man is a film from 2008, Sir."]) for _ in range(10)]
+            out += [self.ear.feed(bytes(always.FRAME * 8), "k", "0000", True, []) for _ in range(16)]
+            self.assertEqual([a["text"] for a in out if a.get("text")], [want])
+        self.assertFalse(always.lacks("Who plays him?", "Robert Downey Junior plays him who plays him", ["Robert Downey Junior plays him."]))  # those are his own
+
+    def test_the_question_that_begins_over_his_yes_sir(self):
+        plain, words = b"\1\4" * always.FRAME, ["Merlin."]
+        self.ear.hear = lambda sound: (words[0], "", -0.2) if plain in sound else ("", "", -9.0)
+        def feed(one, his, n, open_=True):  # noqa: E306
+            return [self.ear.feed((bytes(always.FRAME * 8) if his else b"") + one * 4, "j", str(int(his)) * 4, open_, ["Yes, Sir?"]) for _ in range(n)]
+        self.assertTrue(any(a.get("called") for a in feed(plain, False, 10, False) + feed(bytes(always.FRAME * 2), False, 16, False)))
+        words[0] = "Yes, Sir."
+        self.assertFalse(any(a.get("cut") for a in feed(plain, True, 8)))  # that is himself
+        words[0] = "of nuts and bolts"  # he goes on with something else, and hears himself badly
+        self.assertFalse(any(a.get("cut") for a in [self.ear.feed(bytes(always.FRAME * 8) + plain * 4, "j", "1111", True, ["Yes, Sir?", "Car lug nuts need eighty foot pounds."]) for _ in range(8)]))
+        words[0] = "Who won the last race?"
+        out = feed(plain, True, 8)
+        self.assertTrue(any(a.get("cut") for a in out))
+        self.assertEqual([a["text"] for a in out + feed(bytes(always.FRAME * 2), False, 16) if a.get("text")], ["Who won the last race?"])
+
+    def test_only_what_was_meant_for_him_is_kept(self):
+        kept = []
+        self.ear.keep = lambda sound, text, what: kept.append((len(sound) > 0, text, what["text"]))
+        self.feed(40, 40)
+        self.words = "The account number is 1234."
+        self.feed(40, 48)
+        self.assertEqual(kept, [(True, "Merlin, what time is it?", "what time is it?")])
+
     def test_singing_behind_it_does_not_hold_him_up(self):
         out = self.feed(200)
-        self.assertTrue(any(a.get("text") == "what time is it?" for a in out[:25]))
+        self.assertTrue(any(a.get("text") == "what time is it?" for a in out[:26]))
         self.words = "la la la love"
         self.feed(300, one="d")
         self.assertLessEqual(len(self.ear.kept), always.LONGEST + 4)

@@ -78,7 +78,7 @@ class Worker(threading.Thread):
             private.playing = game
             self.warm = private.warm = warm.Warm(cfg, brain, self.ears, private.lines)
             self.window = hall_window.Window()
-            self.always = always.Listener(self.ears.catch, private.talk.clear)
+            self.always = always.Listener(self.ears.catch, private.talk.clear, keep=self.ears.met)
 
     def stay(self) -> bool:
         """Whether the ears and the voice stay in memory: always, unless little of it is left and the hall is closed."""
@@ -211,14 +211,14 @@ def handler(cfg, store, brain, worker, private=None):
         def listen(self, q: Dict[str, str]) -> None:
             """The next moment from a microphone that is always on, see always.py. Only what was said to one of them comes back; the rest is dropped there, unread and unsaved."""
             size = int(self.headers.get("Content-Length") or 0) if (self.headers.get("Content-Length") or "0").isdigit() else 0
-            if not worker.ears.here or size % (2 * always.FRAME) or not 0 < size <= speech.RATE * 2 * 8 or self.headers.get("Content-Type") != "application/octet-stream":
+            if not worker.ears.here or size % (2 * always.FRAME) or not 0 < size <= speech.RATE * 2 * 16 or self.headers.get("Content-Type") != "application/octet-stream":
                 self.drop(size)
                 return self.reply(400, {"error": "not a recording"})
             if why := private.deaf() or ("reading" if time.time() < worker.ears.reading else ""):
                 self.drop(size)
                 return self.reply(200, {"speech": False, "off": why})
             try:
-                self.reply(200, worker.always.feed(self.take(size), q.get("id", "")[:40], q.get("speaking") == "1", q.get("open") == "1", private.voice.own()))
+                self.reply(200, worker.always.feed(self.take(size), q.get("id", "")[:40], q.get("his", "0")[:500], q.get("open") == "1", private.voice.own()))
             except Exception as e:
                 print(f"[briefing] listen: {type(e).__name__}", flush=True)
                 self.reply(500, {"error": "I couldn’t make that out."})
@@ -316,12 +316,12 @@ def handler(cfg, store, brain, worker, private=None):
                     return self.reply(400, {"error": "not an error"})
                 return self.reply(200, {"again": worker.window.crash("picture" if given.get("what") == "picture" else "error", given["error"], itself=True)})
             size = int(self.headers.get("Content-Length") or 0) if (self.headers.get("Content-Length") or "0").isdigit() else 0
-            if self.path in ("/hear", "/hear?part=1"):
+            if self.path in ("/hear", "/hear?part=1", "/hear?test=1"):
                 if not worker.ears.here or size % 2 or not speech.RATE // 2 < size <= speech.RATE * 2 * speech.LONGEST or self.headers.get("Content-Type") != "application/octet-stream":
                     self.drop(size)
                     return self.reply(400, {"error": "not a recording of up to a minute"})
                 try:
-                    return self.reply(200, {"text": worker.ears.hear(self.take(size), quick=True)} if self.path.endswith("part=1") else worker.ears.listen(self.take(size)))
+                    return self.reply(200, {"text": worker.ears.hear(self.take(size), quick=True)} if self.path.endswith("part=1") else worker.ears.listen(self.take(size), keep=not self.path.endswith("test=1")))
                 except Exception as e:
                     print(f"[briefing] hear: {type(e).__name__}: {e}", flush=True)
                     return self.reply(500, {"error": "I couldn’t make that out. Type the question instead."})

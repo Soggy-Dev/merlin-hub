@@ -51,14 +51,39 @@ The earlier tests asked in a tidy order, with a clean memory, through `/hear`. T
 - **Routing**: `world.steady` knows how-to and technical questions. They go to the free key with their own instructions (typical range, what it depends on, the manual), then to the Gemini plan, never to a live search or Grok. "Unsure" from the free key now asks the plan before he gives up.
 - **Dates**: `known.py` holds the exact day where it is undisputed, and an answer with the year alone is no longer accepted. The free key is told to give the full date too.
 - **Recorder**: http://localhost:3100/hall/voice, also under the gear. 15 sentences through the hall's own microphone and filters, saved in `local/briefing/ears-test`, one button to test them through the listener with every speech setup, one to delete them all. The hall doesn't listen while one is read.
-- Checked with the real Gemma, the new router code and the real free key (as a test, never Grok), and with the page in a test browser. **Not checked**: the owner's voice at the laptop's microphone, and the running programs, which are still the old ones.
+- Checked with the real Gemma, the new router code and the real free key (as a test, never Grok), and with the page in a test browser. The owner's own recordings through the hall: see the next part.
+
+### Why the open hall heard worse than the recorder (2026-12-25, night)
+The recorder had 0 of 92 words wrong, the hall got the same sentence wrong minutes later. `tools/hall_ears.py` plays the owner's recordings into the real hall page as its microphone, with a briefing, a hub and a window of its own; `--room` uses the real loudspeakers and the real microphone.
+- **The same in both**: Whisper turbo on the graphics card, 16 kHz, one channel, filters, volume, hints, 32 ms frames, the running code (built that afternoon).
+- **What broke it**: the recorder page is silent, the hall is not. (1) Both opened the microphone with the browser's echo canceller. In the hall the fire and his voice give it something to cancel, and it cut words of the owner's out. With the recordings as the browser's microphone and the old code: hall silent, 0 of 48 words wrong; hall audible, the first sentence after opening was lost in every run, and everything said over "Yes, Sir?". (2) `always.py` treated what was said over his voice, or up to half a second after it, as his own: such a question was cut at its beginning or thrown away, and a follow-up that used words he had just said ("Explain Iron Man, the first movie") was deleted as an echo. (3) A sentence was over after 0.38 s of quiet, and the next one lost what came before its first word. The recorder's own test fed the listener without his voice, so it could not see any of this. (4) The engine that cuts the microphone's sound into frames was tied to the loudspeaker. When the loudspeaker stutters on a busy computer, that engine's clock stops with it, and what the microphone hears meanwhile is lost without a trace: 4.7 of 97 s in one run, which made 37 of 92 words wrong. It comes and goes: the runs with the old code did not have it, and whether it was there at 4:08 PM can't be told any more. Measured side by side for 22 s: 1.17 s lost with a loudspeaker, whatever the latency setting, 0.00 s without one (`sinkId: none` in `ears.ts`).
+- **Now**: one function opens the microphone for everything (`open` in `components/hall/ears.ts`), plain; the canceller is opened beside it only while he speaks (`brace`, `heard`) and closed 0.15 s after. What is said in those moments is read twice, with and without his echo, and the surer version counts, but never one in which words are missing that the other has and he didn't say (`lacks`). A canceller that was just opened can swallow all of the owner's words, so his name and "stop" are also looked for in the plain sound (`_over_him`); from then on that one is followed. `always.Listener` keeps 0.64 s from before the first word, waits 0.8 s (1.2 s when the sentence may go on, 1.7 s after his bare name) and hands over the whole sentence at once. Over his voice only his name, "stop" or a plain command counts; over Merlin's "Yes, Sir?" the question itself does, too (not over the banker's longer "At your service, Sir.", which passed for the owner in 2 of 20 tries; Merlin's in 0 of 20). His own words are found by their order, and what was said while he was silent can't be his.
+- **Right after a start** Parakeet listened until the language model was loaded, and for another two minutes when the card was full at that moment (34 of 92 words wrong). `warm.py` now loads the large ears first when both fit, tries again every 20 s, and "Ready" waits for them.
+- **Slow looks**: Whisper tried up to six times on noise or on his voice, each time up to its full length, which took up to 4.8 s while the hall was busy. Now two tries, no more text than can be said in that time, and text that only repeats itself doesn't count (`_whisper` in `ears.py`).
+- **Last heard**: `briefing/heard.py`, `components/hall/Lately.tsx`, http://localhost:3100/hall/heard and under the gear. Off for anybody new; on for the owner.
+- **Numbers** (15 recordings, 92 words, wrong words):
+
+| Scene (the hall audible) | Old code | Now |
+|---|---|---|
+| His name first | 6 of 30 (part of the sentences) | 0 of 92 |
+| His name, "Yes, Sir?", then the question | 27 of 27 (part) | 0 of 92 |
+| While he talks | 6 of 27 (part) | 0 of 92, twice |
+| The hall busy drawing | not measured | 0 of 92 |
+| Right after a start | 34 of 92 (before `warm.py` changed) | 0 of 92 |
+| "Stop", "Merlin" and "stop" again over his voice | not measured | 0 of 21, he stopped each time |
+| "Explain Iron Man, the first movie", "Who plays him?", "Go deeper", real answers | not measured | 0 of 12, with his name and without it, and he stayed on it |
+
+The recorder's own test after the change: 0 of 92. His voice alone, given to the listener at two levels, three texts: 0 mistakes in 11 runs of 24 to 28 s.
+- **`--room` hears whoever is in the room.** So the tool asks for `--nobody-else-is-here` and never saves room sound. The same goes for the hall: for 8 s after an answer, and after "Yes, Sir?", he takes anybody's words for a question.
+- **What `--room` can't show**: the canceller takes out everything the laptop plays, and there the recordings come out of the laptop's loudspeakers too. So the room run is right for his own voice, and for the owner's only while he is silent. How it is when the owner really talks over him from across the room is only known from the browser's fake microphone and from mixtures given to the listener. The fake microphone plays its file from the beginning for each opening, so the tool keeps the file in step.
+- **Not proven**: the exact sound of 4:08 PM is gone, because nothing was kept then, so "to explain items" itself was never reproduced, only sentences spoilt in the same way.
 
 ## Left
-0. **Stop and start M.E.R.L.I.N. with its icons**: that starts router and briefing anew and builds the hall. Then read the 15 sentences and press "Test": this shows whether the microphone is the cause. The Windows default was the laptop's built-in one that evening.
+0. **Stop and start M.E.R.L.I.N. with its icons**: that starts router and briefing anew and builds the hall. Then talk to him in the open hall, also while he speaks, and look at http://localhost:3100/hall/heard: it has the sound, the text and the model of the last ten.
 1. **Grok for real**: the short prompt and the 4 steps have not been tried with him. Watch the first answer after his week has started again: if he often stops without one, raise `max_steps` by one.
 2. **A live answer takes about 15 s.** 13 of them are Gemini's program searching and thinking.
 3. **Codex** as a second opinion has never been tried for real: `.venv\Scripts\python tools\try_cli.py codex`. When: see the private notes.
-4. **The owner's own voice**: ten recordings of Dec 24 were used for the numbers above; the fifteen new sentences have not been read yet. All other timings come from a computer voice.
+4. **The owner's own voice**: the fifteen sentences are read and are what `tools/hall_ears.py` plays. The timings of answers come from a computer voice.
 5. **A real game, a real solver and the pause button**: only tested with a stand-in. The hub refuses the button's address to anything but the hall and the dashboard, so it has to be pressed there.
 6. **Light mode with the real services**: tried in a browser with made-up entries and answers only. The hall that was running during the job is still the old one: stop and start M.E.R.L.I.N. with its icons, which builds the new one in about a minute. The launcher's new order and "Ready" are seen then for the first time too. The same start switches the watch over the hall's window on.
 7. **The hall's crash has no known cause.** It was seen twice, both times in a test browser: once minimised with little memory free, and once on Dec 25 with about 5 GB free, on a page that had already failed on purpose. Twelve repeats with the exit codes watched did not crash. The next one in the real hall is written down.
@@ -94,8 +119,8 @@ The desktop icon starts everything. After a change, restart what changed:
 |---|---|---|
 | Router | `.venv\Scripts\python -m pytest -q tests` | 236 passed |
 | Hub | `bash local/dev/hubtests.sh v2`, then `v1` | 220 each, 26 skipped |
-| Briefing and voice | `bash local/dev/brief.sh` | 261 passed |
-| Hall | `cd frontend; npm test; npx tsc --noEmit` | 56 passed, no type errors |
+| Briefing and voice | `bash local/dev/brief.sh` | 286 passed |
+| Hall | `cd frontend; npm test; npx tsc --noEmit` | 58 passed, no type errors |
 
 `bash local/dev/all.sh` runs all four side by side in half a minute, and `bash local/dev/commit.sh "<message>"` runs Betterleaks, commits and pushes. `tools/load.py` measures what each part asks of the computer.
 

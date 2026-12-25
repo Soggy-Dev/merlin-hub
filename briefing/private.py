@@ -53,8 +53,8 @@ class Private:
         cfg["topics"] = self.home.note("topics") or [t.strip() for t in cfg.get("interests", "").split(",") if t.strip()]
         self.prices = stocks.Prices(self.vault, self.keys, ask_prices)
         self.reading, self.told, self.pricing, self.seen = threading.Lock(), "", threading.Lock(), 0.0
-        self.gets = {"settings": self.settings, "money": self.money, "report": self.report, "marks": self.marks, "stocks": self.stocks, "trend": self.trend, "voice": self.hall_asks, "place": self.around, "spoken": self.spoken, "later": self.later, "clips": lambda q: self.ears.tested()}
-        self.posts = {"key": self.key, "settings": self.change, "connect": self.connect, "read": self.read_now, "category": self.category, "repeat": self.repeat, "unmark": self.unmark, "prove": self.prove, "watch": self.watch, "alerts": self.alerts, "voice": self.tune, "words": self.words, "say": self.say, "city": self.city, "topics": self.topics, "spoken": self.was_said, "amounts": self.amounts, "talk": self.speak_with, "ready": self.ready, "later": self.not_later, "clips": self.clips}
+        self.gets = {"settings": self.settings, "money": self.money, "report": self.report, "marks": self.marks, "stocks": self.stocks, "trend": self.trend, "voice": self.hall_asks, "place": self.around, "spoken": self.spoken, "later": self.later, "clips": lambda q: self.ears.tested(), "heard": self.last_heard}
+        self.posts = {"key": self.key, "settings": self.change, "connect": self.connect, "read": self.read_now, "category": self.category, "repeat": self.repeat, "unmark": self.unmark, "prove": self.prove, "watch": self.watch, "alerts": self.alerts, "voice": self.tune, "words": self.words, "say": self.say, "city": self.city, "topics": self.topics, "spoken": self.was_said, "amounts": self.amounts, "talk": self.speak_with, "ready": self.ready, "later": self.not_later, "clips": self.clips, "heard": self.keep_heard}
 
     # ---------------------------------------------------------------- settings
 
@@ -277,6 +277,23 @@ class Private:
                 self.ears.busy = ""
         threading.Thread(target=go, daemon=True).start()
         return self.ears.tested()
+
+    def last_heard(self, q: Dict[str, str]) -> Any:
+        """The last ten things he heard, or with `sound` the recording of one."""
+        if "sound" in q:
+            if not (sound := self.ears.lately.sound(q["sound"])):
+                raise Refusal("That recording is deleted.")
+            return sound
+        return self.ears.lately.rows()
+
+    def keep_heard(self, b: Dict[str, Any]) -> Dict[str, Any]:
+        if isinstance(b.get("on"), bool):
+            self.ears.lately.turn(b["on"])
+            return {**self.ears.lately.rows(), "said": "I keep the last ten from now on, for a day." if b["on"] else "Off, and what was kept is deleted."}
+        if b.get("delete") is not True:
+            raise Refusal("That isn’t something I can do.")
+        n = self.ears.lately.forget()
+        return {**self.ears.lately.rows(), "said": f"{n} deleted." if n else "There are none."}
 
     def words(self, b: Dict[str, Any]) -> Dict[str, Any]:
         return {"parts": voices.pieces(str(b.get("text") or ""))}

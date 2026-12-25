@@ -43,8 +43,8 @@ export default function Mic({ away, onDo, onEntry, typed }: { away: boolean; onD
   const { manner: m, speaking, trouble } = useVoice(), place = useSyncExternalStore(watch, top, () => null);
   const [state, setState] = useState<State>("idle"), [shown, setShown] = useState<Shown | null>(null), [waiting, setWaiting] = useState(false), [gear, setGear] = useState(false), [using, setUsing] = useState(""), [again, setAgain] = useState(0), [mending, setMending] = useState<string | null>(null), asked = useRef("");
   const known = useHearing(), mic = which(known);
-  const held = useRef(false), kept = useRef<Float32Array[]>([]), ear = useRef<Ear | null>(null), steady = useRef<Ear | null>(null), turn = useRef(0), since = useRef(0), quiet = useRef(0), lately = useRef<Float32Array[]>([]), ending = useRef(false), next = useRef(0); // `next`: until when he listens without his name
-  const talking = useRef(false); if (talking.current && !speaking) quiet.current = Date.now(); talking.current = !!speaking;
+  const held = useRef(false), kept = useRef<Float32Array[]>([]), ear = useRef<Ear | null>(null), steady = useRef<Ear | null>(null), turn = useRef(0), since = useRef(0), lately = useRef<Float32Array[]>([]), ending = useRef(false), next = useRef(0); // `next`: until when he listens without his name
+  const telling = useRef(false), calling = useRef(false); telling.current = speaking === "talk"; // he is answering, so what begins over the end of it needs no name
 
   const ask = useSteady(async (body: { text: string } | { later: string }, heard: string, mine: number, before?: Promise<unknown>, sofar = ""): Promise<void> => {
     let line: Promise<unknown> | null = null; const began = Date.now(), who: Who = /^\W*(the |my |mister |mr\.? )?banker\b/i.test(heard) || onScreen().vault ? "banker" : "merlin";
@@ -124,24 +124,23 @@ export default function Mic({ away, onDo, onEntry, typed }: { away: boolean; onD
   const heard = useSteady(async (a: Heard) => {
     if (held.current) return;
     if (a.began) duck(true); else if (!a.speech) duck(false);
-    if (a.cut) stop();
-    if (a.called) { const mine = ++turn.current; setState("idle"); setShown({ ...NOTHING, said: "Yes, Sir?", who: a.who ?? "merlin", name: a.who === "banker" ? "The banker" : "Merlin" }); next.current = Date.now() + OPEN; await speak("talk", "", { who: a.who, line: "called" }); if (mine === turn.current) next.current = Date.now() + OPEN; }
-    else if (a.text) { next.current = 0; stop(); await take(a.text, a.ask ?? ""); }
+    if (a.cut || (a.began && calling.current)) stop(); // his “Yes, Sir?” isn’t needed any more, and it would lie over the first words
+    if (a.called) { const mine = ++turn.current; setState("idle"); setShown({ ...NOTHING, said: "Yes, Sir?", who: a.who ?? "merlin", name: a.who === "banker" ? "The banker" : "Merlin" }); next.current = Date.now() + OPEN; calling.current = true; await speak("talk", "", { who: a.who, line: "called" }); if (mine === turn.current) calling.current = false; if (mine === turn.current) next.current = Date.now() + OPEN; }
+    else if (a.text) { next.current = 0; calling.current = false; stop(); await take(a.text, a.ask ?? ""); }
   });
   useEffect(() => {
     if (!listens) return;
-    let gone = false, busy = false, out: Float32Array[] = []; const one = Math.random().toString(36).slice(2);
+    let gone = false, busy = false, out: [Float32Array, boolean, Float32Array][] = []; const one = Math.random().toString(36).slice(2);
     const send = async () => {
       if (busy || gone || out.length < SEND) return;
-      busy = true; const sound = pcm(out); out = [];
-      const speaks = talking.current || Date.now() - quiet.current < 500, open_ = Date.now() < next.current;
-      try { const a = await tell<Heard>(`private/listen?id=${one}&speaking=${+speaks}&open=${+open_}`, sound, true); if (!gone) { if (a.off) void readManner(); else void heard(a); } } catch { await new Promise((r) => setTimeout(r, 2000)); }
+      busy = true; const part = out, open_ = telling.current || Date.now() < next.current; out = [];
+      try { const a = await tell<Heard>(`private/listen?id=${one}&his=${part.map((x) => +x[1]).join("")}&open=${+open_}`, pcm([...part.map((x) => x[0]), ...part.filter((x) => x[1]).map((x) => x[2])]), true); if (!gone) { if (a.off) void readManner(); else void heard(a); } } catch { out = [...part, ...out].slice(-MOST); await new Promise((r) => setTimeout(r, 1000)); } // nothing is lost while the briefing is away for a moment
       busy = false; void send();
     };
-    const frame = (f: Float32Array) => {
+    const frame = (f: Float32Array, his: boolean, plain: Float32Array) => {
       lately.current.push(f); if (lately.current.length > PRE) lately.current.shift();
       if (held.current) { out = []; if (kept.current.length < 1700) kept.current.push(f); return; }
-      out.push(f); if (out.length > MOST) out.shift(); void send();
+      out.push([f, his, plain]); if (out.length > MOST) out.shift(); void send();
     };
     const back = alone(() => void open(frame, () => { steady.current = null; setWaiting(false); setAgain((n) => n + 1); }).then((e) => { if (gone) return e.close(); steady.current = e; setWaiting(true); }, (e: Error) => { if (!gone) setShown({ ...NOTHING, note: `I can’t listen for my name. ${e.message}` }); }));
     return () => { gone = true; back(); steady.current?.close(); steady.current = null; lately.current = []; setWaiting(false); duck(false); };

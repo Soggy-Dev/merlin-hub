@@ -3,7 +3,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { hushed } from "./sound";
 import { loud } from "./music";
-import { speaker } from "./ears";
+import { brace, heard, speaker } from "./ears";
 
 /** The voice of Merlin and of the banker. It is made on this computer, one sentence at a time, so the first is heard while the next is still being made. */
 export const HERE = process.env.NEXT_PUBLIC_BRIEFING_URL || "http://127.0.0.1:8787";
@@ -29,6 +29,7 @@ export const tune = async (b: Partial<Manner>) => {
 };
 
 let ctx: AudioContext | null = null, level: GainNode | null = null, ear: AnalyserNode | null = null, turn = 0, whose: Who = "merlin", raf = 0, until = 0; // `until`: when the sound that was scheduled last is over, by the clock of the sound card
+const late = () => 1000 * (ctx?.outputLatency || 0);
 const sounding = new Set<AudioBufferSourceNode>();
 function listen() { // how loud the voice is at this moment, for the orb
   const d = new Uint8Array(ear!.fftSize); ear!.getByteTimeDomainData(d);
@@ -36,7 +37,7 @@ function listen() { // how loud the voice is at this moment, for the orb
   loud.voice = Math.min(1, Math.sqrt(sum / d.length) * 5.5); raf = requestAnimationFrame(listen);
 }
 export function stop() {
-  turn++; for (const s of sounding) s.stop(); sounding.clear(); until = 0; cancelAnimationFrame(raf); loud.voice = 0;
+  turn++; for (const s of sounding) s.stop(); sounding.clear(); heard(false, late()); until = 0; cancelAnimationFrame(raf); loud.voice = 0;
   if (state.speaking) set({ speaking: "" });
 }
 /** Which loudspeaker the voices come from. One that is gone is the Windows default again. */
@@ -52,7 +53,7 @@ const full = () => (whose === "banker" ? state.manner?.banker_volume : state.man
 /** Softer while somebody seems to speak, so that they are heard better, and as before if it was nothing. */
 export const duck = (on: boolean) => { if (ctx && level && state.speaking) level.gain.setTargetAtTime((full() / 100) * (on ? 0.25 : 1), ctx.currentTime, 0.04); };
 /** Begins exactly when the piece before it is over: that is known to the sound card beforehand, while a message that something has ended comes late, and is heard as a hitch. */
-const play = (sound: AudioBuffer, mine: number) => new Promise<void>((done) => { if (mine !== turn) return done(); const s = ctx!.createBufferSource(); s.buffer = sound; s.connect(level!); s.onended = () => { sounding.delete(s); done(); }; sounding.add(s); const at = Math.max(ctx!.currentTime, until); until = at + sound.duration; s.start(at); });
+const play = (sound: AudioBuffer, mine: number) => new Promise<void>((done) => { if (mine !== turn) return done(); const s = ctx!.createBufferSource(); s.buffer = sound; s.connect(level!); s.onended = () => { if (sounding.delete(s) && !sounding.size) heard(false, late()); done(); }; sounding.add(s); heard(true); const at = Math.max(ctx!.currentTime, until); until = at + sound.duration; s.start(at); });
 
 const make = async (p: string, how: { who?: Who; voice?: string; sample?: boolean; line?: string }) => ctx!.decodeAudioData(await (await ask("say", { text: p, who: how.who, voice: how.voice, sample: how.sample, line: how.line })).arrayBuffer());
 /** The sound of what he says next, made while he is still speaking, so that one sentence follows the other without a gap. */
@@ -66,7 +67,7 @@ export async function speak(id: string, text: string, how: { unasked?: boolean; 
   if (!m?.here) { if (!how.unasked) set({ trouble: m ? "The voice isn’t installed on this computer." : "The briefing program isn’t answering, so nothing can be read aloud." }); return false; }
   if (how.unasked && (m.hush || m.muted || hushed())) return false;
   if (m.muted || hushed()) { set({ trouble: m.muted ? "The voice is muted. Turn it on under the bell." : "The hall’s sound is off. Turn it on at the bottom right." }); return false; }
-  set({ trouble: "", speaking: id });
+  set({ trouble: "", speaking: id }); brace();
   try {
     ready(); await through(); whose = how.who ?? "merlin";
     if (ctx!.state !== "running") await Promise.race([ctx!.resume(), new Promise((r) => setTimeout(r, 600))]);

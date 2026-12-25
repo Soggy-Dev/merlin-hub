@@ -14,6 +14,8 @@ LOOK = 5  # seconds between two looks
 RENEW = 600  # Ollama lets a model go after brains.STAY without use, so it is told again well before that
 SHORT = 1.2  # GB of free memory below which the model leaves
 SPARE = 1.5  # GB that must be free beyond what the model needs, before it comes back after that
+MODEL, BOTH = 5.0, 6.6  # GB of the graphics card: what the language model needs, and what must be free for the large ears to be loaded before it
+AGAIN = 20  # seconds until the large ears are tried again when there was no room for them
 REST = 600  # seconds it then stays away at least, so that it doesn't come and go
 
 
@@ -45,20 +47,28 @@ class Warm(threading.Thread):
 
     def speak(self) -> None:
         """The ears and the voice, each tried once: the first time takes longer than all the others."""
-        for part in (lambda: self.ears and self.ears.here and self.ears.hear(bytes(32000)), self.lines):
+        for part in (self.ears_first, lambda: self.ears and self.ears.here and self.ears.hear(bytes(32000)), self.lines):
             try:
                 part()
             except Exception as e:
                 print(f"[briefing] warm: {type(e).__name__}", flush=True)
         self.speech = True
 
+    def ears_first(self) -> None:
+        """At the start the large speech model is loaded before anything else if the card has room for both: it takes a few seconds, the language model up to twenty, and until then the smaller ears would listen, which make more mistakes."""
+        if self.ears and self.ears.here and isinstance(self.brain, brains.Gemma) and not card():
+            free = machine.graphics_free()
+            if brains.loaded(self.cfg) or free is not None and free >= BOTH:
+                self.ears.lift(free)
+
     def ears_up(self) -> None:
         """The large speech model goes on the graphics card once the language model is there and enough is left."""
         if self.ears and self.speech and not getattr(self.ears, "card", None) and self.clock() >= self.tried:
-            self.tried = self.clock() + 120
+            self.tried = self.clock() + AGAIN
             try:
                 self.ears.lift(machine.graphics_free())
             except Exception as e:  # then the other one goes on listening
+                self.tried = self.clock() + 6 * AGAIN
                 print(f"[briefing] ears on the card: {type(e).__name__}", flush=True)
 
     def ears_down(self) -> None:
@@ -92,7 +102,8 @@ class Warm(threading.Thread):
         if self.away and (self.clock() - self.away < REST or memory()["free"] < self.brain.cfg["free_gb"] + SPARE):
             return
         self.away = 0.0
-        self.ears_down()  # the language model needs more room, so it goes first
+        if (machine.graphics_free() or 0) < MODEL:
+            self.ears_down()  # the language model needs more room, so it goes first
         g = brains.smart(self.cfg, self.brain)
         try:
             g.ask("You are a butler.", "Say: ready.", 4, stay=brains.STAY)

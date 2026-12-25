@@ -33,6 +33,10 @@ class Staying(unittest.TestCase):
                   mock.patch.object(warm, "card", lambda: self.card), mock.patch.object(brain, "card_taken", lambda: self.card), mock.patch.object(brain.machine, "simulation", lambda: "")):
             p.start()
             self.addCleanup(p.stop)
+        self.graphics = 3.0
+        p = mock.patch.object(warm.machine, "graphics_free", lambda: self.graphics)
+        p.start()
+        self.addCleanup(p.stop)
         self.warm = warm.Warm(CFG, brain.Gemma(CFG), clock=lambda: self.now)
         self.warm.speak()
 
@@ -87,6 +91,24 @@ class Staying(unittest.TestCase):
         self.now += 700
         self.looks()
         self.assertEqual((did[-1], self.ollama.there), ("down", "g:big"))
+
+    def test_the_large_ears_come_first_when_both_fit(self):
+        """Until they are there the smaller ones listen, and they make more mistakes."""
+        did = []
+        ears = mock.Mock(here=True, card=None)
+        ears.lift.side_effect = lambda free: (did.append(self.ollama.there), setattr(ears, "card", True))
+        self.warm.ears, self.graphics = ears, 7.6
+        self.warm.speak()
+        self.assertEqual(did, [""])  # before the language model
+        self.graphics = 6.6
+        self.looks(3)
+        self.assertEqual((self.ollama.there, ears.drop.called), ("g:big", False))
+        ears.card, self.graphics, ears.lift.side_effect = None, 1.4, lambda free: did.append(free)
+        self.looks(12)
+        self.assertEqual(did[1:], [1.4] * 3)  # no room: asked again every twenty seconds
+        self.card, self.graphics = "demo.exe is using the graphics card", 7.6
+        self.warm.speak()
+        self.assertEqual(len(did), 4)  # a game goes first
 
     def test_little_memory_sends_it_away_and_it_does_not_come_and_go(self):
         self.looks()

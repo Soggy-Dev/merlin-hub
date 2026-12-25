@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from . import names
+from .heard import Heard
 from .sources.inside import memory
 
 RATE, LONGEST = 16_000, 60  # samples a second, seconds
@@ -66,6 +67,9 @@ def _topics() -> List[str]:
 TOPICS = _topics()
 
 
+LOOP = 2.4  # text that can be packed this well only repeats itself, and nobody said it
+
+
 def _whisper(name: str, folder: str, model: Any = None) -> Callable:
     from faster_whisper import WhisperModel
     own = Path(folder) / name
@@ -76,8 +80,9 @@ def _whisper(name: str, folder: str, model: Any = None) -> Callable:
         model = make()
 
     def hear(sound, hint: List[str], quick: bool) -> List[Tuple[str, float, float]]:
-        said, _ = model.transcribe(sound, language="en", beam_size=1 if quick else 3, vad_filter=True, vad_parameters={"speech_pad_ms": 600}, condition_on_previous_text=False, hotwords=", ".join(hint) or None)
-        return [(p.text.strip(), p.avg_logprob, p.no_speech_prob) for p in said]
+        # Two tries instead of six, and no more text than anybody can say in that time: noise and his own voice made the model repeat itself, which took up to 5 s while the hall was busy
+        said, _ = model.transcribe(sound, language="en", beam_size=1 if quick else 3, temperature=(0.0, 0.4), best_of=2, max_new_tokens=30 + 10 * len(sound) // RATE, vad_filter=True, vad_parameters={"speech_pad_ms": 600}, condition_on_previous_text=False, hotwords=", ".join(hint) or None)
+        return [(p.text.strip(), p.avg_logprob, p.no_speech_prob) for p in said if p.compression_ratio < LOOP]
     return hear
 
 
@@ -107,6 +112,7 @@ class Ears:
         self._known: Tuple[float, List[str]] = (0.0, [])
         self.busy = ""  # what the comparison is doing
         self.card: Any = None  # the large model while it is on the graphics card, see lift()
+        self.lately = Heard(Path(cfg["data_path"]) / "last-heard")
         self.reading = 0.0  # until when sentences are read out for the test, so that the hall doesn't answer them
 
     def installed(self) -> List[str]:
@@ -179,12 +185,12 @@ class Ears:
         said = " ".join(p[0] for p in self._hear(sound, hint, quick) if not sure or p[2] < 0.5 and p[1] > -0.9)
         return names.mend(market(said), hint)[0]
 
-    def catch(self, sound: bytes, name: str = "") -> Tuple[str, Callable[[], str]]:
-        """For the microphone that is always on: (what was clearly speech, what tells whether he should ask "Did you say…?" first, and with which words). That is only worked out for a sentence that is over and meant for him."""
+    def catch(self, sound: bytes, name: str = "") -> Tuple[str, Callable[[], str], float]:
+        """For the microphone that is always on: (what was clearly speech, what tells whether he should ask "Did you say…?" first, and with which words, how sure the model is). That is only worked out for a sentence that is over and meant for him."""
         hint, name = self.hint(), name or self.name()
         parts = [p for p in self._hear(sound, hint, name=name) if p[2] < 0.5 and p[1] > -1.2]
         text, meant = names.mend(market(" ".join(p[0] for p in parts)), hint)
-        return text, lambda: meant or (text if parts and self.doubts(parts, text, sound, hint, name) else "")
+        return text, lambda: meant or (text if parts and self.doubts(parts, text, sound, hint, name) else ""), sum(p[1] * len(p[0]) for p in parts) / max(1, sum(len(p[0]) for p in parts)) if parts else -9.0
 
     def doubts(self, parts: List[Any], text: str, sound: bytes, hint: List[str], name: str) -> bool:
         """Whether he may have misheard: the mark is low, and the other quick model, if there is one, hears something else."""
@@ -197,20 +203,32 @@ class Ears:
         second = names.mend(market(" ".join(p[0] for p in self._hear(sound, hint, name=other))), hint)[0]
         return mistakes(text, second)[0] >= APART
 
-    def listen(self, sound: bytes) -> Dict[str, Any]:
+    def listen(self, sound: bytes, keep: bool = True) -> Dict[str, Any]:
         """A question. `ask`: what he thinks was meant, when he isn't sure and has to ask first. A speech model makes words up out of noise; those come with a low mark, and mere noise is nothing at all."""
         hint, name = self.hint(), self.name()
         parts = [p for p in self._hear(sound, hint, name=name) if p[2] < 0.6 or p[1] > -0.5]
         if not parts:
             return {"text": "", "ask": ""}
         text, meant = names.mend(market(" ".join(p[0] for p in parts)), hint)
-        return {"text": text, "ask": meant or (text if self.doubts(parts, text, sound, hint, name) else "")}
+        out = {"text": text, "ask": meant or (text if self.doubts(parts, text, sound, hint, name) else "")}
+        if keep:
+            self.lately.keep(sound, " ".join(p[0] for p in parts), out, self.called(name), "the button")
+        return out
+
+    def called(self, name: str = "") -> str:
+        name = name or self.name()
+        return MODELS.get(name, name) + (" on the graphics card" if name == "turbo" and self.card else "")
+
+    def met(self, sound: bytes, text: str, what: Dict[str, Any]) -> None:
+        """Something that the always-on microphone took as meant for him."""
+        self.lately.keep(sound, text, what, self.called(), "always on")
 
     def rest(self, keep: bool = False) -> None:
         """`keep`: the hall is open, so he stays ready."""
         with self._lock:
             if not keep and self._models and time.time() - self._used > STAY:
                 self._models = {}
+        self.lately.tidy()
         for f in self.clips.glob("*.wav"):
             if time.time() - f.stat().st_mtime > KEPT_CLIPS:
                 f.unlink(missing_ok=True)
@@ -275,7 +293,7 @@ class Ears:
                 bad, n = mistakes(s, heard)
                 wrong, words = wrong + bad, words + n
                 said.append({"meant": s, "heard": heard, "wrong": bad, "asks": bool(ask), "seconds": round(late, 2)})
-            rows.append({"id": model, "name": MODELS[model] + (" on the graphics card" if model == "turbo" and self.card else ""), "wrong": wrong, "words": words, "seconds": round(sum(took) / len(took), 2), "gb": round(size, 1), "lines": said})
+            rows.append({"id": model, "name": self.called(model), "wrong": wrong, "words": words, "seconds": round(sum(took) / len(took), 2), "gb": round(size, 1), "lines": said})
         with self._lock:
             self._models = {}
         result = {"at": time.time(), "clips": len(clips), "models": rows}

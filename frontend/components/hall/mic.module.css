@@ -27,3 +27,5 @@ dialog > .mic { bottom: 1px; } dialog > .words { bottom: 50px; } /* below a boar
 .panel .does { display: flex; flex-wrap: wrap; gap: 8px; } .meter { height: 12px; border: 1px solid #cfa65a77; border-radius: 6px; overflow: hidden; background: #0c0704; } .meter i { display: block; height: 100%; background: linear-gradient(90deg, #6f8f5a, #a8c06a 55%, #e2b04c 82%, #e0563a); transform: scaleX(0); transform-origin: left; }
 .verdict { flex: none; width: 84px; font-weight: 500; color: #b9d38a; } .verdict:is([data-v="Too quiet"], [data-v="Silent"]) { color: #ffcf8a; } .verdict[data-v="Too loud"] { color: #ff9d86; }
 @media (prefers-reduced-motion: reduce) { .words, .mic[data-lamp="thinking"] .light { animation: none; } .mic button.hold { transition: none; } }
+/* What he heard last. */
+.past { padding: 8px 0 10px; border-top: 1px solid #cfa65a44; } .panel .past p { margin: 0; } .past small { display: block; margin: 2px 0 6px; } .past audio { display: block; width: 100%; height: 36px; }

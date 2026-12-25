@@ -600,6 +600,22 @@ class Doors(Case):
                 self.assertNotIn("http://localhost:3100", got.get("Access-Control-Allow-Origin") or "") if head.get("Origin") != "http://localhost:3100" else None
             self.assertEqual(self.ask("/private/key", {"name": "finnhub", "value": "x" * 20}, **head)[0], 403)
 
+    def test_only_the_hall_gets_what_he_heard_last(self):
+        kept = self.server.worker.ears.lately
+        self.assertEqual(json.loads(self.ask("/private/heard", **self.hall)[1]), {"on": False, "rows": []})  # off until the owner turns it on
+        self.assertTrue(json.loads(self.ask("/private/heard", {"on": True}, **self.hall)[1])["on"])
+        kept.keep(b"P\1" * 16000, "Merlin, open the vault.", {"text": "open the vault."}, "Whisper", "always on")
+        one = json.loads(self.ask("/private/heard", **self.hall)[1])["rows"][0]["id"]
+        with urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{self.cfg['port']}/private/heard?sound={one}", headers=self.hall), timeout=5) as r:
+            self.assertEqual((r.headers["Content-Type"], r.read()[:4]), ("audio/wav", b"RIFF"))
+        for head in ({}, {"Origin": "http://localhost:3000"}, {"Origin": "https://evil.example"}):
+            for path in ("/private/heard", f"/private/heard?sound={one}"):
+                self.assertEqual(self.ask(path, **head)[0], 403)
+        self.assertEqual(self.ask("/private/heard?sound=../on", **self.hall)[0], 400)
+        self.assertEqual(self.ask("/private/heard", {"delete": "yes"}, **self.hall)[0], 400)
+        self.assertEqual(json.loads(self.ask("/private/heard", {"delete": True}, **self.hall)[1])["rows"], [])
+        self.assertEqual(self.ask(f"/private/heard?sound={one}", **self.hall)[0], 400)
+
     def test_only_the_hall_can_say_that_it_broke(self):
         with mock.patch("briefing.hall_window.Window.crash", return_value=True) as crash:
             for head in ({}, {"Origin": "http://localhost:3000"}, {"Origin": "https://evil.example"}):

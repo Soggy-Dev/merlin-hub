@@ -4,13 +4,14 @@ import { useEffect, useRef, useState } from "react";
 import { FRAME, RATE, change, loudness, missing, open, pcm, useHearing, verdict, weigh, which, type Device, type Ear } from "./ears";
 import { CHOICE, replay, speak, stop, through, tune, useVoice, type Who } from "./voice";
 import { useSteady } from "../steady";
+import { Lately } from "./Lately";
 import css from "./mic.module.css";
 
 const HERE = process.env.NEXT_PUBLIC_BRIEFING_URL || "http://127.0.0.1:8787";
 /** What the speech model makes of a recording. It is not kept anywhere. */
 export async function understand(frames: Float32Array[]): Promise<string> {
   let r: Response;
-  try { r = await fetch(`${HERE}/hear`, { method: "POST", cache: "no-store", headers: { "Content-Type": "application/octet-stream" }, body: pcm(frames) as BodyInit, signal: AbortSignal.timeout(60_000) }); } catch { throw new Error("The briefing program isn’t answering, so I can’t say what I heard."); }
+  try { r = await fetch(`${HERE}/hear?test=1`, { method: "POST", cache: "no-store", headers: { "Content-Type": "application/octet-stream" }, body: pcm(frames) as BodyInit, signal: AbortSignal.timeout(60_000) }); } catch { throw new Error("The briefing program isn’t answering, so I can’t say what I heard."); }
   const a = await r.json().catch(() => ({})); if (!r.ok) throw new Error(a.error || "That went wrong."); return a.text as string;
 }
 
@@ -43,7 +44,7 @@ type Test = { at: "no" | "recording" | "playing"; left: number; said: string };
 export default function Gear({ onLeave }: { onLeave: () => void }) {
   const known = useHearing(), h = known.hearing, { manner: m, speaking, trouble } = useVoice(), box = useRef<HTMLDivElement>(null);
   const bar = useRef<HTMLElement>(null), word = useRef<HTMLElement>(null), take = useRef<Float32Array[] | null>(null), reading = useRef<Float32Array[] | null>(null), done = useRef<(() => void) | null>(null);
-  const [name, setName] = useState(""), [why, setWhy] = useState(""), [test, setTest] = useState<Test>({ at: "no", left: 0, said: "" }), [pressing, setPressing] = useState(false), [again, setAgain] = useState(0);
+  const [name, setName] = useState(""), [why, setWhy] = useState(""), [test, setTest] = useState<Test>({ at: "no", left: 0, said: "" }), [pressing, setPressing] = useState(false), [again, setAgain] = useState(0), [past, setPast] = useState(false);
   const mic = which(known), gone = missing(known);
 
   useEffect(() => { // the level
@@ -101,12 +102,13 @@ export default function Gear({ onLeave }: { onLeave: () => void }) {
         <div className={css.does}><button type="button" disabled={test.at !== "no" || !!why} onClick={() => void trial()}>{test.at === "recording" ? `Speak now, ${test.left} s` : test.at === "playing" ? "Playing it back" : "Test my mic"}</button></div>
         <p role="status" className={css.told}>{test.said}</p>
         <details className={css.more}><summary>Read fifteen sentences, so he hears you better</summary><Reading again={mic} record={(on) => { const had = reading.current ?? []; reading.current = on ? [] : null; return had; }} /></details>
+        <details className={css.more} onToggle={(e) => setPast(e.currentTarget.open)}><summary>Last heard: what he understood</summary>{past && <><Lately /><a href="/hall/heard" target="_blank" rel="noreferrer">Open as a page</a></>}</details>
       </section>
       <section><h3>Talking to them</h3>
         <div className={css.row}><span>Talk key</span><button type="button" aria-pressed={pressing} onClick={() => setPressing(!pressing)}>{pressing ? "Press a key" : h.key.name}</button></div>
         {m && <label className={css.tick}><input type="checkbox" role="switch" checked={m.listen} onChange={(e) => void tune({ listen: e.target.checked })} />Listen for a name</label>}
         {m && <label className={css.tick}><input type="checkbox" role="switch" checked={m.captions} onChange={(e) => void tune({ captions: e.target.checked })} />Captions: show what was said</label>}
-        {m && <small>{m.listen ? "Say “Merlin”, “Banker” or the name of another character, then ask. For eight seconds after an answer you need no name, and you can talk over him. The sound stays on this computer and is never saved. It stops while a game runs, when he is muted and when the computer is locked." : "Off: the microphone is only on while you hold the button or the talk key, and while this panel is open."}</small>}
+        {m && <small>{m.listen ? "Say “Merlin”, “Banker” or the name of another character, then ask. For eight seconds after an answer you need no name. While he speaks, his name or “stop” interrupts him. The sound stays on this computer and isn’t saved, unless you turn on “Last heard” above. It stops while a game runs, when he is muted and when the computer is locked." : "Off: the microphone is only on while you hold the button or the talk key, and while this panel is open."}</small>}
       </section>
       {m?.here && <section><h3>Their voices</h3>
         {CHOICE && pick("Speaker", h.out, known.outs, known.usualOut, (out) => change({ out }))}

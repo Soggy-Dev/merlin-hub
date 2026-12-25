@@ -99,6 +99,7 @@ venv/
 frontend/node_modules/
 frontend/.next/
 frontend/.next-hall/
+frontend/.next-test/
 frontend/out/
 frontend/next-env.d.ts
 *.tsbuildinfo

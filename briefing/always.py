@@ -3,22 +3,26 @@
 The hall sends its microphone here in pieces of about an eighth of a second. A small model (Silero) tells speech from music and noise, so loudness
 doesn't matter, and the start of a sentence is kept from before it was noticed. What nobody was called in is dropped here: no word of it goes back
 to the page, into a log or into a file."""
+import difflib
 import re
 import threading
 import time
 from collections import deque
-from typing import Any, Callable, Dict, List, Set, Tuple
+from typing import Any, Callable, Dict, List, Union
 
 FRAME = 512  # samples, 32 ms
-BEFORE = 20  # frames kept from before speech was noticed: the first word starts softly
+BEFORE = 20  # frames (0.64 s) kept from before speech was noticed, also right after another sentence: the first word starts softly
 BEGIN, END = 0.5, 0.35  # how sure the detector is that this is speech, and that it still is
-DONE, UNSURE = 12, 25  # quiet frames after which a finished sentence, and one that may go on, is over
-LOOK = 7  # quiet frames after which it is already written down, so that nothing is left to do at the end
+DONE, UNSURE, CALLED = 24, 38, 52  # quiet frames (0.8, 1.2 and 1.7 s) after which a finished sentence, one that may go on, and his name alone are over: people pause at a comma, and longest after a name
+LOOK = 7  # quiet frames after which the whole of it is already written down, so that nothing is left to do at the end; if more is said, it is written down anew
 MOST = 40  # frames: however slow a look was, the next one comes within 80
 EVERY, OFTEN = 19, 12  # frames between two looks while somebody goes on speaking, and while he speaks himself and may be cut short
-LAST, SINCE = 85, 60  # frames that are looked at while only his own voice was heard, and that are kept once somebody talks over him
-CLEAR = 0.012  # how loud that has to be without a name: what is left of his own voice after the echo is taken out is far below it
-LONGEST, TOO_LONG = 150, 400  # frames kept without a name in them, and in all
+SUNG = 60  # frames without a new word after which a sentence with a name is over, although the sound goes on: there is singing behind it
+CLEAR, NEAR = 0.012, 16  # how loud somebody has to be over his voice: what is left of it after the echo is taken out is below, and frames of that from which it is surely somebody
+HIS, FREE = 4, 8  # frames of speech while he was heard himself, from which it may be his own voice, and while he was silent, from which somebody else surely spoke
+PLAIN, CALL = 80, 16  # while he speaks: frames of the plain sound that are searched for his name or a "stop", and how often
+YES, ASKED = {"yes", "sir"}, 190  # what Merlin says when he was only called, and frames (6 s) in which the question is expected then. Not the banker's "At your service, Sir.": it is longer, and badly heard it passed for the owner in 2 of 20 tries
+LONGEST, SHORTER, TOO_LONG = 250, 125, 800  # frames kept without anything for him in them, what is left of them then, and the most in all: a speech model hears 30 seconds at once
 
 MERLIN, BANKER = r"merlin(?:'s)?|merlyn|marlin|murlin", r"(?:the |mister |mr\.? |my )?banker"
 OTHERS = {"Claude": r"claude?", "ChatGPT": r"chat ?g\.? ?p\.? ?t\.?", "Codex": r"codex", "Gemini": r"gemini", "Grok": r"gro(?:k|ck)"}
@@ -28,6 +32,8 @@ _REAL = rf"{_AUX}\s+(?:i|you|it|my|the|we|any|anything|anyone|there any|there an
 _ASKS = rf"(?:{_REAL}|(?:what|what's|whats|how|how's|hows|when|where|which|who|who's|why|open|close|show|read|tell|give|save|go|stop|play|brief|wait|quiet|enough|expand|explain|repeat|thanks|thank)\b)"
 _TALK = rf"(?:{_AUX}|said|says|told|and|or|went|came|wrote|thinks|just|also)\b"
 NAME = re.compile(rf"(?:(?:^|[.?!,;:…]\s+)(?:(?:hey|hi|ok|okay|yo|hello|so|and|um|uh)\W+)?(?P<a>{_ANY})\b(?!\s+(?!{_REAL}){_TALK})|\b(?P<b>{_ANY})\W+(?={_ASKS}))", re.I)
+LOOSE = re.compile(rf"\b(?:{_ANY}|marlon)\b", re.I)
+SHOUT = re.compile(r"(?:st[a-z]{2,3}|top)\W*$", re.I)  # "stop" over his own voice is often heard as "Stopp", "Stock" or "Style"
 HALT = re.compile(r"^\W*(?:stop|shut up|quiet|be quiet|enough|that's enough|okay stop|ok stop|wait|hold on|pause|never ?mind)\b[^a-z]*(?:[a-z']+\W*){0,2}$", re.I)
 
 
@@ -35,43 +41,58 @@ def _words(s: str) -> List[str]:
     return re.findall(r"[a-z0-9]+", s.lower())
 
 
-def heard_him(text: str, speaking: bool, open_: bool, own: List[str], clear: Callable[[str], bool] = lambda t: False) -> Dict[str, Any]:
-    """What of it was meant for one of them. `speaking`: he was talking himself, so it may be his own voice. `open_`: he has just answered, so no name is needed. `clear`: whether words without a name, said while he talks, are plainly a request."""
-    said, mine, t = _words(text), set(_words(" ".join(own))), text.replace("’", "'")
-    if not said:
+def heard_him(text: str, speaking: bool, open_: bool, own: List[str], clear: Callable[[str], bool] = lambda t: False, free: bool = False, near: bool = False) -> Dict[str, Any]:
+    """What of it was meant for one of them. `speaking`: he was heard himself during it, so his own voice may be in it. `free`: some of it was said while he was silent, so somebody else spoke. `near`: it was too loud, for too long, to be what is left of his voice.
+    `open_`: he has just answered, so no name is needed once he is silent. `clear`: whether words without a name, said while he talks, are plainly a request."""
+    t = text.replace("’", "'")
+    if speaking:
+        t = without(t, own, free)
+    if not _words(t):
         return {"text": "", "spoke": False}
-    m = None
+    mine, m = set(_words(" ".join(own))) if speaking and not free else set(), None
     for m in NAME.finditer(t):  # the last one: what came before was said to somebody else
         pass
-    name = (m["a"] or m["b"]).lower() if m else ""
-    if m and not (speaking and set(_words(name)) <= mine):  # unless he said the name himself
+    if speaking and not m:  # over his voice the words before the name are often lost, so it may stand anywhere
+        for m in LOOSE.finditer(t):
+            pass
+    name = (m.groupdict().get("a") or m.groupdict().get("b") or m[0]).lower() if m else ""
+    if m and not set(_words(name)) <= mine:  # unless he said the name himself
         rest = t[m.end():].lstrip(" ,.:;!?-").strip()
         whose = "banker" if "banker" in name else next((n for n, p in OTHERS.items() if re.fullmatch(p, name, re.I)), "merlin")
-        if HALT.match(rest):
+        if HALT.match(rest) or speaking and SHOUT.match(rest):
             return {"text": "stop", "spoke": True}
         if not _words(rest):
             return {"text": "", "spoke": True, "called": True, "who": "banker" if whose == "banker" else "merlin"}
         return {"text": rest if whose == "merlin" else f"{whose[:1].upper()}{whose[1:]}, {rest}", "spoke": True}
     if speaking:
-        tail, new = _after(t, mine)
-        if HALT.match(t) or re.search(r"\b(?:stop|stopped|quiet|enough|shut up|hold on|wait)\b", " ".join(new)):
+        new = [w for w in _words(t) if w not in mine]
+        if HALT.match(t) or re.search(r"\b(?:stop|stopped|quiet|enough|shut up|hold on|wait)\b", " ".join(new)) and (not free or not open_):
             return {"text": "stop", "spoke": True}
-        called = any(re.fullmatch(rf"{_ANY}|marlon", w) for w in new)
-        if not called and (len(new) < 2 or len(_words(tail)) < 3):
-            return {"text": "", "spoke": False}  # his own voice, out of the loudspeaker, or a cough
-        return {"text": tail if clear(tail) else "", "spoke": True, **({} if called else {"perhaps": True})}
+        if free:
+            return {"text": t if open_ or clear(t) else "", "spoke": open_ or clear(t)}
+        if len(_words(t)) < 2 or not near and (len(new) < 2 or len(_words(t)) < 3) or not clear(t):
+            return {"text": "", "spoke": False}  # his own voice, badly heard, a cough, or somebody who talks to somebody else: over his voice it takes a name, "stop" or a plain command
+        return {"text": t, "spoke": True, **({} if near else {"perhaps": True})}
     return {"text": text if open_ else "", "spoke": True}
 
 
-def _after(text: str, mine: Set[str]) -> Tuple[str, List[str]]:
-    """What comes after his own words in it, for the microphone hears both: (that part, the words in it that he didn't say)."""
-    parts, start, run = list(re.finditer(r"[\w']+", text)), 0, 0
-    for n, p in enumerate(parts):
-        run = run + 1 if set(_words(p[0])) <= mine else 0
-        if run >= 3:
-            start = n + 1
-    rest = parts[start:]
-    return (text[rest[0].start():].strip() if rest else ""), [p[0].lower() for p in rest if not set(_words(p[0])) <= mine]
+def without(text: str, own: List[str], free: bool = False) -> str:
+    """The text without his own words at its beginning, for the microphone hears both. Only words in the order in which he said them count as his: a question about what he has just told uses the same words."""
+    parts, his = list(re.finditer(r"[a-z0-9]+", text.lower())), _words(" ".join(own))
+    words, mark = [p[0] for p in parts], set()
+    for at, _, n in difflib.SequenceMatcher(None, words, his, autojunk=False).get_matching_blocks():
+        if n >= 3 or n == len(words):
+            mark |= set(range(at, at + n))
+    end = max((n + 1 for n in mark if sum(k in mark for k in range(n + 1)) >= 0.6 * (n + 1)), default=0)
+    if end >= len(parts):
+        return text if free else ""  # `free`: somebody said the same after him, as in "Shall I go deeper?" "Go deeper."
+    return text[parts[end].start():].strip()
+
+
+def lacks(less: str, more: str, own: List[str]) -> bool:
+    """Whether `less` is `more` with words missing that he didn't say himself: they were taken out together with his echo."""
+    a, b = set(_words(less)), set(_words(more))
+    return bool(a) and "stop" not in (less, more) and a <= b and bool(b - a - set(_words(" ".join(own))))
 
 
 def finished(text: str) -> bool:
@@ -102,80 +123,125 @@ class Detector:
 
 
 class Listener:
-    def __init__(self, hear: Callable[[bytes], Any], clear: Callable[[str], bool] = lambda t: False, detector: Callable[[], Any] = Detector):
-        self.hear, self.clear, self.make, self.spot = hear, clear, detector, None
+    """The one way from a microphone to words, for the open hall and for the test with the recorder. `keep(sound, text, what)` is told of everything that was meant for him, see heard.py."""
+
+    def __init__(self, hear: Callable[[bytes], Any], clear: Callable[[str], bool] = lambda t: False, detector: Callable[[], Any] = Detector, keep: Callable[[bytes, str, Dict[str, Any]], None] = lambda s, t, w: None):
+        self.hear, self.clear, self.make, self.spot, self.second, self.keep = hear, clear, detector, None, None, keep
+        self.ring: Any = deque(maxlen=PLAIN)  # the same as `kept`, with the plain sound first
         self.lock, self.id = threading.Lock(), ""
+        self.due = 0  # until which sample a question is expected, because he was only called
         self.count = self.ended = 0  # samples so far, and up to the last one that was speech
+        self.kept: Any = deque()  # (the frame, whether it is speech, whether he was heard himself, how loud it is, the frame in the other version: as the microphone gave it, or with his echo taken out)
         self._reset()
 
     def _reset(self) -> None:
-        self.kept: Any = deque()
-        self.on = self.over = self.open = self.cut = False
+        while len(self.kept) > BEFORE:  # the next sentence may begin at once, and its first word softly
+            self.kept.popleft()
+        self.on = self.open = self.cut = self.told = self.other = self.called = self.asked = False
+        self.voices = self.gone = self.took = 0
+        self.ring.clear()
         self.loud = 0.0
-        self.run = self.still = self.looked = self.cost = 0
+        self.run = self.still = self.looked = self.cost = self.since = 0
         self.text, self.had, self.fresh, self.ask = "", "", False, ""
 
-    def feed(self, sound: bytes, one: str, speaking: bool, open_: bool, own: List[str]) -> Dict[str, Any]:
-        """{speech, cut, text, ask, called, who}. `ask`: what he thinks was said, when he isn't sure of it. `one`: which opening of the microphone this is; another one starts anew. `cut`: somebody talks over him, so he stops."""
+    def feed(self, sound: bytes, one: str, his: Union[bool, str], open_: bool, own: List[str]) -> Dict[str, Any]:
+        """{speech, began, cut, text, ask, called, who}. `his`: for each frame "1" if he was heard himself while it was recorded, else "0", or one word for all of them. `one`: which opening of the
+        microphone this is; another one starts anew. After the frames may come those that he was heard in once more, with his echo still in them: taking it out also damages what is said over it. `ask`: what he thinks was said, when he isn't sure of it. `began`: somebody speaks, so he gets softer. `cut`: it is meant for him, so he stops."""
         import numpy
         with self.lock:
-            self.spot = self.spot or self.make()
+            self.spot, self.second = self.spot or self.make(), self.second or self.make()
             if one != self.id:
                 self.id = one
-                self.spot.reset()
+                self.spot.reset(), self.second.reset()
+                self.kept.clear()
                 self._reset()
-            began = False
-            for frame in numpy.frombuffer(sound, "<i2").reshape(-1, FRAME):
+            frames = numpy.frombuffer(sound, "<i2").reshape(-1, FRAME)
+            marks = [x == "1" for x in his] if isinstance(his, str) and his else [bool(his)] * len(frames)
+            plain = iter(frames[len(marks):] if len(frames) == len(marks) + sum(marks) else [])
+            for frame, mark in zip(frames, marks):
+                bare = next(plain, frame) if mark else frame
+                if mark and not self.cut:
+                    q = self.second(bare.astype("float32") / 32768) >= BEGIN
+                    self.ring.append((bare.tobytes(), q, mark, float(numpy.sqrt(numpy.mean((bare / 32768.0) ** 2))), frame.tobytes()))
+                    self.voices, self.gone = self.voices + q, self.gone + 1
+                if self.called:
+                    frame, bare = bare, frame
                 p = self.spot(frame.astype("float32") / 32768)
                 self.count += FRAME
                 if p >= END:
                     self.ended = self.count
-                self.kept.append(frame.tobytes())
-                self.loud = max(self.loud * 0.98, float(numpy.sqrt(numpy.mean((frame / 32768.0) ** 2))))
+                loud = float(numpy.sqrt(numpy.mean((frame / 32768.0) ** 2)))
+                self.kept.append((frame.tobytes(), p >= BEGIN, mark, loud, bare.tobytes()))
+                self.loud = max(self.loud * 0.98, loud)
                 if not self.on:
                     self.run = self.run + 1 if p >= BEGIN else max(0, self.run - 1)
                     if self.run < 3:
                         while len(self.kept) > BEFORE:
                             self.kept.popleft()
                         continue
-                    self.on = began = True
-                    self.still, self.looked, self.over, self.open = 0, 0, speaking, open_
+                    self.on, self.still, self.looked, self.since, self.open = True, 0, 0, 0, open_
                 elif p >= END:
                     self.still, self.fresh = 0, False
                 else:
                     self.still += 1
-            return {**self._look(own), **({"began": True} if began else {})} if self.on else {"speech": False}
+            if any(marks) and self._over_him(own, open_):
+                return {"speech": True, "cut": True}
+            return self._look(own) if self.on else {"speech": False}
+
+    def _over_him(self, own: List[str], open_: bool) -> bool:
+        """While he speaks, his name and "stop" are also looked for in the plain sound: taking his echo out can take the owner's words out with it, most of all in the first second.
+        Only these count here, for his own voice is in it too. From then on the plain sound is followed, and he is silent."""
+        if self.cut or self.voices < 6 or self.gone < max(CALL, 2 * self.took):
+            return False
+        began, got = time.monotonic(), self.hear(b"".join(k[0] for k in self.ring))
+        self.voices, self.gone, self.took = 0, 0, min(MOST, round((time.monotonic() - began) * 16000 / FRAME))
+        text = got[0] if isinstance(got, tuple) else got
+        asked = self.count < self.due and set(_words(" ".join(own[-1:]))) <= YES and len([w for w in _words(without(text, own)) if w not in YES]) >= 2  # over his "Yes, Sir?" it needs no name: whoever called him goes on. Over anything else that he says, it does
+        if not asked and not heard_him(text, True, False, own)["spoke"]:
+            return False
+        self.kept = deque(self.ring)
+        self.on = self.cut = self.told = self.called = True
+        self.asked = asked
+        self.still, self.looked, self.since, self.fresh, self.open, self.text = 0, 0, 0, False, open_, text
+        return True
 
     def _look(self, own: List[str]) -> Dict[str, Any]:
-        n = len(self.kept)
-        if not self.fresh and (self.still >= LOOK or n - self.looked >= max(OFTEN if self.over else EVERY, 2 * self.cost) and n >= BEFORE + 12):
-            began, self.had, got = time.monotonic(), self.text, self.hear(b"".join(self.kept))
-            self.text, self.ask = got if isinstance(got, tuple) else (got, "")
+        n, speech = len(self.kept), [k for k in self.kept if k[1]]
+        over = sum(k[2] for k in speech)
+        free, over, near = len(speech) - over >= FREE, over >= HIS, sum(k[2] and k[3] >= 2 * CLEAR for k in speech) >= NEAR
+        judge = lambda t: heard_him(t, over, self.open or self.called, own, self.clear, free or self.asked, near)  # noqa: E731
+        if not self.fresh and (self.still >= LOOK or n - self.looked >= max(OFTEN if over else EVERY, 2 * self.cost) and n >= BEFORE + 12):
+            began, self.had, got = time.monotonic(), self.text, self.hear(b"".join(k[0] for k in self.kept))  # always the whole sentence, from before its first word
+            self.text, self.ask, mark = (*got, 0.0)[:3] if isinstance(got, tuple) else (got, "", 0.0)
+            self.other = False
+            if over and self.still >= LOOK and any(k[2] and k[4] != k[0] for k in self.kept):  # both versions of the whole sentence, and the one that the speech model is surer of, unless words are missing in it
+                other = self.hear(b"".join(k[4] for k in self.kept))
+                one, two = judge(self.text), judge(other[0] if isinstance(other, tuple) else "")
+                if one["spoke"] and two["spoke"] and len(other) > 2 and (lacks(one["text"], two["text"], own) or other[2] > mark and not lacks(two["text"], one["text"], own)):  # only for somebody who was heard without his echo too
+                    (self.text, self.ask, _), self.other = other, True
             self.cost = min(MOST, round((time.monotonic() - began) * 16000 / FRAME))  # in frames: a busy computer gets fewer looks, or they would slow his own voice down
             self.looked, self.fresh = n, self.still >= LOOK
-        got = heard_him(self.text, self.over, self.open, own, self.clear)
-        if got.pop("perhaps", False) and self.over:  # no name in it: his own words, badly heard, look the same, so a second look has to agree
-            before = heard_him(self.had, True, self.open, own, self.clear)
-            if not before["spoke"] or self.loud < CLEAR:
-                got = {"text": "", "spoke": False}
+            if _words(self.text) != _words(self.had):
+                self.since = n
+        got = judge(self.text)
+        if got.pop("perhaps", False) and (self.loud < CLEAR or not judge(self.had)["spoke"]):  # his own words, badly heard, look the same, so a second look has to agree
+            got = {"text": "", "spoke": False}
         by_name = bool(got["text"] or got.get("called")) and not self.open
-        settled = by_name and finished(self.text) and self.text == self.had and n - self.looked < 3  # there is singing behind it, so it never gets quiet
-        if self.fresh and self.still >= (DONE if finished(self.text) and not got.get("called") else UNSURE) or settled or n >= TOO_LONG:
+        sung = by_name and finished(self.text) and n - self.since >= SUNG and self.looked > self.since
+        if self.fresh and self.still >= (CALLED if got.get("called") else DONE if finished(self.text) else UNSURE) or sung or n >= TOO_LONG:
             if got["text"] not in ("", "stop") and (ask := self.ask() if callable(self.ask) else self.ask):  # he isn't sure of the words, so he asks first
-                got["ask"] = heard_him(ask, self.over, self.open, own, self.clear)["text"] or got["text"]
+                got["ask"] = judge(ask)["text"] or got["text"]
+            if got["text"] or got.get("called"):
+                self.keep(b"".join(k[4 if self.other else 0] for k in self.kept), self.text, got)
             self._reset()
+            self.due = self.count + ASKED * FRAME if got.get("called") else 0
             return {"speech": False, "over": True, **got}
-        if self.over and got["spoke"] and not self.cut:  # he stops now, and what he said himself goes
-            self.cut = True
-            for _ in range(n - SINCE):
+        if over and got["spoke"]:
+            self.cut = True  # he stops now
+        elif n > LONGEST and not by_name and (over or not self.open):  # his own voice, music with words, a television: only the end can still be for him
+            for _ in range(n - SHORTER):
                 self.kept.popleft()
-            self.looked = min(n, SINCE)
-        elif self.over and not got["spoke"] and n > LAST and self.looked == n:  # so far that was himself
-            for _ in range(n - LAST):
-                self.kept.popleft()
-            self.looked = LAST
-        elif n > LONGEST and not by_name and not self.open:  # music with words, a television: only the end can still be a name
-            for _ in range(n - 62):
-                self.kept.popleft()
-            self.looked = 62
-        return {"speech": True, "cut": self.cut}
+            self.looked = self.since = SHORTER
+        began = not self.told and (self.loud >= CLEAR or not over)
+        self.told = self.told or began
+        return {"speech": True, "cut": self.cut, **({"began": True} if began else {})}
