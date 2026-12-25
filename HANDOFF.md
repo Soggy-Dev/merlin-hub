@@ -1,9 +1,9 @@
 # M.E.R.L.I.N. hand-off
 
-Updated 2026-12-25, afternoon. This file is public, like the whole repo. On the owner's computer, read `local/HANDOFF-private.md` next: private notes, open security findings and the history. How everything works is in `README.md`.
+Updated 2026-12-25, evening. This file is public, like the whole repo. On the owner's computer, read `local/HANDOFF-private.md` next: private notes, open security findings and the history. How everything works is in `README.md`.
 
 - **Branch**: `phase0`, pushed, not merged, no pull request. `main` is older. Merge only when the owner asks.
-- **State**: everything below runs on the owner's computer; hub, router and briefing were started anew after the last job. **Except** the hall's page: the open one is still the old build, see "Left", 0.
+- **State**: everything below runs on the owner's computer; **except the last job**: the hall was open, so router, briefing and the hall's page still run the code from before it. See "Left", 0.
 
 ## Done
 - **Router** (`router/`, port 8790): checks everything before it leaves this computer, keeps count of each plan, and gives the graphics card to games first.
@@ -43,12 +43,22 @@ Updated 2026-12-25, afternoon. This file is public, like the whole repo. On the 
   4. **Messages, done**: `Asker._limit` says whose limit it is and until when (`google`, `hub`, `grok`, or `busy` when a provider refuses although there is room), `manner.limits` puts it into words for Merlin and the banker, and the audit messages (`backend/quota.py`) and both cards say it the same way.
   - **Live test**, once, through Gemini: "Who won the last Formula One race?" was answered rightly after 16 s, with the page.
 
+### What failed with the owner's real voice (2026-12-25, evening)
+The earlier tests asked in a tidy order, with a clean memory, through `/hear`. The hall's microphone is always on and uses `/private/listen` (`briefing/always.py`), which no test had gone through.
+- **Memory**: "the first movie" counted as going back to something, so Gemma reworded it with older topics; "Who plays him?" came back unchanged and was sent out like that. "Go deeper" was misheard. Now the last real answer is the topic (`Talk.topic`), whoever gave it; failed, unclear and in-between turns wipe nothing; a rewording that still says "him" is not taken; an answer like "I don't know what you're referring to" counts as none; without a topic he asks "About what, Sir?". A follow-up on the owner's own figures is answered from them and doesn't leave.
+- **Hearing**: the only change had been base.en to Parakeet with 3 threads instead of 6. The threads change no word. The owner's ten clean recordings came out nearly right with either, starts included, and in a test browser the noise filter made no difference; noise, echo and a cut start did (Parakeet: 1 of 72 words wrong clean, 11 to 17 spoilt). What spoilt the two sentences of that evening isn't known, because no sound is kept. Two real faults were found: Parakeet can't be given hints, and the always-on path never asked "Did you say...?" (Parakeet's mean mark stays near 0 even when half the words are wrong, and the page threw the doubt away).
+  Now Whisper large v3 turbo runs on the graphics card when 1.6 GB are free (it takes 1.0, `int8_float16`, with the CUDA files Ollama brings), after the language model, and leaves for a game or a solver; then Parakeet hears. Through the full listener, ten recordings, 72 words: Parakeet 7 wrong, 0.60 s; turbo 1 wrong, 0.63 s. Spoilt in five ways, 360 words: 57 and 42 wrong. Hints: `ears.WORDS`, topics, rooms, the owner's names, and one word per line in `local/briefing/speech/words.txt`. When the mark is low and the other model hears something else, he asks first.
+- **Routing**: `world.steady` knows how-to and technical questions. They go to the free key with their own instructions (typical range, what it depends on, the manual), then to the Gemini plan, never to a live search or Grok. "Unsure" from the free key now asks the plan before he gives up.
+- **Dates**: `known.py` holds the exact day where it is undisputed, and an answer with the year alone is no longer accepted. The free key is told to give the full date too.
+- **Recorder**: http://localhost:3100/hall/voice, also under the gear. 15 sentences through the hall's own microphone and filters, saved in `local/briefing/ears-test`, one button to test them through the listener with every speech setup, one to delete them all. The hall doesn't listen while one is read.
+- Checked with the real Gemma, the new router code and the real free key (as a test, never Grok), and with the page in a test browser. **Not checked**: the owner's voice at the laptop's microphone, and the running programs, which are still the old ones.
+
 ## Left
-0. **The hall's page**: stop and start M.E.R.L.I.N. with its icons, which builds it. Until then the two cards show the old text.
+0. **Stop and start M.E.R.L.I.N. with its icons**: that starts router and briefing anew and builds the hall. Then read the 15 sentences and press "Test": this shows whether the microphone is the cause. The Windows default was the laptop's built-in one that evening.
 1. **Grok for real**: the short prompt and the 4 steps have not been tried with him. Watch the first answer after his week has started again: if he often stops without one, raise `max_steps` by one.
 2. **A live answer takes about 15 s.** 13 of them are Gemini's program searching and thinking.
 3. **Codex** as a second opinion has never been tried for real: `.venv\Scripts\python tools\try_cli.py codex`. When: see the private notes.
-4. **The owner's own voice**: all timings come from a computer voice.
+4. **The owner's own voice**: ten recordings of Dec 24 were used for the numbers above; the fifteen new sentences have not been read yet. All other timings come from a computer voice.
 5. **A real game, a real solver and the pause button**: only tested with a stand-in. The hub refuses the button's address to anything but the hall and the dashboard, so it has to be pressed there.
 6. **Light mode with the real services**: tried in a browser with made-up entries and answers only. The hall that was running during the job is still the old one: stop and start M.E.R.L.I.N. with its icons, which builds the new one in about a minute. The launcher's new order and "Ready" are seen then for the first time too. The same start switches the watch over the hall's window on.
 7. **The hall's crash has no known cause.** It was seen twice, both times in a test browser: once minimised with little memory free, and once on Dec 25 with about 5 GB free, on a page that had already failed on purpose. Twelve repeats with the exit codes watched did not crash. The next one in the real hall is written down.

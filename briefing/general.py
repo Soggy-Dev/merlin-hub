@@ -17,8 +17,12 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlsplit
 
+from router.config import from_hub
+
 from . import article, config, known, manner
 from . import brain as brains
+
+WORLD = from_hub("world")  # what counts as a how-to question is decided in one place
 
 LONGEST = 400  # letters, as backend/world.py takes them
 POSSESS = r"\b(?:my|mine|our|ours)\b|\b(?:did|have|had|do|am|was|were) i\b|\bi(?:'ve| have| had| own| owe| bought| sold| spent| saved| made| logged| wrote| asked)\b"
@@ -30,7 +34,13 @@ WORK = r"\b(?:movies?|films?|novels?|songs?|lyrics|albums?|actors?|actress|tv sh
 TELL = r"^(?:explain|define|describe|teach me|tell me (?:about|how|why|what|who))\b(?!.*\b(?:article|story|headline|piece|entry|news|weather|forecast|headlines|briefing|calendar)\b)(?! (?:it|that|this|them|the (?:first|second|third|last))\b(?: one)?$)"
 OVERRIDE = {"news", "needs", "calendar", "weather", "debt", "bills", "worth", "spending", "stocks", "simulation", "expand", "more"}  # what code takes for the owner's own by one word in it: "bills", "events", "market"
 MONEY = {"debt", "bills", "worth", "spending", "stocks"}  # "how much money did it make?", after a film
-BACK = r"\b(?:he|she|him|her|his|hers|they|them|their|theirs|it|its|that|this|those|these|there|one|ones|first|second|third|same|other|another|else)\b|^(?:and|or|but|so|then|what about|how about)\b"
+WHOM = r"\b(?:he|she|him|her|his|hers|they|them|their|theirs|it|its|that|this|those|these)(?:'s|'d|'ll|'re|'ve)?\b"
+BACK = WHOM + r"|^(?:and|or|but|then|what about|how about)\b"
+AMONG = r"\b(?:there|one|ones|first|second|third|same|other|another|else)\b"  # these go back to what was said only when the question names nobody itself: "Explain Iron Man, the first movie" stands on its own
+BARE = r"^(?:and |but |so )?(?:why|how|how so|how come|why not|since when|when|where|who|which one|what else|says who|really)$"
+PERSON = r"\b(?:he|she|him|her|his|hers)\b"
+LOST = (r"\b(?:don['’]t|do not|not sure (?:what|who)|didn['’]t|unclear|can['’]t tell|cannot tell)\b[^.?!]{0,30}\b(?:what|who|whom|which)\b[^.?!]{0,30}\b(?:you(?:['’]re| are)? (?:mean|refer\w*|talking|asking)|you mean|is meant|referring)\b|\b(?:could|can|would) you (?:please )?(?:clarify|specify|provide more|give me more|tell me (?:who|what|which))\b"
+        r"|\b(?:question|request) (?:is|seems|appears) (?:unclear|incomplete|garbled)\b|\bwithout (?:more|further) (?:context|details)\b|\bneed more context\b|\b(?:do not|don['’]t|did not|didn['’]t|cannot|can['’]t) (?:quite )?(?:understand|follow|make sense of) (?:the meaning of |what )?(?:your|the|you|this) ?(?:question|request|words|mean|are asking|said)?|\brephrase\b")  # an answer that is none
 HIM = r"\b(?:he|she|him|her|his|they|them|their|it|its)\b(?!.*\b(?:today|this (?:week|month|year)|last (?:week|month))\b)"
 DEEPER = r"^(?:go |dig |a (?:bit|little) )?deeper(?: (?:please|on (?:it|that|this)|into (?:it|that|this)))?$|^(?:give me |tell me |i want )?(?:the |a )?(?:longer|long|full|detailed) (?:version|answer|story)\b|^(?:in |with |give me )?more details?\b|^(?:elaborate|expand)(?: on (?:it|that|this))?$|^(?:explain|tell me more about|more about) (?:it|that|this)(?: more| further)?$"
 YES = r"^(?:yes|yeah|yep|yup|sure|please|please do|do|do it|do so|do that|go for it|absolutely|of course|by all means|look it up|look that up)(?: (?:please|do|go deeper|look it up|go ahead))*$"
@@ -59,7 +69,7 @@ RULES = ("Every sentence tells the listener something they want to know: how, wh
          "Question: Who wrote Dracula?\nAnswer: Dracula was written by Bram Stoker, an Irish author who managed a London theatre for most of his life. It came out in 1897 and has hardly been out of print since.\n"
          "Question: Any tips for a long flight?\nAnswer: Choose an aisle seat if you can, so you can get up and stretch without climbing over anybody. A bottle of water and a decent pair of headphones will do most of the rest.")
 SHORT, LONG = "Answer in 2 sentences, or 3 at most, of roughly 15 to 25 words each.", "Give the longer version, in 5 to 7 sentences of roughly 15 to 25 words each, and tell it as a story that moves forward."
-ALONE = ("Rewrite the owner's last question so that it can be understood on its own. Put names in place of he, she, it, him, that, there or \"the second one\", taken from the talk before it. "
+ALONE = ("Rewrite the owner's last question so that it can be understood on its own. It goes on with the talk just before it. Put names in place of he, she, it, him, that, there or \"the second one\", taken from the talk before it. "
          "If it already stands on its own, repeat it unchanged. Never answer it, and add nothing that wasn't asked. Reply with the question only.")
 
 
@@ -75,14 +85,42 @@ def own(t: str, names: List[str]) -> bool:
     return bool(re.search(OWN, t) or re.search(VERSION, t)) or any(re.search(rf"\b{re.escape(n.lower())}\b", t) for n in names)
 
 
+def named(text: str) -> List[str]:
+    """The names in it. The ears write names with a capital."""
+    return [w for w in re.findall(r"(?<=[\w,;] )([A-Z][\w’'-]+)", text) if not re.match(r"(?:I|I['’]\w+|Merlin|Sir|Mr|Mrs|Banker)$", w)]
+
+
+def plain(text: str) -> str:
+    return re.sub(r"[.!?,]+", "", text.lower().replace("’", "'")).strip()
+
+
+def refers(text: str) -> bool:
+    """Whether it goes back to what was said before: "who plays him?", "why?", "and the second one?"."""
+    t = plain(text)
+    return bool(re.search(BARE, t) or re.search(BACK, t) or not named(text) and re.search(AMONG, t))
+
+
+def nobody(text: str) -> bool:
+    """Whether it can't be understood without what was said before: a short question about "him" or "that" which names nobody. Then he asks, if there was nothing."""
+    t = plain(text)
+    n = len(t.split())
+    return bool(re.search(BARE, t) or not named(text) and (n <= 7 and re.search(PERSON, t) or n <= 5 and re.search(r"\b(?:they|them|their|it|that|this|those|these)(?: about| for| from| mean| work)?$|^(?:what|who|how|why|when|where) (?:is|was|did|does|are|were|do) (?:it|that|this|they|those|these)\b", t)))
+
+
+def lost(said: str) -> bool:
+    """Whether an "answer" only says that the question wasn't understood. That is none, and the last real one stays the topic."""
+    return bool(re.search(LOST, said, re.I))
+
+
 def level(text: str, t: str) -> str:
     """easy, facts or live. A small model is sure of itself also when it is wrong, so code decides this, not the model."""
+    if WORLD.steady(t) and not re.search(NOW, t):
+        return "facts"  # how-to and technical: the free key
     if re.search(ADVICE, t) and not re.search(r"\b(?:latest|news|price|cost)\b|\d", t) and not re.search(SERIOUS, t):
         return "easy"
     if re.search(NOW, t):
         return "live"
-    named = [w for w in re.findall(r"(?<=[\w,;] )([A-Z][\w’'-]+)", text) if not re.match(r"(?:I|I['’]\w+|Merlin|Sir|Mr|Mrs|Banker)$", w)]  # the ears write names with a capital
-    return "facts" if named or re.search(EXACT, t) or re.search(WORKS, t) and not re.search(r"^what(?:'s| is) an? (?:good|nice|fun)\b", t) or re.search(SERIOUS, t) or re.search(PAST, t) or re.search(WORK, t) and not re.search(r"\b(?:joke|riddle|poem)\b", t) else "easy"
+    return "facts" if named(text) or re.search(EXACT, t) or re.search(WORKS, t) and not re.search(r"^what(?:'s| is) an? (?:good|nice|fun)\b", t) or re.search(SERIOUS, t) or re.search(PAST, t) or re.search(WORK, t) and not re.search(r"\b(?:joke|riddle|poem)\b", t) else "easy"
 
 
 def elsewhere(text: str, home: str) -> bool:
@@ -106,12 +144,17 @@ def talk_before(before: List[Tuple[str, str]]) -> str:
 
 def alone(brain: Any, text: str, before: List[Tuple[str, str]]) -> str:
     """"Who plays him?" as a question that stands on its own. Made here, so that what was said before stays here. `before`: earlier general questions and their answers."""
-    try:
-        said = brain.ask(ALONE, brains.notes(f"{talk_before(before)}\nLast question: {text}"), most=70, stay=brains.STAY) if brain is not None and brains.here(brain) else ""
-    except brains.Unavailable:
-        said = ""
-    said = re.sub(r"^(?:last )?question:\s*", "", said.strip().strip('"“”').split("\n")[0], flags=re.I)
-    return said if 5 < len(said) <= 200 and "<" not in said else f"{before[-1][0].rstrip('.?!')}. {text}"[:LONGEST]
+    own = plain(text)
+    for talk in (before[-2:], before[-1:])[len(before) < 2:]:  # older topics lead it astray, so the last one alone is tried next
+        try:
+            said = brain.ask(ALONE, brains.notes(f"{talk_before(talk)}\nLast question: {text}"), most=70, stay=brains.STAY) if brain is not None and brains.here(brain) else ""
+        except brains.Unavailable:
+            break
+        said = re.sub(r"^(?:last )?question:\s*", "", said.strip().strip('"“”').split("\n")[0], flags=re.I)
+        left = re.search(BARE, plain(said)) or re.search(WHOM, own) and plain(said) == own or re.search(PERSON, own) and re.search(PERSON, plain(said)) and not named(said)
+        if 5 < len(said) <= 200 and "<" not in said and not left:
+            return said
+    return f"{text.rstrip()} (This goes on with: {before[-1][0]})"[:LONGEST]  # whoever answers sees what "him" is about
 
 
 def think(brain: Any, who: str, question: str, before: List[Tuple[str, str]], long: bool = False) -> str:
@@ -130,7 +173,7 @@ def think(brain: Any, who: str, question: str, before: List[Tuple[str, str]], lo
 
 def recall(brain: Any, who: str, question: str, f: known.Fact) -> str:
     """A well-known fact from the model on this computer, or "" when it isn't what known.py says."""
-    said = " ".join(re.sub(r"[*_`#]+", "", brain.ask(f"{manner.STYLE[who]} Don't say 'Sir'.\n{known.ASK} {known.PLACE if f.capital else known.TIME}", f"Question: {question}", most=45, stay=brains.STAY)).split())
+    said = " ".join(re.sub(r"[*_`#]+", "", brain.ask(f"{manner.STYLE[who]} Don't say 'Sir'.\n{known.ASK} {known.PLACE if f.capital else known.TIME.format(date=known.date(f))}", f"Question: {question}", most=45, stay=brains.STAY)).split())
     return said if said and said[-1] in ".!" and known.agrees(said, f) else ""
 
 

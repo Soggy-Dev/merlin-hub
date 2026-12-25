@@ -257,7 +257,10 @@ class Private:
         return (self.home.note("voice") or {}).get("ears", "")
 
     def clips(self, b: Dict[str, Any]) -> Dict[str, Any]:
-        """The ten sentences: compare the speech models on them, or delete them."""
+        """The sentences that are read out: compare the speech models on them, or delete them. `reading`: one is about to be read, so the hall doesn't listen meanwhile."""
+        if b.get("reading") is True:
+            self.ears.reading = time.time() + 25
+            return self.ears.tested()
         if b.get("delete") is True:
             n = self.ears.forget_clips()
             return {**self.ears.tested(), "said": f"{n} recordings deleted." if n else "There are none."}

@@ -294,6 +294,8 @@ class Asker:
             got = run() if name != Grok.name else self._had(question, LIVE) or self._once(question, LIVE, run)
             if got["ok"]:
                 a = WORLD.read(got["text"])
+                if a["word"] == "SEARCH" and not live and WORLD.steady(question):
+                    a = {**a, "word": "UNSURE"}  # nothing recent is asked for, so no search and no Grok
                 if a["word"] == "SEARCH" and not live:
                     return self._general(question, True, long, who, test)
                 if a["said"] or a["word"] and not live:

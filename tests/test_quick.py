@@ -1,5 +1,6 @@
 """Spoken general questions on the free key: what leaves, who is heard, when the next way is taken, and that tests leave the owner's allowance alone. Nothing is sent."""
 import json
+import re
 import sys
 import threading
 import time
@@ -119,11 +120,11 @@ def test_no_answer_and_half_an_answer(make):
     assert [r.get("say") for r in rows] == ["It fell in 1989.", None] and rows[-1]["ok"]  # half a sentence is never said
 
 
-@pytest.mark.parametrize("word", ["UNSURE", "SEARCH.", "UNSURE. I am not certain."])
+@pytest.mark.parametrize("word", ["UNSURE", "SEARCH.", "UNSURE. I am not certain.", "UNCLEAR"])
 def test_it_may_say_that_it_does_not_know(make, word):
     a, _, _ = make(first=[word])
     rows = list(a.spoken(Q))
-    assert len(rows) == 1 and rows[0]["word"] == word[:6]
+    assert len(rows) == 1 and rows[0]["word"] == re.match(r"\w+", word)[0]
 
 
 def test_never_the_paid_key_and_never_more_than_the_day_allows(make, cfg, monkeypatch):

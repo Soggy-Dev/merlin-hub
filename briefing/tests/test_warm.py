@@ -65,6 +65,29 @@ class Staying(unittest.TestCase):
             self.assertEqual((self.ollama.there, self.warm.state()["model"]), ("g:big", True))
         self.assertEqual(self.ollama.loads, 3)
 
+    def test_the_large_ears_come_last_and_leave_first(self):
+        did = []
+        ears = mock.Mock(here=True, card=None)
+        ears.lift.side_effect = lambda free: (did.append("up"), setattr(ears, "card", True))
+        ears.drop.side_effect = lambda: (did.append("down"), setattr(ears, "card", None))
+        self.warm.ears = ears
+        self.looks()
+        self.assertEqual((did, self.ollama.there), ([], "g:big"))  # the language model first
+        self.looks(3)
+        self.assertEqual(did, ["up"])
+        self.card = "demo.exe is using the graphics card"
+        self.looks(3)
+        self.assertEqual(did, ["up", "down"])
+        self.card = ""
+        self.now += 200
+        self.looks(3)
+        self.assertEqual((did, self.ollama.there), (["up", "down", "up"], "g:big"))
+        self.ollama.there = ""  # it was sent away: it needs more room than is left beside the ears
+        self.looks()
+        self.now += 700
+        self.looks()
+        self.assertEqual((did[-1], self.ollama.there), ("down", "g:big"))
+
     def test_little_memory_sends_it_away_and_it_does_not_come_and_go(self):
         self.looks()
         self.free = 1.0

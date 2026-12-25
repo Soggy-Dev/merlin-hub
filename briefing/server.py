@@ -78,7 +78,7 @@ class Worker(threading.Thread):
             private.playing = game
             self.warm = private.warm = warm.Warm(cfg, brain, self.ears, private.lines)
             self.window = hall_window.Window()
-            self.always = always.Listener(lambda sound: self.ears.hear(sound, sure=True), private.talk.clear)
+            self.always = always.Listener(self.ears.catch, private.talk.clear)
 
     def stay(self) -> bool:
         """Whether the ears and the voice stay in memory: always, unless little of it is left and the hall is closed."""
@@ -214,7 +214,7 @@ def handler(cfg, store, brain, worker, private=None):
             if not worker.ears.here or size % (2 * always.FRAME) or not 0 < size <= speech.RATE * 2 * 8 or self.headers.get("Content-Type") != "application/octet-stream":
                 self.drop(size)
                 return self.reply(400, {"error": "not a recording"})
-            if why := private.deaf():
+            if why := private.deaf() or ("reading" if time.time() < worker.ears.reading else ""):
                 self.drop(size)
                 return self.reply(200, {"speech": False, "off": why})
             try:

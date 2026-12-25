@@ -102,9 +102,10 @@ class Detector:
 
 
 class Listener:
-    def __init__(self, hear: Callable[[bytes], str], clear: Callable[[str], bool] = lambda t: False, detector: Callable[[], Any] = Detector):
+    def __init__(self, hear: Callable[[bytes], Any], clear: Callable[[str], bool] = lambda t: False, detector: Callable[[], Any] = Detector):
         self.hear, self.clear, self.make, self.spot = hear, clear, detector, None
         self.lock, self.id = threading.Lock(), ""
+        self.count = self.ended = 0  # samples so far, and up to the last one that was speech
         self._reset()
 
     def _reset(self) -> None:
@@ -112,10 +113,10 @@ class Listener:
         self.on = self.over = self.open = self.cut = False
         self.loud = 0.0
         self.run = self.still = self.looked = self.cost = 0
-        self.text, self.had, self.fresh = "", "", False
+        self.text, self.had, self.fresh, self.ask = "", "", False, ""
 
     def feed(self, sound: bytes, one: str, speaking: bool, open_: bool, own: List[str]) -> Dict[str, Any]:
-        """{speech, cut, text, called, who}. `one`: which opening of the microphone this is; another one starts anew. `cut`: somebody talks over him, so he stops."""
+        """{speech, cut, text, ask, called, who}. `ask`: what he thinks was said, when he isn't sure of it. `one`: which opening of the microphone this is; another one starts anew. `cut`: somebody talks over him, so he stops."""
         import numpy
         with self.lock:
             self.spot = self.spot or self.make()
@@ -126,6 +127,9 @@ class Listener:
             began = False
             for frame in numpy.frombuffer(sound, "<i2").reshape(-1, FRAME):
                 p = self.spot(frame.astype("float32") / 32768)
+                self.count += FRAME
+                if p >= END:
+                    self.ended = self.count
                 self.kept.append(frame.tobytes())
                 self.loud = max(self.loud * 0.98, float(numpy.sqrt(numpy.mean((frame / 32768.0) ** 2))))
                 if not self.on:
@@ -145,7 +149,8 @@ class Listener:
     def _look(self, own: List[str]) -> Dict[str, Any]:
         n = len(self.kept)
         if not self.fresh and (self.still >= LOOK or n - self.looked >= max(OFTEN if self.over else EVERY, 2 * self.cost) and n >= BEFORE + 12):
-            began, self.had, self.text = time.monotonic(), self.text, self.hear(b"".join(self.kept))
+            began, self.had, got = time.monotonic(), self.text, self.hear(b"".join(self.kept))
+            self.text, self.ask = got if isinstance(got, tuple) else (got, "")
             self.cost = min(MOST, round((time.monotonic() - began) * 16000 / FRAME))  # in frames: a busy computer gets fewer looks, or they would slow his own voice down
             self.looked, self.fresh = n, self.still >= LOOK
         got = heard_him(self.text, self.over, self.open, own, self.clear)
@@ -156,6 +161,8 @@ class Listener:
         by_name = bool(got["text"] or got.get("called")) and not self.open
         settled = by_name and finished(self.text) and self.text == self.had and n - self.looked < 3  # there is singing behind it, so it never gets quiet
         if self.fresh and self.still >= (DONE if finished(self.text) and not got.get("called") else UNSURE) or settled or n >= TOO_LONG:
+            if got["text"] not in ("", "stop") and (ask := self.ask() if callable(self.ask) else self.ask):  # he isn't sure of the words, so he asks first
+                got["ask"] = heard_him(ask, self.over, self.open, own, self.clear)["text"] or got["text"]
             self._reset()
             return {"speech": False, "over": True, **got}
         if self.over and got["spoke"] and not self.cut:  # he stops now, and what he said himself goes

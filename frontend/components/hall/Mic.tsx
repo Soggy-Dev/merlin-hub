@@ -34,7 +34,7 @@ const TAIL = 260; // ms that he goes on listening after the button is let go: pe
 const PRE = 16, SEND = 4, MOST = 220; // frames: kept from before the button was pressed, sent at once, and at most while an answer is awaited
 const OPEN = 8000, SLOW = 1100, SOUND = 1700; // ms in which no name is needed after an answer, and after which he says that it takes a moment: without an answer, and without the sound of one that is there. That sound takes about a second, and the line would only hold it up
 /** What is told by the listener in the briefing, always.py. */
-interface Heard { speech: boolean; off?: string; began?: boolean; over?: boolean; cut?: boolean; text?: string; called?: boolean; who?: Who }
+interface Heard { speech: boolean; off?: string; began?: boolean; over?: boolean; cut?: boolean; text?: string; ask?: string; called?: boolean; who?: Who }
 const DEAF: Record<string, string> = { muted: "Muted: he doesn’t speak, and doesn’t listen for his name", locked: "Not listening: the computer is locked", game: "Not listening while a game is running", off: "" };
 
 /** Talking to Merlin, and in the vault to the banker. The microphone is on while the button or the space bar is held, and, unless that is switched off under the gear, all the time the hall is open: then the briefing program on this computer waits for a name. */
@@ -126,7 +126,7 @@ export default function Mic({ away, onDo, onEntry, typed }: { away: boolean; onD
     if (a.began) duck(true); else if (!a.speech) duck(false);
     if (a.cut) stop();
     if (a.called) { const mine = ++turn.current; setState("idle"); setShown({ ...NOTHING, said: "Yes, Sir?", who: a.who ?? "merlin", name: a.who === "banker" ? "The banker" : "Merlin" }); next.current = Date.now() + OPEN; await speak("talk", "", { who: a.who, line: "called" }); if (mine === turn.current) next.current = Date.now() + OPEN; }
-    else if (a.text) { next.current = 0; stop(); await take(a.text, ""); }
+    else if (a.text) { next.current = 0; stop(); await take(a.text, a.ask ?? ""); }
   });
   useEffect(() => {
     if (!listens) return;

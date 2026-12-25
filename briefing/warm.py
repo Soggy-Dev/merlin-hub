@@ -7,6 +7,7 @@ import time
 from typing import Any, Callable, Dict
 
 from . import brain as brains
+from . import machine
 from .sources.inside import memory
 
 LOOK = 5  # seconds between two looks
@@ -27,7 +28,7 @@ class Warm(threading.Thread):
     def __init__(self, cfg: Dict[str, Any], brain, ears=None, lines: Callable[[], None] = lambda: None, clock=time.monotonic):
         super().__init__(daemon=True)
         self.cfg, self.brain, self.ears, self.lines, self.clock = cfg, brain, ears, lines, clock
-        self.speech, self.model, self.why, self.short, self.renewed, self.away = False, False, "", 0, 0.0, 0.0
+        self.speech, self.model, self.why, self.short, self.renewed, self.away, self.tried = False, False, "", 0, 0.0, 0.0, 0.0
 
     def state(self) -> Dict[str, Any]:
         """For the hall and the launcher. `ready`: nothing has to be loaded any more before he answers, or it is left out on purpose and `why` says so."""
@@ -51,12 +52,26 @@ class Warm(threading.Thread):
                 print(f"[briefing] warm: {type(e).__name__}", flush=True)
         self.speech = True
 
+    def ears_up(self) -> None:
+        """The large speech model goes on the graphics card once the language model is there and enough is left."""
+        if self.ears and self.speech and not getattr(self.ears, "card", None) and self.clock() >= self.tried:
+            self.tried = self.clock() + 120
+            try:
+                self.ears.lift(machine.graphics_free())
+            except Exception as e:  # then the other one goes on listening
+                print(f"[briefing] ears on the card: {type(e).__name__}", flush=True)
+
+    def ears_down(self) -> None:
+        if self.ears and getattr(self.ears, "card", None):
+            self.ears.drop()
+
     def look(self) -> None:
         if not isinstance(self.brain, brains.Gemma):
             self.why = "the model isn’t on this computer"
             return
         there, why = brains.loaded(self.cfg), card()
         if why:
+            self.ears_down()
             if there:
                 brains.unload(self.cfg)
             self.model, self.why, self.short = False, why, 0
@@ -72,10 +87,12 @@ class Warm(threading.Thread):
                 brains.hold(self.cfg, there)
                 self.renewed = self.clock()
             self.model, self.why = True, ""
+            self.ears_up()
             return
         if self.away and (self.clock() - self.away < REST or memory()["free"] < self.brain.cfg["free_gb"] + SPARE):
             return
         self.away = 0.0
+        self.ears_down()  # the language model needs more room, so it goes first
         g = brains.smart(self.cfg, self.brain)
         try:
             g.ask("You are a butler.", "Say: ready.", 4, stay=brains.STAY)

@@ -44,6 +44,8 @@ LINES: Dict[str, Dict[str, List[str]]] = {
     "unheard": {"merlin": ["I didn’t catch that, Sir. Once more?"], "banker": ["I beg your pardon, Sir?"]},
     "unknown": {"merlin": ["I have nothing on that, Sir."], "banker": ["I regret that I have nothing on the matter, Sir."]},
     # ---- general questions, see general.py
+    "no_topic": {"merlin": ["About what, Sir?", "Whom or what do you mean, Sir?"], "banker": ["Upon which subject, Sir?", "Of whom or what do you speak, Sir?"]},
+    "unclear": {"merlin": ["I’m not sure I heard that right, Sir. Would you say it again?"], "banker": ["I fear I did not hear that rightly, Sir. Would you be so good as to repeat it?"]},
     "deeper": {"merlin": ["Shall I go deeper?", "I can go deeper, if you like."], "banker": ["Shall I go into more detail?", "I should be glad to say more."]},
     "unsure": {"merlin": ["I don’t know that for certain, Sir. Shall I look it up?"], "banker": ["I do not know that for certain, Sir. Shall I look it up?"]},
     "not_found": {"merlin": ["I looked, Sir, and found nothing I’d trust."], "banker": ["I have looked, Sir, and found nothing that I should trust."]},

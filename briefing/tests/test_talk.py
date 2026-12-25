@@ -6,6 +6,7 @@ import tempfile
 import time
 import unittest
 from datetime import date, datetime, timedelta
+from pathlib import Path
 from unittest import mock
 from zoneinfo import ZoneInfo
 
@@ -268,6 +269,85 @@ class World(Case):
         self.assertEqual(self.out[-1], ("Who plays Iron Man in the first movie?", False, True))
         self.assertIn(self.whole("go deeper")["said"], manner.LINES["that_is_all"]["merlin"])
 
+    def test_a_failed_or_other_turn_does_not_wipe_the_topic(self):
+        """As the owner's evening went: something in between, a misheard one, and still "him" is Iron Man."""
+        for between in ((), ("What needs me?",), ("What time is it?", "How are my stocks?"), ("misheard",), ("misheard", "failed")):
+            self.t.forget()
+            self.whole("Explain Iron Man, the first movie.")
+            for x in between:
+                good = dict(self.reply)
+                if x in ("misheard", "failed"):
+                    self.reply.update(said="", word="UNCLEAR" if x == "misheard" else "", ok=x == "misheard")
+                    a = self.whole("Uh what long the lap would come by lately")
+                    self.assertEqual((a["said"] in manner.LINES["unclear"]["merlin"], bool(self.t.turns[-1].get("answer"))), (x == "misheard", x == "misheard"), x)
+                else:
+                    self.whole(x)
+                self.reply.update(good)
+            self.model.says = ["Who plays Tony Stark in Iron Man?"]
+            self.whole("Who plays him?")
+            self.assertEqual(self.out[-1][0], "Who plays Tony Stark in Iron Man?", between)
+        self.assertNotIn("alpha", str(self.out))
+
+    def test_going_deeper_after_a_turn_that_failed(self):
+        self.whole("Explain Iron Man, the first movie.")
+        good = dict(self.reply)
+        self.reply.update(said="", word="", ok=False)
+        self.whole("When did the Vasa sink?")
+        self.reply.update(good)
+        for word in ("Go deeper", "Go deeper."):
+            self.whole(word)
+            self.assertEqual(self.out[-1], ("Explain Iron Man, the first movie.", False, True))
+            break
+
+    def test_a_question_that_stands_on_its_own_is_left_alone(self):
+        self.whole("When did the Vasa sink?")
+        self.model.asked.clear()
+        self.whole("Explain Iron Man, the first movie.")
+        self.assertEqual((self.out[-1][0], self.model.asked), ("Explain Iron Man, the first movie.", []))
+
+    def test_a_rewording_that_still_says_him_is_not_taken(self):
+        self.whole("Explain Iron Man, the first movie.")
+        self.model.says = ["Who plays him?", "Who plays him?"]
+        self.whole("Who plays him?")
+        self.assertIn("Who plays him?", self.out[-1][0])
+        self.assertIn("Iron Man", self.out[-1][0])  # whoever answers sees who is meant
+
+    def test_without_a_topic_he_asks(self):
+        for text in ("Go deeper.", "Who plays him?", "Why?", "What is that?", "Tell me more", "How old is she?"):
+            self.t.forget()
+            self.out.clear()
+            a = self.whole(text)
+            self.assertIn(a["said"], manner.LINES["no_topic"]["merlin"], text)
+            self.assertEqual((self.out, self.model.asked), ([], []), text)
+        self.assertFalse(general.nobody("What does it take to become a pilot?") or general.nobody("Who is the man that founded Rome?") or general.nobody("Is Iron Man older than him?"))
+
+    def test_an_answer_that_is_none(self):
+        self.whole("Explain Iron Man, the first movie.")
+        self.reply["said"] = "I don't know what you're referring to. Could you clarify?"
+        self.assertIn(self.whole("What long the lap would come by lately")["said"], manner.LINES["unclear"]["merlin"])
+        self.assertEqual(self.t.topic()["q"], "Explain Iron Man, the first movie.")
+        self.assertTrue(general.lost("I am afraid I do not understand the meaning of your question, Sir. Could you perhaps rephrase it?"))
+        for fine in ("It is unclear who built Stonehenge.", "Nobody knows what dark matter is.", "The film asks you to question it."):
+            self.assertFalse(general.lost(fine), fine)
+
+    def test_why_after_the_owners_own_figures_stays_here(self):
+        self.whole("Explain Iron Man, the first movie.")
+        self.whole("What needs me?")
+        self.out.clear()
+        self.model.says = ["NOTHING"]
+        self.assertIn(self.whole("Why is that?")["said"], manner.LINES["unknown"]["merlin"])
+        self.assertEqual(self.out, [])
+
+    def test_a_how_to_question_is_never_searched_live(self):
+        torque = "How much torque do car lug nuts need?"
+        for word in ("SEARCH", "UNSURE"):
+            self.t.forget()
+            self.out.clear()
+            self.reply.update(said="", word=word)
+            self.plan = {"ok": True, "said": "About 80 to 100 foot-pounds. Check the manual.", "word": "", "links": [], "model": "gemini-helium", "private": False}
+            self.assertIn("80 to 100", self.whole(torque)["said"])
+            self.assertEqual(self.out, [(torque, False, False), (torque, False, False, "plan")], word)
+
     def test_yes_and_no_to_his_offer(self):
         for word in ("Yes, please.", "yes", "Sure.", "tell me more", "Go on."):
             self.t.forget()
@@ -366,12 +446,12 @@ class World(Case):
         self.assertEqual(self.out[-1][1], True)
 
     def test_a_well_known_fact_stays_here_when_it_is_right(self):
-        for q, said in (("What is the capital of Australia?", "Canberra is the capital of Australia."), ("When did the Berlin Wall Fall?", "The Berlin Wall fell on November 9, 1989."), ("When did World War Two end?", "World War Two ended in 1945.")):
+        for q, said in (("What is the capital of Australia?", "Canberra is the capital of Australia."), ("When did the Berlin Wall Fall?", "The Berlin Wall fell on November 9, 1989."), ("When did World War Two end?", "World War Two ended on September 2, 1945.")):
             self.model.says = [said]
             self.assertIn(said[:-1], self.say(q)["said"])
             self.assertEqual(self.out, [], q)
         for q, said in (("What is the capital of Australia?", "Sydney is the capital of Australia."), ("What is the capital of Tunisia?", "The capital of Tunisia is Sfax."), ("What is the capital of Australia?", "It is not Sydney but Canberra."), ("When did the Berlin Wall fall?", "The Berlin Wall fell on October 9, 1989."),
-                        ("When did the Berlin Wall fall?", "The Berlin Wall fell on November 9, 1989, after 28 years."), ("When did the Titanic sink?", "It sank in 1913."), ("When did the Titanic sink?", "LOOKUP")):
+                        ("When did the Berlin Wall fall?", "The Berlin Wall fell on November 9, 1989, after 28 years."), ("When did the Titanic sink?", "It sank in 1913."), ("When did the Berlin Wall fall?", "The Berlin Wall fell in 1989."), ("When did the Berlin Wall fall?", "The Berlin Wall fell in November 1989."), ("When did the Titanic sink?", "LOOKUP")):
             self.t.forget()
             self.out.clear()
             self.model.says = [said]
@@ -403,7 +483,7 @@ class World(Case):
     def test_what_it_is(self):
         for text, want in {"Explain Iron Man, the first movie.": "facts", "Who plays Tony Stark?": "facts", "When did the Berlin Wall fall?": "facts", "How tall is a giraffe?": "facts", "Who won the battle of Hastings?": "facts", "what is the capital of peru": "facts", "What is the neutral point of an aircraft?": "facts", "What's a good name for a cat?": "easy",
                            "Who won the game last night?": "live", "What is the latest iPhone?": "live", "Who is the president of France?": "live", "What's going on in Paris?": "live", "What does a U8 motor cost today?": "live", "Any new movies out?": "live",
-                           "Why is the sky blue?": "facts", "How does a jet engine work?": "facts", "How do bills become laws?": "facts", "Should I take pills for my headache?": "facts", "I have a fever. Any advice?": "facts", "Should I sue my landlord?": "facts", "Should I invest in gold?": "facts", "How do I solder a battery?": "facts", "Tell me a joke.": "easy", "I can't sleep. Any advice?": "easy", "What should I cook tonight?": "easy", "How do I tie a tie?": "easy"}.items():
+                           "Why is the sky blue?": "facts", "How does a jet engine work?": "facts", "How do bills become laws?": "facts", "Should I take pills for my headache?": "facts", "I have a fever. Any advice?": "facts", "Should I sue my landlord?": "facts", "Should I invest in gold?": "facts", "How do I solder a battery?": "facts", "Tell me a joke.": "easy", "I can't sleep. Any advice?": "easy", "What should I cook tonight?": "easy", "How do I tie a tie?": "facts", "How much torque do car lug nuts need?": "facts", "How tight should a drain plug be?": "facts"}.items():
             self.assertEqual(general.level(text, text.lower()), want, text)
 
     def test_words_that_only_sound_like_the_owners_own(self):
@@ -845,6 +925,15 @@ class Money(test_stocks.Case):
         self.assertGreater(asked.call_args_list[0][0][2], asked.call_args_list[-1][0][2])
 
 
+class Loud:
+    """Stands in for the detector: loud is speech."""
+    def reset(self):
+        pass
+
+    def __call__(self, frame):
+        return float(abs(frame).max() > 0.1)
+
+
 class Hearing(unittest.TestCase):
     def test_only_what_is_said_to_him(self):
         hear = lambda t, speaking=False, open_=False, own=(): always.heard_him(t, speaking, open_, list(own))  # noqa: E731
@@ -867,17 +956,65 @@ class Hearing(unittest.TestCase):
         self.assertEqual(self.ears(("How likely is it", -0.2, 0.0), ("you mock rebounds?", -0.2, 0.0))["ask"], "How likely is it UMOK rebounds?")
         self.assertEqual(self.ears(("Open the fault.", -1.1, 0.1)), {"text": "Open the fault.", "ask": "Open the fault."})
 
+    def test_doubt_also_counts_for_the_microphone_that_is_always_on(self):
+        e = ears.Ears({"speech": "base.en", "data_path": tempfile.gettempdir() + "/no-such-folder"})
+        say = {"parakeet": [("Uh whats a little", -0.1, 0.0, -1.3)], "turbo": [("What needs me?", -0.2, 0.0)]}
+        e.names, e.installed, e._models = lambda: [], lambda: ["parakeet", "turbo"], {"parakeet": lambda sound, hint, quick: say["parakeet"]}
+        text, ask = e.catch(b"\0" * 32000)
+        self.assertEqual((text, ask()), ("Uh whats a little",) * 2)  # its mean mark is fine, one piece of it isn't
+        e.card = lambda sound, hint, quick: say["turbo"]
+        text, ask = e.catch(b"\0" * 32000)
+        self.assertEqual((e.name(), text, ask()), ("turbo", "What needs me?", ""))
+        say["turbo"] = [("What needs meat?", -0.7, 0.0)]
+        self.assertEqual(e.catch(b"\0" * 32000)[1](), "What needs meat?")  # low, and the other one hears something else
+        say["parakeet"] = [("What needs meat?", -0.1, 0.0, -0.2)]
+        self.assertEqual(e.catch(b"\0" * 32000)[1](), "")  # both hear the same
+        say["turbo"] = [("Stop.", -0.8, 0.0)]
+        self.assertEqual(e.catch(b"\0" * 32000)[1](), "")
+        heard = always.Listener(lambda sound: ("Merlin, open the fault.", lambda: "Merlin, open the vault."), detector=Loud)
+        out = [heard.feed(int(v).to_bytes(2, "little") * always.FRAME * 4, "a", False, False, []) for v in [9000] * 12 + [0] * 10]
+        self.assertEqual([(a["text"], a["ask"]) for a in out if a.get("text")], [("open the fault.", "open the vault.")])
+
+    def test_what_he_is_told_beforehand(self):
+        got = []
+        e = ears.Ears({"speech": "base.en", "data_path": tempfile.gettempdir() + "/no-such-folder"})
+        e.names, e._models = lambda: ["UMOK"], {"base.en": lambda sound, hint, quick: got.append(hint) or [("Open the software.", -0.1, 0.0)]}
+        self.assertEqual(e.hear(b"\0" * 32000), "Open the software.")  # a topic's name isn't written with a capital: that would look like a name
+        for word in ("Merlin", "Formula One", "Iron Man", "Grok", "Gemini", "UMOK", "Software", "the vault"):
+            self.assertIn(word, got[0])
+
+    def test_the_large_model_only_takes_room_that_is_free(self):
+        e = ears.Ears({"speech": "base.en", "data_path": tempfile.gettempdir() + "/no-such-folder"})
+        e.here, e.installed, e.chosen = True, lambda: ["base.en", "turbo", "parakeet"], lambda: ""
+        with mock.patch.object(ears, "cuda", return_value=True), mock.patch.object(ears, "_on_card", return_value=mock.Mock()):
+            self.assertFalse(e.lift(1.0) or e.lift(None))
+            self.assertEqual(e.name(), "parakeet")
+            self.assertTrue(e.lift(2.5))
+            self.assertEqual(e.name(), "turbo")
+            e.drop()
+            self.assertEqual(e.name(), "parakeet")
+            e.chosen = lambda: "parakeet"
+            self.assertFalse(e.lift(2.5))
+        e.chosen = lambda: "turbo"  # on the processor it needs eleven seconds
+        self.assertEqual(e.name(), "parakeet")
+
     def test_the_sentences(self):
         self.assertEqual(ears.mistakes("What needs me in M.E.R.L.I.N. today?", "what needs me in merlin today"), (0, 6))
         self.assertEqual(ears.mistakes("How is it with S&P?", "How's it with S and D?"), (1, 7))
         with tempfile.TemporaryDirectory() as d:
             e = ears.Ears({"speech": "base.en", "data_path": d})
-            self.assertEqual(len(e.sentences()), 10)
-            e.keep(2, b"\0\1" * 9000)
+            self.assertEqual((len(e.sentences()), e.sentences()[:2]), (15, ears.MISHEARD[:2]))
+            e.keep(2, b"\0\x20" * 9000)
             self.assertEqual([s["read"] for s in e.tested()["sentences"]].index(True), 2)
-            with mock.patch.object(ears, "_whisper", return_value=lambda sound, hint, quick: [("Which bills are due this week?", 0.0, 0.0)]):
-                r = e.compare()
+            with mock.patch.object(ears, "_whisper", return_value=lambda sound, hint, quick: [("Explain Iron Man, the first movie.", 0.0, 0.0)]), mock.patch.object(always, "Detector", Loud):
+                r = e.compare()  # the clip goes through the listener of the hall, piece by piece
             self.assertEqual([(m["id"], m["wrong"], m["words"]) for m in r["models"]], [("base.en", 0, 6)])
+            line = r["models"][0]["lines"][0]
+            self.assertEqual((line["meant"], line["asks"]), (e.sentences()[2], False))
+            self.assertTrue(0.3 < line["seconds"] < 1.5, line)  # the pause that ends a sentence is part of it
+            own = Path(d) / "ears-test" / "sentences.json"
+            own.write_text(json.dumps(["What needs me?", "Is the demo wing done?"]), encoding="utf-8")
+            self.assertEqual((e.sentences()[7:], e.tested()["sentences"][2]["read"]), (["Is the demo wing done?"], True))
             self.assertEqual((e.forget_clips(), e.tested()["results"]["models"][0]["lines"]), (1, []))
 
     def test_he_does_not_hear_himself(self):

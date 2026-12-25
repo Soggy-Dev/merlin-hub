@@ -284,6 +284,11 @@ def test_it_may_say_that_it_does_not_know_or_must_search(make):
     a, start, _ = make(out=word(b"UNSURE"))
     assert (a.general("How many hairs has a cat?")["word"], len(start.calls)) == ("UNSURE", 1)
     a, start, _ = make(out=word(b"SEARCH."))
+    got = a.general("How much torque do car lug nuts need?")
+    assert (got["word"], len(start.calls)) == ("UNSURE", 1)  # how-to: no live search and no Grok
+    prompts = [ask.WORLD.prompt(q, "today") for q in ("How much torque do car lug nuts need?", "How do I bleed brakes?", "Who won the last Formula One race?", "What does a torque wrench cost today?")]
+    assert ["never reply SEARCH" in p for p in prompts] == [True, True, False, False] and "manual" in prompts[0]
+    a, start, _ = make(out=word(b"SEARCH."))
     a.general("Who is the mayor of Demo Town?")
     assert "Search the web first" not in sent(start.calls[0]) and "web search" in sent(start.calls[1])
 

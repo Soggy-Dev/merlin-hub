@@ -14,6 +14,8 @@ from . import brain as brains
 from .sources import link
 
 KEEP = 600  # seconds of the conversation that are remembered
+OWN_ANSWERS = {"brief", "entry", "simulation", "needs", "weather", "calendar", "stocks", "spending", "worth", "bills", "debt", "news", "expand", "question"}  # what he told of the owner's own things; opening a board or asking back is no answer
+NO_NAME = lambda text: re.sub(r"^\W*(?:(?:hey|ok|okay|hi),? )?(?:merlin|merlyn|marlin|(?:the )?banker)\b[\s,.!:]*", "", text, flags=re.I) or text  # noqa: E731
 NAMED = {"gemini": "Gemini", "grok": "Grok"}
 LATER = 60  # articles on the reading list, at most
 DAY = 86_400
@@ -112,7 +114,11 @@ class Talk:
     def remember(self, act: str, about: Optional[List[Dict[str, Any]]] = None, **more: Any) -> None:
         self.recent()
         with self.lock:
-            self.turns.append({"at": time.time(), "act": act, "about": about or [], "said": "", **more})
+            self.turns.append({"at": time.time(), "act": act, "about": about or [], "said": "", "asked": self.heard, **more})
+
+    def topic(self) -> Optional[Dict[str, Any]]:
+        """The last turn with a real answer, whoever gave it and however it was asked. One that failed, wasn't understood or only opened something is passed over, so it wipes nothing."""
+        return next((x for x in reversed(self.recent()) if x.get("answer") or x["act"] in OWN_ANSWERS and x["said"]), None)
 
     def was_told(self, items: List[Dict[str, Any]]) -> None:
         """The briefing named these, so "that article" can mean them."""
@@ -187,7 +193,7 @@ class Talk:
             if not t or not self.meant(t, screen)[0] or re.search(r"\b(?:you|your|latest|last|newest)\b", t):
                 return self.do_theirs(m[1])
         act, extra = self.meant(t, screen)
-        if a := self.about_world(t, text, screen, act):
+        if a := self.about_world(t, text, screen, act, extra):
             return a
         if act:
             return getattr(self, f"do_{act}")(t, screen, **extra)
@@ -341,23 +347,36 @@ class Talk:
             brain.wake()
 
     def before(self) -> List[Tuple[str, str]]:
-        """The last general questions and answers. Nothing of the owner's own is among them."""
+        """The last general questions and answers, from every model and route. Nothing of the owner's own is among them, since what is made of them may leave."""
         return [(x["q"], x["answer"]) for x in self.recent() if x["act"] == "general" and x.get("answer")][-3:]
 
-    def about_world(self, t: str, text: str, screen: Dict[str, str], act: str) -> Optional[Dict[str, Any]]:
+    def about_world(self, t: str, text: str, screen: Dict[str, str], act: str, extra: Dict[str, Any] = {}) -> Optional[Dict[str, Any]]:
         """The answer when this is surely a general question, or goes on with one. Else nothing."""
         last = self.turns[-1] if self.turns and self.turns[-1]["act"] == "general" else None
-        raw = re.sub(r"[.!?,]+", "", text.lower().replace("’", "'")).strip()
+        raw_text = NO_NAME(text)
+        raw = general.plain(raw_text)
         if last:
             if re.search(general.NO, raw):
                 return {"said": self.say("very_well")}
             if last["offer"] == "look" and re.search(general.YES, raw):
                 return self.moment(lambda: self.looked(last["q"], "live"))
-            if act == "more" and not re.search(r"\b(?:article|story)\b", t) or re.search(general.DEEPER, t) or last["offer"] == "deeper" and re.search(general.YES, raw):
-                return {"said": self.say("that_is_all")} if last["long"] else self.general(last["q"], long=True, level=last["level"], whole=True)
-            follows = re.search(general.HIM, raw) and act in general.MONEY if act else re.search(general.BACK, raw) or len(raw.split()) < 4
-            if follows and not re.search(general.POSSESS, t) and not general.own(t, self.own_names()):
+        topic = self.topic()
+        deeper = re.search(general.DEEPER, t) or act == "more" and not re.search(r"\b(?:article|story)\b", t) and not extra
+        if deeper or last and last["offer"] == "deeper" and re.search(general.YES, raw):
+            if not topic:
+                return {"said": self.say("no_topic")} if not any(x["about"] or x.get("read") for x in self.turns) else self.do_more(t, screen)
+            if not topic.get("answer"):  # something of the owner's own, or an article
+                return self.do_more(t, screen)
+            return {"said": self.say("that_is_all")} if topic["long"] else self.general(topic["q"], long=True, level=topic["level"], whole=True)
+        if not act and not topic and general.nobody(raw_text):
+            return {"said": self.say("no_topic")}
+        if topic and not re.search(general.POSSESS, t) and not general.own(t, self.own_names()):
+            general_one = topic.get("answer") or re.search(general.PERSON, raw) and self.before()  # "him" is nobody in the owner's figures
+            follows = re.search(general.HIM, raw) and act in general.MONEY and topic.get("answer") if act else general.refers(raw_text) or len(raw.split()) < 4 and not general.named(raw_text) and not re.search(general.TELL, raw)
+            if follows and general_one:
                 return self.general(text, follows=True)
+            if follows and not act and general.nobody(raw_text):  # about the owner's own things: answered from them, and nothing leaves
+                return self.at_once(lambda: self.do_question(t, screen, f"{topic['asked']} {text}") or {"said": self.say("unknown")})
         if act == "stocks" and self.held(t):
             return None
         if act == "weather" and general.elsewhere(text, str(self.cfg.get("area") or "") + str((self.private.place.now() or {}).get("area") or "")):
@@ -369,12 +388,12 @@ class Talk:
     def general(self, text: str, follows: bool = False, long: bool = False, level: str = "", whole: bool = False) -> Dict[str, Any]:
         """Easy ones are answered here at once, facts as soon as the first sentence is there. What a program looks up takes longer, and he says "one moment" first. `whole`: the question already stands on its own."""
         before, brain = self.before(), brains.quick(self.cfg, self.brain)
-        ready, q = general.warm(brain) and brains.here(brain), " ".join(text.split())[:general.LONGEST] if whole else re.sub(r"^\W*(?:(?:hey|ok|okay|hi),? )?(?:merlin|merlyn|marlin|banker)\b[\s,.!:]*", "", text, flags=re.I) or text
-        if not whole and before and (follows or re.search(general.BACK, q.lower())):
+        ready, q = general.warm(brain) and brains.here(brain), " ".join(text.split())[:general.LONGEST] if whole else NO_NAME(text)
+        if not whole and before and (follows or general.refers(q)):
             q = general.alone(brain if ready else None, q, before)
         low = q.lower().replace("’", "'")
         level = level or general.level(q, low)
-        if follows and level == "easy" and self.turns and self.turns[-1].get("level") != "easy":
+        if follows and level == "easy" and (self.topic() or {}).get("level") != "easy":
             level = "facts"  # it is still about the same film or person
         if level == "facts" and ready and not long and (f := known.fact(q)):
             try:
@@ -384,7 +403,7 @@ class Talk:
                 pass
         if level == "easy" and ready and not long:
             try:
-                if said := general.think(brain, self.who, q, before if follows else []):
+                if (said := general.think(brain, self.who, q, before if follows else [])) and not general.lost(said):
                     return self.told(q, said, level, long, brain.cfg.get("model", ""))
             except brains.Unavailable:
                 pass
@@ -399,15 +418,14 @@ class Talk:
         if self.private.secret_in(q):
             return None
         a = general.Answer(q, long, self.who, self.test)
-        if not (first := a.first()):
+        first = a.first()
+        if first and general.lost(first) or not first and a.end.get("word") == "UNCLEAR":
+            return {"said": self.say("unclear"), "by": a.end.get("model", "")}  # nothing is remembered of it: what was talked about before still counts
+        if not first:
             self.limit = a.end.get("limit") or {}
-            word, by = a.end.get("word"), a.end.get("model", "")
-            if word == "SEARCH":
+            if a.end.get("word") == "SEARCH" and not general.WORLD.steady(q):
                 return self.moment(lambda: self.looked(q, "live", long))
-            if word:
-                self.remember("general", q=q, level=level, long=long, offer="look")
-                return {"said": self.say("unsure"), "by": by}
-            return None
+            return None  # it can't, or doesn't know: the plan is asked next
         if a.end:
             return self.told(q, " ".join(a.said), level, long, a.end.get("model", ""))
         self.remember("general", q=q, level=level, long=long, offer="" if long else "deeper", answer=first)
@@ -425,6 +443,8 @@ class Talk:
         live, private = level == "live", self.private.secret_in(q)
         got = {} if private else general.look(q, live, long, self.who, self.test)
         met = manner.limits([x for x in (limit, *(got.get("limits") or [])) if x])
+        if got.get("word") == "UNCLEAR" or general.lost(got.get("said") or ""):
+            return {"said": self.say("unclear"), "by": got["model"]}
         if got.get("said"):
             return self.told(q, got["said"], level, long, got["model"], general.pages(got["links"]), self.say("from_grok" if got["model"].startswith("grok") else "from_plan", limits=met) if met else "")
         if got.get("word"):  # it was asked, and didn't know

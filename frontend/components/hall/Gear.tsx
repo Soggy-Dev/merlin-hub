@@ -14,23 +14,23 @@ export async function understand(frames: Float32Array[]): Promise<string> {
   const a = await r.json().catch(() => ({})); if (!r.ok) throw new Error(a.error || "That went wrong."); return a.text as string;
 }
 
-interface Clips { sentences: { text: string; read: boolean }[]; busy: string; using: string; models: { id: string; name: string }[]; said?: string; results: { clips: number; models: { id: string; name: string; wrong: number; words: number; seconds: number; gb: number; lines: { meant: string; heard: string; wrong: number }[] }[] } | null }
-/** Ten sentences in the owner's own voice, and which speech model makes the fewest mistakes in them. `record` takes from the microphone that is on for the level. */
-function Reading({ record, again }: { record: (on: boolean) => Float32Array[]; again: string }) {
+interface Clips { sentences: { text: string; read: boolean }[]; busy: string; using: string; models: { id: string; name: string }[]; said?: string; results: { clips: number; models: { id: string; name: string; wrong: number; words: number; seconds: number; gb: number; lines: { meant: string; heard: string; wrong: number; asks?: boolean; seconds?: number }[] }[] } | null }
+/** Fifteen sentences in the owner's own voice, and which speech model makes the fewest mistakes in them on the way the hall uses. `record` takes from the microphone that is on for the level. */
+export function Reading({ record, again }: { record: (on: boolean) => Float32Array[]; again: string }) {
   const [c, setC] = useState<Clips | null>(null), [on, setOn] = useState(-1), [said, setSaid] = useState("");
   const send = async (path: string, body?: unknown, sound = false) => { try { const r = await fetch(`${HERE}/private/${path}`, body === undefined ? { cache: "no-store" } : { method: "POST", headers: { "Content-Type": sound ? "application/octet-stream" : "application/json" }, body: sound ? (body as BodyInit) : JSON.stringify(body) }), a = await r.json(); if (!r.ok) throw new Error(a.error); setC(a); if (a.said) setSaid(a.said); } catch (e) { setSaid((e as Error).message || "The briefing program isn’t answering."); } };
   useEffect(() => { void send("clips"); setOn(-1); }, [again]);
   useEffect(() => { if (!c?.busy) return; const t = setInterval(() => void send("clips"), 2000); return () => clearInterval(t); }, [c?.busy]);
   if (!c?.sentences) return <p className={css.told}>{said}</p>;
-  const press = (n: number) => { setSaid(""); if (on === n) { const s = record(false); setOn(-1); if (s.length < 20) return setSaid("That was too short. Press Read, speak, then press Done."); if (weigh(s).silent) return setSaid("Only silence came in. Look at the level above."); void send(`clip?n=${n}`, pcm(s), true); } else { record(true); setOn(n); } };
+  const press = (n: number) => { setSaid(""); if (on === n) { const s = record(false); setOn(-1); if (s.length < 20) return setSaid("That was too short. Press Read, speak, then press Done."); if (weigh(s).silent) return setSaid("Only silence came in. Look at the level above."); void send(`clip?n=${n}`, pcm(s), true); } else { void send("clips", { reading: true }); record(true); setOn(n); } };
   const read = c.sentences.filter((s) => s.read).length;
   return (
     <>
       <small>Read each one as you would say it to him. Press Read, speak, then press Done. The recordings stay on this computer, in local/briefing/ears-test, and are deleted after a week at the latest.</small>
       <ol className={css.lines}>{c.sentences.map((s, n) => <li key={n} data-on={on === n}><span>{s.text}</span><button type="button" disabled={!!c.busy || (on >= 0 && on !== n)} onClick={() => press(n)}>{on === n ? "Done" : s.read ? "Again" : "Read"}</button></li>)}</ol>
-      <div className={css.does}><button type="button" disabled={!read || !!c.busy || on >= 0} onClick={() => void send("clips", { compare: true })}>{c.busy ? "Comparing" : `Compare on ${read} of ${c.sentences.length}`}</button><button type="button" disabled={!read || !!c.busy || on >= 0} onClick={() => void send("clips", { delete: true })}>Delete the recordings</button></div>
+      <div className={css.does}><button type="button" disabled={!read || !!c.busy || on >= 0} onClick={() => void send("clips", { compare: true })}>{c.busy ? "Testing" : `Test ${read} of ${c.sentences.length}`}</button><button type="button" disabled={!read || !!c.busy || on >= 0} onClick={() => void send("clips", { delete: true })}>Delete the recordings</button></div>
       <p role="status" className={css.told}>{c.busy || said}</p>
-      {c.results && !c.busy && <ul className={css.lines}>{c.results.models.map((m) => <li key={m.id}><details><summary>{m.name}: {m.wrong} of {m.words} words wrong, {m.seconds} s</summary>{m.lines.filter((l) => l.wrong).map((l, i) => <p key={i}>{l.meant}<br />heard: {l.heard || "nothing"}</p>)}{!m.lines.some((l) => l.wrong) && <p>{m.lines.length ? "Every sentence right." : "The sentences are deleted."}</p>}</details>
+      {c.results && !c.busy && <ul className={css.lines}>{c.results.models.map((m) => <li key={m.id}><details><summary>{m.name}: {m.wrong} of {m.words} words wrong, {m.seconds} s</summary>{m.lines.map((l, i) => <p key={i} data-wrong={l.wrong > 0}>You said: {l.meant}<br />He heard: {l.heard || "nothing"}{l.wrong ? ` (${l.wrong} wrong)` : ""}{l.asks ? ", and would ask “Did you say…?”" : ""}{l.seconds ? `, after ${l.seconds} s` : ""}</p>)}{!m.lines.length && <p>The sentences are deleted.</p>}</details>
         <button type="button" aria-pressed={c.using === m.id} disabled={c.using === m.id} onClick={() => void tune({ ears: m.id }).then(() => send("clips"))}>{c.using === m.id ? "In use" : "Use it"}</button></li>)}</ul>}
     </>
   );
@@ -100,7 +100,7 @@ export default function Gear({ onLeave }: { onLeave: () => void }) {
         <label className={css.tick}><input type="checkbox" checked={h.clean} onChange={(e) => change({ clean: e.target.checked })} />Noise reduction</label>
         <div className={css.does}><button type="button" disabled={test.at !== "no" || !!why} onClick={() => void trial()}>{test.at === "recording" ? `Speak now, ${test.left} s` : test.at === "playing" ? "Playing it back" : "Test my mic"}</button></div>
         <p role="status" className={css.told}>{test.said}</p>
-        <details className={css.more}><summary>Read ten sentences, so he hears you better</summary><Reading again={mic} record={(on) => { const had = reading.current ?? []; reading.current = on ? [] : null; return had; }} /></details>
+        <details className={css.more}><summary>Read fifteen sentences, so he hears you better</summary><Reading again={mic} record={(on) => { const had = reading.current ?? []; reading.current = on ? [] : null; return had; }} /></details>
       </section>
       <section><h3>Talking to them</h3>
         <div className={css.row}><span>Talk key</span><button type="button" aria-pressed={pressing} onClick={() => setPressing(!pressing)}>{pressing ? "Press a key" : h.key.name}</button></div>
