@@ -646,7 +646,7 @@ export default function MerlinDashboard() {
                       Run audit
                     </button>
                     {active.audit_route === "drone" && (
-                      <button onClick={() => runAudit(active.id, { neon: true })} data-tip="The dearer model, for the entries that matter. It asks first when it could cost over 25 cents." className="px-3 py-1.5 rounded-lg border border-slate-700 hover:bg-slate-800">
+                      <button onClick={() => runAudit(active.id, { neon: true })} data-tip="The dearer model, for the entries that matter. It asks first when it could cost more than your limit." className="px-3 py-1.5 rounded-lg border border-slate-700 hover:bg-slate-800">
                         Audit with Neon
                       </button>
                     )}

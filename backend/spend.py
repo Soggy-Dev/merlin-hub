@@ -15,9 +15,10 @@ from sqlalchemy.exc import SQLAlchemyError
 import db
 import merlin_router
 
-CAP = 5_000_000  # millionths of a dollar a month: never passed, not even by the dearest answer
-STOP = 4_500_000  # from here on no new paid audit starts
-ASK = 250_000  # what could cost more than this waits for the owner's OK
+# Low on purpose, like config/merlin.toml: they only count until the router has said the owner's own, see limits().
+CAP = 1_000_000  # millionths of a dollar a month: never passed, not even by the dearest answer
+STOP = 500_000  # from here on no new paid audit starts
+ASK = 100_000  # what could cost more than this waits for the owner's OK
 # Dollars per million tokens, in and out; what the model thinks counts as out. From aistudio.google.com/docs/pricing, 23 December 2026.
 PRICES = {"gemini-helium": (1.50, 7.50), "gemini-4-neon": (3.00, 15.00)}
 if merlin_router.SETTINGS:  # under v2 there is one home for these: config/merlin.toml
@@ -25,11 +26,23 @@ if merlin_router.SETTINGS:  # under v2 there is one home for these: config/merli
     CAP, ASK = round(_cap["monthly_hard_cap_usd"] * 1e6), round(_cap["ask_above_usd"] * 1e6)
     STOP = CAP * _cap["kill_switch_pct"] // 100
     PRICES = {k: tuple(v) for k, v in merlin_router.SETTINGS["prices"].items()}
+_told: Dict[str, int] = {}  # what the router said last
 _one = threading.Lock()  # one backend process: two audits can't both take the last of the money
 
 
 class Stopped(Exception):
     """No paid request may be sent. Said to the owner as it is."""
+
+
+def limits() -> Dict[str, int]:
+    """The month's cap, where new paid audits stop, and what waits for the owner's OK. The owner's own are in local/settings/merlin.toml, and no container may see that folder, so the router says them.
+    When it can't be reached, what it said last counts, and before that the low ones above."""
+    try:
+        said = merlin_router.ask("/limits", {}, 3)
+        _told.update({k: int(said[k]) for k in ("cap", "stop", "ask")})
+    except (merlin_router.Away, merlin_router.No, KeyError, TypeError, ValueError):
+        pass
+    return {"cap": CAP, "stop": STOP, "ask": ASK, **_told}
 
 
 def usd(micros: float) -> str:
@@ -71,12 +84,13 @@ class Spending:
 
     def reserve(self, sub_id: str, model: str, worst: int) -> int:
         """Sets the most it can cost aside, before it is sent. Raises Stopped when the month has no room for it."""
+        own = limits()
         with _one:
             now = self.spent()
-            if now >= STOP:
-                raise Stopped(f"the paid audits have used {usd(now)} of this month's {usd(CAP)}, so I've stopped them")
-            if now + worst > CAP:
-                raise Stopped(f"it could cost up to {usd(worst)}, and only {usd(CAP - now)} of this month's {usd(CAP)} is left")
+            if now >= own["stop"]:
+                raise Stopped(f"the paid audits have used {usd(now)} of this month's {usd(own['cap'])}, so I've stopped them")
+            if now + worst > own["cap"]:
+                raise Stopped(f"it could cost up to {usd(worst)}, and only {usd(own['cap'] - now)} of this month's {usd(own['cap'])} is left")
             return int(self._do("INSERT INTO audit_spend (month, at, submission_id, model, micros, state) VALUES (:m, :at, :s, :model, :worst, 'open') RETURNING id",
                                 m=month(), at=datetime.now(timezone.utc), s=sub_id, model=model, worst=worst)[0])
 
@@ -107,9 +121,9 @@ class Spending:
         return int(self._do("SELECT COALESCE(SUM(micros), 0) FROM audit_spend WHERE month = :m AND state = 'estimate'", m=month())[0])
 
     def summary(self) -> Dict[str, Any]:
-        spent = self.spent()
+        spent, own = self.spent(), limits()
         n = int(self._do("SELECT COUNT(*) FROM audit_spend WHERE month = :m AND state IN ('done', 'unknown')", m=month())[0])
-        return {"month": month(), "since": f"{month()}-01", "spent_usd": round(spent / 1e6, 4), "estimated_usd": round(self.estimated() / 1e6, 4), "cap_usd": CAP / 1e6, "stop_usd": STOP / 1e6, "stopped": spent >= STOP, "requests": n}
+        return {"month": month(), "since": f"{month()}-01", "spent_usd": round(spent / 1e6, 4), "estimated_usd": round(self.estimated() / 1e6, 4), "cap_usd": own["cap"] / 1e6, "stop_usd": own["stop"] / 1e6, "stopped": spent >= own["stop"], "requests": n}
 
 
 

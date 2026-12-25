@@ -19,10 +19,10 @@ test("offers an audit where one helps, and never for private finances", () => {
   for (const [e, yes] of [[{ audit_status: "AUDIT_DEFERRED", audit_route: "drone" }, true], [{ audit_status: "VERIFIED", audit_route: "drone" }, false], [{ audit_status: "VERIFIED", audit_light: true }, true], [{ audit_status: "AUDIT_DEFERRED", audit_route: "private" }, false]]) assert.equal(canAudit(e), yes);
 });
 test("says what the month cost and what is left", () => {
-  const i = { gemini_configured: true, left_today: { free: 38, paid: 20 }, paid: { ready: true, spent_usd: 1.2, cap_usd: 5, stopped: false } };
-  assert.equal(moneyLine(i), "Audits this month: $1.20 of $5.00. Left today: 20 paid, 38 on the free key.");
-  assert.equal(moneyLine({ ...i, paid: { ...i.paid, spent_usd: 4.51, stopped: true } }), "Audits this month: $4.51 of $5.00. The paid ones are stopped until next month. Left today: 38 on the free key.");
-  assert.equal(moneyLine({ ...i, paid: { ready: false, spent_usd: 0, cap_usd: 5 } }), "Audits left today: 38 on the free key. No paid key yet, so drone work waits.");
+  const i = { gemini_configured: true, left_today: { free: 38, paid: 20 }, paid: { ready: true, spent_usd: 1.2, cap_usd: 8, stopped: false } };
+  assert.equal(moneyLine(i), "Audits this month: $1.20 of $8.00. Left today: 20 paid, 38 on the free key.");
+  assert.equal(moneyLine({ ...i, paid: { ...i.paid, spent_usd: 7.51, stopped: true } }), "Audits this month: $7.51 of $8.00. The paid ones are stopped until next month. Left today: 38 on the free key.");
+  assert.equal(moneyLine({ ...i, paid: { ready: false, spent_usd: 0, cap_usd: 8 } }), "Audits left today: 38 on the free key. No paid key yet, so drone work waits.");
   assert.deepEqual([0.033, 0.37, 1.5].map(dollars), ["3.3 cents", "37 cents", "$1.50"]);
 });
 test("offers a second opinion, and Grok only on everyday entries", () => {

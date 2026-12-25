@@ -1,5 +1,7 @@
 # Settings of the M.E.R.L.I.N. router. Every model name, program and address lives here; the executors hold none.
 # No keys: those stay in .env. The hub in Docker reads this file too (read-only). After a change: merlin restart, and docker compose restart backend.
+# This file is public. The spending cap, the usage limits and the game folders here are low examples; your own go in local/settings/merlin.toml, which Git
+# ignores: the same names, only the ones you change. The router reads it and tells the hub. While that file is missing or broken, the low ones count.
 
 [mode]
 default = "HUMAN_ROUND"                                   # the CLIs of your subscriptions run in a round you started, for a second opinion you press, and agy for everyday audits
@@ -29,23 +31,23 @@ backoff_429_sec = [60, 300, 900]
 circuit_breaker_429_threshold = 2
 circuit_breaker_cooldown_sec = 900
 
-# Providers don't publish their plans' limits in tokens. These are careful guesses: raise or lower them after you compare with each provider's own usage page.
+# Providers don't publish their plans' limits in tokens, so these are guesses. The ones here are examples, low on purpose. Your own go in local/settings/merlin.toml, after you compare with each provider's usage page.
 [windows.claude_cli]
-"5HR" = { tokens = 400_000, requests = 40 }
-DAILY = { tokens = 1_200_000, requests = 100 }
-WEEKLY = { tokens = 5_000_000, requests = 400 }
+"5HR" = { tokens = 100_000, requests = 10 }
+DAILY = { tokens = 200_000, requests = 20 }
+WEEKLY = { tokens = 1_000_000, requests = 100 }
 [windows.codex_cli]
-"5HR" = { tokens = 400_000, requests = 40 }
-DAILY = { tokens = 1_200_000, requests = 100 }
-WEEKLY = { tokens = 5_000_000, requests = 400 }
+"5HR" = { tokens = 100_000, requests = 10 }
+DAILY = { tokens = 200_000, requests = 20 }
+WEEKLY = { tokens = 1_000_000, requests = 100 }
 [windows.gemini_cli]
-"5HR" = { tokens = 400_000, requests = 40 }
-DAILY = { tokens = 1_000_000, requests = 100 }
-WEEKLY = { tokens = 4_000_000, requests = 400 }
+"5HR" = { tokens = 100_000, requests = 10 }
+DAILY = { tokens = 200_000, requests = 20 }
+WEEKLY = { tokens = 1_000_000, requests = 100 }
 [windows.grok_cli]
-"5HR" = { tokens = 200_000, requests = 20 }
-DAILY = { tokens = 600_000, requests = 50 }
-WEEKLY = { tokens = 2_000_000, requests = 200 }
+"5HR" = { tokens = 100_000, requests = 10 }
+DAILY = { tokens = 200_000, requests = 20 }
+WEEKLY = { tokens = 1_000_000, requests = 100 }
 
 [quick]                                                   # spoken general questions: Google's fast models on the free key, read out while they are still being written
 url = "https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent?alt=sse"
@@ -53,20 +55,20 @@ models = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]  # audits use neithe
 thinking = "minimal"
 second_after_sec = 1.0                                    # no word by then: the second model is asked as well, and whoever begins first is heard
 first_word_sec = 5                                        # no word at all by then: Gemini's plan is asked
-per_day = 100                                             # requests to each model. My own guess: Google shows the real limit only in AI Studio
+per_day = 20                                              # requests to each model. An example, low on purpose: Google shows the real limit only in AI Studio
 
 [free_key]                                                # the free Gemini key as a whole: spoken questions, the second model beside them, "think harder" and the audits
-per_day = 240                                             # requests a day, of all its models together. My own careful guess, like the numbers per model
-kept_for_spoken = 100                                     # once only so many are left, audits wait for the next day and the rest is for your spoken questions
+per_day = 40                                              # requests a day, of all its models together. An example, low on purpose
+kept_for_spoken = 20                                      # once only so many are left, audits wait for the next day and the rest is for your spoken questions
 
 [tests]                                                   # tools/twenty_questions.py and tools/try_cli.py
 answers = "local/test-answers.json"                       # what was answered once is played again, at the same speed
 most_pct = 50                                             # and tests never use more than this of a plan's 5 hours or of the free key's day: the rest is the owner's
 
 [api_cap]                                                 # months are Google's: US Pacific time
-monthly_hard_cap_usd = 5.00                               # never passed, not even by the dearest answer
-kill_switch_pct = 90                                      # no new paid request from here on: $4.50
-ask_above_usd = 0.25                                      # an audit that could cost more than this waits for your OK
+monthly_hard_cap_usd = 1.00                               # never passed, not even by the dearest answer. An example, low on purpose, like the next two
+kill_switch_pct = 50                                      # no new paid request from here on, in percent of the cap
+ask_above_usd = 0.10                                      # an audit that could cost more than this waits for your OK
 # Where an audit goes when the paid key is out. Only for audits that aren't engineering: those are put off, never sent elsewhere.
 # The free Gemini key is not in this list on purpose: the paid and the free key never stand in for each other.
 fallback_audit_order = ["local_qwen9b"]                   # "local_r1_8b" can be added for pure maths
@@ -79,7 +81,7 @@ free_key_env = "GEMINI_API_KEY"                           # only to make sure th
 model = "gemini-helium"
 best_model = "gemini-4-neon"                              # only when you press "Audit with Neon"
 max_output_tokens = 24_000
-daily_requests = 20
+daily_requests = 5                                        # an example, low on purpose
 timeout_sec = 300
 
 [prices]                                                  # dollars per million tokens, in and out; thinking counts as out. A model without a price can't be used.
@@ -122,8 +124,8 @@ ollama = "http://127.0.0.1:11434"
 [gpu_lease]                                               # one model on the card at a time, and none beside a solver or a game
 resume_after_sec = 120                                    # work goes on this long after the game or solver has closed
 check_every_sec = 5
-game_folders = ["\\steamapps\\common\\", "\\Epic Games\\", "\\Riot Games\\", "\\XboxGames\\", "\\GOG Galaxy\\Games\\", "\\Ubisoft Game Launcher\\games\\", "\\EA Games\\", "\\Battle.net\\Games\\", "\\Oculus\\Software\\"]
-games = []                                                # more programs that count as a game, for example "blender.exe"
+game_folders = ["games\\", "\\common\\"]                  # what the path of a game holds. Wide on purpose: rather too much counts as a game than too little. Your own folders go in local/settings/merlin.toml
+games = []                                                # more programs that count as a game, for example "blender.exe"; also there
 not_games = ["msedge.exe", "chrome.exe", "firefox.exe", "brave.exe", "explorer.exe", "code.exe", "vlc.exe", "powerpnt.exe", "wallpaper32.exe", "wallpaper64.exe", "steamwebhelper.exe"]
 
 [npu]                                                     # an optional model server on the NPU, for example FastFlowLM. Not built yet; empty means none.

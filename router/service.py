@@ -29,11 +29,15 @@ class Service:
             "/spend/keep": lambda b: {"micros": self.ledger.keep(int(b["row"]))}, "/spend/release": lambda b: {"micros": self.ledger.release(int(b["row"]))},
             "/calls/take": lambda b: {"ok": self.counts.take(str(b["day"]), str(b["model"]), b.get("cap"), int(b.get("at_least") or 0), b.get("spoken") is True)},
             "/calls/failed": lambda b: self.counts.failed(str(b["day"]), str(b["model"])) or {"ok": True}, "/calls/on": lambda b: self.counts.on(str(b["day"])),
-            "/usage": self.usage, "/gpu": lambda b: self.lease.state(), "/gpu/switch": self.switch, "/gpu/gemma": lambda b: {"why": self.lease.for_gemma()},
+            "/limits": self.limits, "/usage": self.usage, "/gpu": lambda b: self.lease.state(), "/gpu/switch": self.switch, "/gpu/gemma": lambda b: {"why": self.lease.for_gemma()},
         }
 
     def health(self, _: Dict[str, Any]) -> Dict[str, Any]:
         return {"ok": True, "paid": not config.paid_key(self.cfg)[1], "paid_problem": config.paid_key(self.cfg)[1], "approved_for": self.cfg["local_gpu"]["approved_for"]}
+
+    def limits(self, _: Dict[str, Any]) -> Dict[str, Any]:
+        """The owner's limits for the paid key, in millionths of a dollar. The hub runs in a container and can't read them itself."""
+        return {"cap": self.ledger.cap, "stop": self.ledger.stop, "ask": self.ledger.ask}
 
     def usage(self, _: Dict[str, Any]) -> Dict[str, Any]:
         """What today has used, for the characters' cards. Google's day begins at midnight US Pacific time, Grok's here at midnight on this computer."""

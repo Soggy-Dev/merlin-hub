@@ -174,9 +174,9 @@ class OneLedger(Base):
         self.assertEqual(self.new.summary()["requests"], 3)
 
     def test_away_or_full_means_no(self):
-        self.old.keep(self.old.reserve("x", "gemini-helium", 4_400_000))
+        self.old.keep(self.old.reserve("x", "gemini-helium", 2_900_000))
         with self.assertRaises(spend.Stopped):
-            self.new.reserve("y", "gemini-helium", 700_000)
+            self.new.reserve("y", "gemini-helium", 1_200_000)
         self.router.away = True
         for what in (self.new.spent, lambda: self.new.reserve("y", "gemini-helium", 1)):
             with self.assertRaises(spend.Stopped):

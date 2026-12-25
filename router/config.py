@@ -1,14 +1,16 @@
-"""Reads config/merlin.toml, and keys from .env only at the moment they are used. Refuses to start with settings that would break a rule."""
+"""Reads config/merlin.toml with the owner's own limits over it (settings.py), and keys from .env only at the moment they are used. Refuses to start with settings that would break a rule."""
 import importlib.util
 import os
 import re
 import shutil
-import tomllib
 from pathlib import Path
 from typing import Any, Dict
 
+from . import settings
+
 ROOT = Path(__file__).resolve().parent.parent
 FILE = ROOT / "config" / "merlin.toml"
+OWN = ROOT / "local" / "settings" / "merlin.toml"  # the owner's own limits, never in Git
 SHELLS = {".cmd", ".bat", ".ps1", ".sh", ".vbs", ".js"}
 
 
@@ -16,9 +18,8 @@ class Wrong(Exception):
     """A setting that can't be used, said so that the owner can put it right."""
 
 
-def load(file: Path | None = None) -> Dict[str, Any]:
-    file = Path(file or os.getenv("MERLIN_CONFIG") or FILE)
-    cfg = tomllib.loads(file.read_text(encoding="utf-8"))
+def load(file: Path | None = None, own: Path | None = None) -> Dict[str, Any]:
+    cfg = settings.read(file or os.getenv("MERLIN_CONFIG") or FILE, own or os.getenv("MERLIN_OWN_CONFIG") or OWN)
     check(cfg)
     return cfg
 

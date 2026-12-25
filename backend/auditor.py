@@ -578,7 +578,7 @@ async def process_submission(
     seen = images[:4] if notes else []  # a picture nobody could describe might show anything, so it stays here
     if paid and resp is None:
         worst = spend.most(chain[0].name, checks.AUDIT_SYSTEM + payload, len(seen), LONGEST_ANSWER)
-        if worst > spend.ASK and worst > approved:
+        if worst > spend.limits()["ask"] and worst > approved:
             return await put_off(f"This audit could cost up to {spend.usd(worst)}, so it waits for your OK", ask=worst)
     label = "MERLIN_LOCAL" if chain[0].local else "MERLIN_GEMINI"
     if resp is None:
@@ -596,7 +596,7 @@ async def process_submission(
         return await put_off(f"the audit call failed ({type(exc).__name__})", tries=tries)
     finally:
         if not was_stopped and _stopped():
-            await _emit(event_cb, sub_id, "MERLIN_GEMINI", domain, "SPEND_STOPPED", f"The paid audits have reached {spend.usd(spend.STOP)} this month, so I've stopped them until next month.")
+            await _emit(event_cb, sub_id, "MERLIN_GEMINI", domain, "SPEND_STOPPED", f"The paid audits have reached {spend.usd(spend.limits()['stop'])} this month, so I've stopped them until next month.")
 
     try:
         said = _extract_json(resp.choices[0].message.content or "")

@@ -2,6 +2,9 @@
 from unittest import mock
 
 import merlin_router
+import spend
+
+CAP, STOP, ASK = 4_000_000, 3_000_000, 300_000  # made up for the tests, in millionths of a dollar
 
 
 class FakeRouter:
@@ -9,6 +12,7 @@ class FakeRouter:
         self.plans = {}  # what the owner's plans answer: a text, or nothing while nobody is signed in
         self.found = {}  # what Grok finds
         self.left = 50  # what audits may still take of the free key today
+        self.limits = {"cap": CAP, "stop": STOP, "ask": ASK}
         self.asked, self.kinds, self.card, self.away, self.spent, self.rows = [], [], "", False, 0, {}
 
     def ask(self, path, body=None, seconds=6):
@@ -16,6 +20,8 @@ class FakeRouter:
         self.asked.append((path, body))
         if self.away:
             raise merlin_router.Away(merlin_router.AWAY)
+        if path == "/limits":
+            return dict(self.limits)
         if path == "/usage":
             return {"free_key": {"left_for_audits": self.left}}
         if path == "/dlp":
@@ -31,7 +37,7 @@ class FakeRouter:
         if path == "/gpu/gemma":
             return {"why": self.card}
         if path == "/spend/reserve":
-            if self.spent + body["before"] + body["worst"] > 5_000_000:
+            if self.spent + body["before"] + body["worst"] > CAP:
                 raise merlin_router.No("only little of this month is left")
             self.rows[len(self.rows) + 1] = body["worst"]
             self.spent += body["worst"]
@@ -44,7 +50,7 @@ class FakeRouter:
             return {"micros": now}
         if path == "/spend":
             spent = self.spent + body["before"]
-            return {"month": __import__("spend").month(), "since": "", "spent_micros": spent, "spent_usd": spent / 1e6, "cap_usd": 5.0, "stop_usd": 4.5, "stopped": spent >= 4_500_000, "requests": len(self.rows)}
+            return {"month": spend.month(), "since": "", "spent_micros": spent, "spent_usd": spent / 1e6, "cap_usd": CAP / 1e6, "stop_usd": STOP / 1e6, "stopped": spent >= STOP, "requests": len(self.rows)}
         raise AssertionError(path)
 
     def told(self):
@@ -56,8 +62,8 @@ class FakeRouter:
 
 def use(case) -> FakeRouter:
     fake = FakeRouter()
-    for name, new in (("ask", fake.ask), ("V2", True)):
-        p = mock.patch.object(merlin_router, name, new)
+    for what, name, new in ((merlin_router, "ask", fake.ask), (merlin_router, "V2", True), (spend, "_told", {})):
+        p = mock.patch.object(what, name, new)
         p.start()
         case.addCleanup(p.stop)
     p = mock.patch.dict(merlin_router.SETTINGS, {"executors": {}})  # no plans, unless a test is about them

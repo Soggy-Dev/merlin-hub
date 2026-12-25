@@ -11,7 +11,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from router import config, db, dlp_gate, fsm, gpu  # noqa: E402
 from router.executors.local_gpu import Local  # noqa: E402
 
-REAL = config.load()
+REAL = config.load(own=Path("no-such-file.toml"))  # the public settings: no test depends on the owner's own limits, or shows them
+LIMITS = {"tokens": 300_000, "requests": 30}  # made up, like the money below
 
 
 class Clock:
@@ -74,6 +75,10 @@ def cfg(tmp_path, monkeypatch):
     c["tests"]["answers"] = str(tmp_path / "answers.json")
     c["dlp"]["private_rules"] = str(tmp_path / "none.toml")
     c["metered_api"]["enabled"] = True
+    c["api_cap"].update(monthly_hard_cap_usd=4.0, kill_switch_pct=75, ask_above_usd=0.3)
+    c["windows"] = {name: {"5HR": dict(LIMITS), "DAILY": {k: 3 * v for k, v in LIMITS.items()}, "WEEKLY": {k: 9 * v for k, v in LIMITS.items()}} for name in c["windows"]}
+    c["quick"]["per_day"], c["metered_api"]["daily_requests"] = 60, 30
+    c["free_key"].update(per_day=150, kept_for_spoken=70)
     c["local_gpu"]["approved_for"] = ["audit"]
     for e in c["executors"].values():
         e["program"] = sys.executable  # a real program, so that finding it works; it is never started

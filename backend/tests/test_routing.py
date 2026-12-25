@@ -248,22 +248,22 @@ class Money(Base):
         row = spend.spending.reserve("x", "gemini-helium", micros)
         spend.spending.keep(row)
 
-    def test_it_stops_at_four_fifty_and_says_so(self):
-        self.fill(4_480_000)
+    def test_it_stops_at_the_kill_switch_and_says_so(self):
+        self.fill(2_980_000)
         self.paid.script = [GOOD_REPLY]
         self.audit(self.add(**DRONE))
-        self.assertEqual((self.spent(), [e["stage"] for e in self.events if e["stage"] == "SPEND_STOPPED"]), (4_513_000, ["SPEND_STOPPED"]))
+        self.assertEqual((self.spent(), [e["stage"] for e in self.events if e["stage"] == "SPEND_STOPPED"]), (3_013_000, ["SPEND_STOPPED"]))
         rec = self.audit(self.add("e2", **DRONE))
         self.assertEqual((len(self.paid.calls), rec["audit_status"], self.free.calls), (1, "AUDIT_DEFERRED", []))
         self.assertIn("I've stopped them", rec["executive_summary"])
 
-    def test_five_dollars_are_never_passed(self):
-        self.fill(4_400_000)
+    def test_the_cap_is_never_passed(self):
+        self.fill(2_900_000)
         spend.spending.reserve("y", "gemini-helium", 90_000)
         with self.assertRaises(spend.Stopped):
-            spend.spending.reserve("z", "gemini-helium", 511_000)
-        self.fill(510_000)
-        self.assertEqual(self.spent(), spend.CAP)
+            spend.spending.reserve("z", "gemini-helium", 1_011_000)
+        self.fill(1_010_000)
+        self.assertEqual(self.spent(), fake_router.CAP)
 
     def test_an_estimate_counts_once_and_is_shown_as_one(self):
         """What was spent before anything was counted. It isn't a request, and the line that is kept for the old routing doesn't count it again."""
@@ -278,8 +278,20 @@ class Money(Base):
             self.assertEqual((s["spent_usd"], s["estimated_usd"]), (0.1, 0.08))
         self.assertEqual(self.router.asked[-1][1]["estimated"], 80_000)
 
+    def test_the_owners_limits_come_from_the_router_and_without_it_they_are_low(self):
+        low = {"cap": spend.CAP, "stop": spend.STOP, "ask": spend.ASK}
+        self.assertTrue(all(low[k] < v for k, v in self.router.limits.items()))
+        self.router.away = True
+        self.assertEqual(spend.limits(), low)
+        with self.assertRaises(spend.Stopped):
+            spend.spending.reserve("x", "gemini-helium", low["cap"] + 1)
+        self.router.away = False
+        self.assertEqual(spend.limits(), self.router.limits)
+        self.router.away = True  # what it said last still counts
+        self.assertEqual(spend.limits(), {"cap": fake_router.CAP, "stop": fake_router.STOP, "ask": fake_router.ASK})
+
     def test_a_new_month_starts_at_nothing(self):
-        self.fill(4_600_000)
+        self.fill(3_600_000)
         with mock.patch.object(spend, "month", return_value="2099-01"):
             self.assertEqual(self.spent(), 0)
         self.assertEqual(spend.month(datetime(2027, 1, 1, 7, tzinfo=timezone.utc)), "2026-12")  # still December in California
@@ -289,11 +301,11 @@ class Money(Base):
             rec = self.audit(self.add(**DRONE))
         self.assertEqual((self.paid.calls, rec["audit_status"]), ([], "AUDIT_DEFERRED"))
 
-    def test_over_25_cents_it_asks_first(self):
+    def test_above_the_limit_it_asks_first(self):
         item = self.add(**DRONE)
         rec = self.audit(item, best=True)
         self.assertEqual((self.paid.calls, self.spent()), ([], 0))
-        self.assertGreater(rec["audit_ask_usd"], 0.25)
+        self.assertGreater(rec["audit_ask_usd"], fake_router.ASK / 1e6)
         self.assertTrue(rec["audit_ask_neon"])
         self.paid.script = [GOOD_REPLY]
         rec = self.audit(item, best=True, approved=round(rec["audit_ask_usd"] * 1e6))
@@ -301,7 +313,7 @@ class Money(Base):
         self.assertEqual(rec["audit_cost_usd"], 0.066)
 
     def test_an_ordinary_audit_on_helium_doesnt_ask(self):
-        self.assertLess(spend.most("gemini-helium", "word 123 " * 2500, 4, auditor.LONGEST_ANSWER), spend.ASK)
+        self.assertLess(spend.most("gemini-helium", "word 123 " * 2500, 4, auditor.LONGEST_ANSWER), fake_router.ASK)
 
     def test_a_model_without_a_known_price_is_never_used(self):
         with self.assertRaises(spend.Stopped):
@@ -342,8 +354,8 @@ class ByItself(Base):
 
     def test_one_that_needs_an_ok_waits_for_the_owner(self):
         self.add(auto_state="waiting", **DRONE)
-        with mock.patch.object(spend, "ASK", 1000):
-            self.assertEqual(self.once(), 1)
+        self.router.limits["ask"] = 1000
+        self.assertEqual(self.once(), 1)
         self.assertEqual((self.state(), self.paid.calls), ("done", []))
         self.assertGreater(db.get_submission("e1")["audit_ask_usd"], 0)
 
@@ -565,8 +577,8 @@ class Button(Base):
     def test_status_shows_money_and_what_is_left_and_no_key(self):
         spend.spending.keep(spend.spending.reserve("x", "gemini-helium", 1_200_000))
         s = run(main.api_audit_status())
-        self.assertEqual((s["paid"]["spent_usd"], s["paid"]["cap_usd"], s["paid"]["stopped"], s["left_today"]), (1.2, 5.0, False, {"free": 40, "paid": 20}))
-        spend.spending.keep(spend.spending.reserve("x", "gemini-helium", 3_400_000))
+        self.assertEqual((s["paid"]["spent_usd"], s["paid"]["cap_usd"], s["paid"]["stopped"], s["left_today"]), (1.2, 4.0, False, {"free": 40, "paid": 14}))  # 14 of the dearest still fit under the made-up cap
+        spend.spending.keep(spend.spending.reserve("x", "gemini-helium", 2_400_000))
         s = run(main.api_audit_status())
         self.assertEqual((s["paid"]["stopped"], s["left_today"]["paid"], self.press.__self__.add(**DRONE)["audit_route"]), (True, 0, "drone"))
         self.assertEqual(self.press()[0], 409)

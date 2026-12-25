@@ -47,20 +47,9 @@ def test_no_model_name_path_or_address_in_an_executor():
         assert not re.search(r"https?://|gemini-\d|gemini-helium|claude-(?:opus|sonnet)|gpt-|[Qq]wen_|C:/|shell=True", code), file.name
 
 
-def test_the_hub_and_the_router_mean_the_same_money():
-    """The old routing keeps its own numbers, so that it can be switched back on. They must not drift apart."""
-    cfg, old = config.load(), (ROOT / "backend" / "spend.py").read_text(encoding="utf-8")
-    number = lambda name: int(re.search(rf"^{name}\b[^=]*= ([\d_]+)", old, re.M)[1])  # noqa: E731
-    assert number("CAP") == round(cfg["api_cap"]["monthly_hard_cap_usd"] * 1e6) == 5_000_000
-    assert number("STOP") == number("CAP") * cfg["api_cap"]["kill_switch_pct"] // 100 == 4_500_000
-    assert number("ASK") == round(cfg["api_cap"]["ask_above_usd"] * 1e6)
-    for model, (a, b) in cfg["prices"].items():
-        assert re.search(rf'"{re.escape(model)}": \({a:.2f}, {b:.2f}\)', old), model
-
-
 # --- the ledger
 def test_the_cap_holds_when_many_ask_at_once(cfg):
-    """Ten requests of 90 cents at the same moment: five fit under $4.50, and the sum never passes $5."""
+    """Ten requests of 90 cents at the same moment: four fit before the stop at $3, and the sum never passes the $4 of these tests."""
     ledger, got, gate = spend.Ledger(cfg, db.Database(cfg["paths"]["database"])), [], threading.Barrier(10)
 
     def ask():
@@ -72,21 +61,21 @@ def test_the_cap_holds_when_many_ask_at_once(cfg):
     ts = [threading.Thread(target=ask) for _ in range(10)]
     [t.start() for t in ts]
     [t.join() for t in ts]
-    assert len(got) == 5 and ledger.spent() == 4_500_000 and ledger.stopped()
+    assert len(got) == 4 and ledger.spent() == 3_600_000 and ledger.stopped()
 
 
-def test_stops_at_4_50_and_never_passes_5(cfg):
+def test_stops_at_the_kill_switch_and_never_passes_the_cap(cfg):
     ledger = spend.Ledger(cfg, db.Database(cfg["paths"]["database"]))
-    ledger.before(4_499_999)
+    ledger.before(2_999_999)
     with pytest.raises(spend.Stopped, match="left"):
-        ledger.reserve("x", "gemini-helium", 500_002)
+        ledger.reserve("x", "gemini-helium", 1_000_002)
     row = ledger.reserve("x", "gemini-helium", 1)
-    assert ledger.spent() == 4_500_000
+    assert ledger.spent() == 3_000_000
     with pytest.raises(spend.Stopped, match="stopped"):
         ledger.reserve("x", "gemini-helium", 1)
     ledger.release(row)
-    ledger.before(4_600_000)  # the hub's older table is replaced, not added again
-    assert ledger.spent() == 4_600_000
+    ledger.before(3_100_000)  # the hub's older table is replaced, not added again
+    assert ledger.spent() == 3_100_000
 
 
 def test_what_an_answer_costs(cfg):
@@ -105,7 +94,7 @@ def test_what_an_answer_costs(cfg):
 def test_a_new_month_starts_at_googles_midnight(cfg):
     at = [datetime(2027, 1, 1, 7, 59, tzinfo=timezone.utc)]
     ledger = spend.Ledger(cfg, db.Database(cfg["paths"]["database"]), lambda: at[0])
-    ledger.reserve("x", "gemini-helium", 4_600_000)
+    ledger.reserve("x", "gemini-helium", 3_600_000)
     assert ledger.month() == "2026-12" and ledger.stopped()
     at[0] += timedelta(minutes=2)
     assert ledger.month() == "2027-01" and not ledger.stopped()
