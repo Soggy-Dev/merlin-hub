@@ -47,6 +47,18 @@ WEEKLY = { tokens = 4_000_000, requests = 400 }
 DAILY = { tokens = 600_000, requests = 50 }
 WEEKLY = { tokens = 2_000_000, requests = 200 }
 
+[quick]                                                   # spoken general questions: Google's fast models on the free key, read out while they are still being written
+url = "https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent?alt=sse"
+models = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]  # audits use neither, so talking never uses up their requests
+thinking = "minimal"
+second_after_sec = 1.0                                    # no word by then: the second model is asked as well, and whoever begins first is heard
+first_word_sec = 5                                        # no word at all by then: Gemini's plan is asked
+per_day = 100                                             # requests to each model. My own guess: Google shows the real limit only in AI Studio
+
+[tests]                                                   # tools/twenty_questions.py and tools/try_cli.py
+answers = "local/test-answers.json"                       # what was answered once is played again, at the same speed
+most_pct = 50                                             # and tests never use more than this of a plan's 5 hours or of the free key's day: the rest is the owner's
+
 [api_cap]                                                 # months are Google's: US Pacific time
 monthly_hard_cap_usd = 5.00                               # never passed, not even by the dearest answer
 kill_switch_pct = 90                                      # no new paid request from here on: $4.50

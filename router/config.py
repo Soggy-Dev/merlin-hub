@@ -40,6 +40,10 @@ def check(cfg: Dict[str, Any]) -> None:
         raise Wrong("no executor may skip its permission questions")
     if any({"chat", "live"} & set(e["for"]) for name, e in cfg["executors"].items() if name not in ("gemini_cli", "grok_cli")):
         raise Wrong("a general question to Merlin goes to Gemini's plan or Grok's, never to Claude or ChatGPT")
+    if not cfg["quick"]["url"].startswith("https://generativelanguage.googleapis.com/") or not cfg["quick"]["models"]:
+        raise Wrong("quick: the free key is only ever sent to Google, and at least one model must be named")
+    if not 0 <= cfg["tests"]["most_pct"] <= 50:
+        raise Wrong("tests.most_pct must leave at least half to the owner")
     cap = cfg["api_cap"]
     if not 0 <= cap["monthly_hard_cap_usd"] <= 100 or not 0 < cap["kill_switch_pct"] <= 100:
         raise Wrong("api_cap: the cap must be 0 to 100 dollars and the kill switch 1 to 100 percent")

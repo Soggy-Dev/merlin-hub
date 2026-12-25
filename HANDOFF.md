@@ -3,27 +3,33 @@
 Updated 2026-12-24, night. This file is public, like the whole repo. On the owner's computer, read `local/HANDOFF-private.md` next: private notes, open security findings and the history. How everything works is in `README.md`.
 
 - **Branch**: `phase0`, pushed, not merged, no pull request. `main` is older. Merge only when the owner asks.
-- **State**: everything below runs on the owner's computer. The last code change is `c363b03`.
+- **State**: everything below runs on the owner's computer. The last code change is the one that made general answers faster (see below).
 
 ## Done
 - **Router** (`router/`, port 8790): checks everything before it leaves this computer, keeps count of each plan, and gives the graphics card to games first.
 - **Plans** (`router/ask.py`): Claude, Codex, Gemini (`agy`) and Grok through their official programs. Everyday audits go to Gemini's plan first, then the free key. Second opinions only when a button is pressed. Grok does live research and never gets own designs, code, money or keys.
 - **Voice**: the hall listens for a name while it is open, and he can be interrupted.
-- **General questions** (`c363b03`): `briefing/general.py` sorts them, `backend/world.py` holds the instructions, `Asker.general` in `router/ask.py` sends them.
-  - Own data first. Easy ones: Gemma on this computer. Exact facts: Gemini's plan, then the free key. Recent things: a live search by Gemini, then Grok. Never Claude, ChatGPT or the paid key.
-  - Only the question leaves, after the comparison with own designs and the DLP check.
-  - Last full run of `tools/twenty_questions.py`: 19 of 20 answered. The live one was refused because testing had used up the hub's 5-hour allowance.
+- **General questions**: `briefing/general.py` sorts them, `backend/world.py` holds the instructions, `router/quick.py` asks the free key, `Asker.spoken` and `Asker.general` in `router/ask.py` check and send.
+  - Own data first. Advice, jokes, chat, capitals and famous dates: Gemma on this computer; code checks her capitals and dates against `briefing/known.py`. All other facts: `gemini-3.5-flash-lite` on the free key, streamed, spoken from the first full sentence on. Backup and "go deeper": Gemini's plan. Recent things: a live search by Gemini, then Grok. Never Claude, ChatGPT or the paid key.
+  - Only the question leaves, and only after the comparison with own designs and the DLP check have both finished. They run side by side, and meanwhile the line to Google is opened with nothing sent on it.
+  - The hub's own way for general questions (`/api/general`, `MERLIN_GENERAL_PER_DAY`) is gone.
+  - Last full run of `tools/twenty_questions.py`, all new answers: 19 of 20 answered, the answer itself after 1.2 to 4.3 s, no wrong fact found. Before: up to 29.4 s. The live question was refused by the tests' own limit: Gemini's plan was above 80%, and one search by Grok can take more than half of its 5 hours. Asked by the owner it would go to Grok.
 
 ## Left
-1. **Live questions**: ask one ("Who won the last Formula One race?") once the allowance is free. The quick model was changed from `gemini-helium-low` to `gemini-helium-medium` after the last live answer in the hall, and Grok as the second choice has only been tested with made-up answers.
+1. **Live questions and "go deeper" on the plan**: ask one of each ("Who won the last Formula One race?") once the allowance is free. The hub now stops waiting for `agy` as soon as its answer is there, which should save up to 5 s; that is tested only with a stand-in program. The quick model was changed from `gemini-helium-low` to `gemini-helium-medium` after the last live answer in the hall, and Grok as the second choice has only been tested with made-up answers.
 2. **Codex** as a second opinion has never been tried for real: `.venv\Scripts\python tools\try_cli.py codex`. When: see the private notes.
 3. **The owner's own voice**: all timings come from a computer voice.
 4. **A real game**: the pause was only tested with a stand-in.
 5. **Phase 3** (Graphify's ignore files only) starts when the owner says "start Phase 3".
 
 ## Good to know
-- **Testing uses the allowance.** `[windows]` in `config/merlin.toml` is the hub's own cautious guess: 400,000 tokens in 5 hours for Gemini's plan, 200,000 for Grok's. A question that is looked up costs about 12,000 to 15,000. At 70% simple facts move to the free key and the rest is kept for live questions; at 85% nothing is sent until it is below 60%. The free key answers 10 general questions a day (`MERLIN_GENERAL_PER_DAY`).
-- **The first lookup after a restart is slow**: up to about 30 seconds, later ones mostly 7 to 14.
+- **Testing uses the allowance.** `[windows]` in `config/merlin.toml` is the hub's own cautious guess: 400,000 tokens in 5 hours for Gemini's plan, 200,000 for Grok's. A question that is looked up costs about 12,000 to 15,000. At 70% the rest is kept for live questions; at 85% nothing is sent until it is below 60%. The free key gets at most 100 requests a day to each of the two fast models, also a guess.
+- **Tests leave at least half to the owner** (`[tests]`): `tools/twenty_questions.py` and `tools/try_cli.py` stop at 50%, and answers are kept in `local/test-answers.json` and played again. Changing `[quick]` or the instructions makes them new. `briefing/tests/__init__.py` cuts the unit tests off from the running router; before that, one of them asked Google for real.
+- **Where the 29 seconds went**: `agy` started in 3 s, wrote for 17 to 19 s with all of it waited for, and closed down for 5 s after its answer was there.
+- **What a spoken answer costs now**: hearing 0.5 s, checks 0.3 s, Google mostly 0.6 to 1 s (now and then 2 to 4), voice about 1 s on the processor. "One moment, Sir" (1.2 s) is only said when there is no answer after 0.8 s.
+- **"Low" thinking is no better than "minimal"** for these short answers and twice as slow (10 questions each, 2 models).
+- **A word that is also in the owner's notes costs 1 to 2 s more**, because the notes are searched first ("neutral point").
+- **The first lookup after a restart is slow**: up to about 30 seconds, later ones mostly 7 to 14. The model on this computer takes about 15 s to load when the hall has been closed; until then facts go to the free key.
 - **Small models are sure of themselves when they are wrong.** That is why code (`general.level`) decides what is looked up, not the model.
 - **Gemini's program can't have its web search turned off.** Audits and second opinions are only told not to use it.
 - **Some questions never leave**: words about weapons or the military, or about the owner's kind of finances. Gemma answers, or he says it stays here.
@@ -45,9 +51,9 @@ The desktop icon starts everything. After a change, restart what changed:
 
 | Tests | Command | Last result |
 |---|---|---|
-| Router | `.venv\Scripts\python -m pytest -q tests` | 164 passed |
-| Hub | `bash local/dev/hubtests.sh v2`, then `v1` | 213 each, 27 skipped |
-| Briefing and voice | `bash local/dev/brief.sh` | 239 passed |
+| Router | `.venv\Scripts\python -m pytest -q tests` | 185 passed |
+| Hub | `bash local/dev/hubtests.sh v2`, then `v1` | 206 each, 26 skipped |
+| Briefing and voice | `bash local/dev/brief.sh` | 244 passed |
 | Hall | `cd frontend; npm test; npx tsc --noEmit` | 50 passed, no type errors |
 
 `local/dev/` is only on the owner's computer. Without it: `python -m unittest briefing.tests.test_talk` and the other files in `briefing/tests`, and `docker compose exec backend python -m unittest discover -s tests`.

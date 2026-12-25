@@ -285,7 +285,7 @@ class Private:
         if b.get("sample"):
             text = voices.SAMPLE[whose]
         if b.get("line") in ("thinking", "called"):  # one of his fixed lines, which is ready
-            return self.voice.say(manner.say(whose, b["line"]), who, speed, keep=True)
+            return self.voice.say(manner.say(whose, b["line"]), who, speed, keep=True, short=b["line"] == "thinking")
         if who not in voices.VOICES or not 0 < len(text) <= 2 * voices.LONGEST:
             raise Refusal("I can’t say that.")
         return self.voice.say(text, who, speed, keep=text in FIXED)
@@ -364,7 +364,7 @@ class Private:
             how = self.how()
             for whose in ("merlin", "banker"):
                 for text in FIXED_BY[whose]:
-                    self.voice.say(text, how["banker" if whose == "banker" else "voice"], how["banker_speed" if whose == "banker" else "speed"], keep=True, aloud=False)
+                    self.voice.say(text, how["banker" if whose == "banker" else "voice"], how["banker_speed" if whose == "banker" else "speed"], keep=True, aloud=False, short=text in manner.LINES["thinking"][whose])
         if self.talk is not None:
             threading.Thread(target=self.talk.wake, daemon=True).start()
         for part, go in ((self.ears, getattr(self.ears, "wake", None)), (self.voice, lines)):

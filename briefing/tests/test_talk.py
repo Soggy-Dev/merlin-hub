@@ -14,7 +14,7 @@ try:
 except ImportError:
     raise unittest.SkipTest("cryptography is not installed")
 
-from briefing import always, article, brain, ears, general, machine, manner, spoken, stocks, talk, voice, wording
+from briefing import always, article, brain, ears, general, known, machine, manner, spoken, stocks, talk, voice, wording
 from briefing.private import Refusal
 from briefing.tests import test_near, test_stocks
 
@@ -228,26 +228,46 @@ class World(Case):
     def setUp(self):
         super().setUp()
         self.out, self.reply = [], {"ok": True, "said": "It is a film from 2008. Demo Actor plays the lead.", "word": "", "links": [], "model": "gemini-helium-low", "private": False}
-        for what, new in (("look", lambda cfg, q, live, long, who: (self.out.append((q, live, long)), dict(self.reply))[1]), ("pages", lambda links: [{"title": u, "url": u, "from": "Demo", "at": None, "entry": ""} for u in links])):
+        self.plan, self.halfway, case = None, False, self  # `plan`: what the owner's plan says, if not the same. `halfway`: the first sentence comes before the rest is there
+
+        class Answer:
+            """Stands in for the free key. {ok: False} in `reply`: it can't answer."""
+            def __init__(self, q, long, who, test=False):
+                case.out.append((q, False, long))
+                r = case.reply
+                self.said = re.split(r"(?<=[.!?]) ", r["said"]) if r["said"] else []
+                self.whole = {"end": True, "ok": bool(self.said), "word": r["word"], "model": "gemini-quick", "private": r["private"]}
+                self.end = {} if case.halfway else self.whole
+
+            def first(self, seconds=0):
+                self.end = self.end or ({} if self.said else self.whole)
+                return self.said[0] if self.said else ""
+
+            def rest(self, seconds=0):
+                self.end = self.whole
+                return self.said[1:]
+
+        def look(q, live, long, who, test=False):
+            self.out.append((q, live, long, "plan"))
+            return dict(self.plan or self.reply)
+        for what, new in (("look", look), ("Answer", Answer), ("pages", lambda links: [{"title": u, "url": u, "from": "Demo", "at": None, "entry": ""} for u in links])):
             p = mock.patch.object(general, what, new)
             p.start()
             self.addCleanup(p.stop)
 
     def test_a_film_is_looked_up_and_who_plays_him_is_understood(self):
-        a = self.say("Merlin, explain Iron Man, the first movie.")
-        self.assertTrue(a["later"])
-        self.assertIn(a["said"], manner.LINES["thinking"]["merlin"])  # said at once
-        self.assertEqual(self.out, [])
-        b = self.t.ask({"later": a["later"]})
-        self.assertEqual((self.out, b["by"]), ([("explain Iron Man, the first movie.", False, False)], "gemini-helium-low"))
+        b = self.say("Merlin, explain Iron Man, the first movie.")
+        self.assertEqual((self.out, b["by"], b["later"]), ([("explain Iron Man, the first movie.", False, False)], "gemini-quick", ""))
         self.assertEqual(b["said"].count("Sir"), 1)
         self.assertTrue(any(b["said"].endswith(x) for x in manner.LINES["deeper"]["merlin"]))
         self.model.says = ["Who plays Iron Man in the first movie?"]
         self.whole("Who plays him?")
         self.assertEqual(self.out[-1], ("Who plays Iron Man in the first movie?", False, False))
         self.assertNotIn("alpha", str(self.model.asked))  # only the talk about the film went into that
-        self.whole("Go deeper")
-        self.assertEqual(self.out[-1], ("Who plays Iron Man in the first movie?", False, True))
+        a = self.say("Go deeper")
+        self.assertIn(a["said"], manner.LINES["thinking"]["merlin"])  # the plan takes longer, so he says so at once
+        self.t.ask({"later": a["later"]})
+        self.assertEqual(self.out[-1], ("Who plays Iron Man in the first movie?", False, True, "plan"))
         self.assertIn(self.whole("go deeper")["said"], manner.LINES["that_is_all"]["merlin"])
 
     def test_yes_and_no_to_his_offer(self):
@@ -270,16 +290,69 @@ class World(Case):
 
     def test_an_easy_one_stays_on_this_computer(self):
         self.model.says = ["Small bits of light scatter more. So the sky looks blue."]
-        a = self.say("Why is the sky blue?")
+        a = self.say("Tell me a riddle.")
         self.assertEqual((a["later"], self.out), ("", []))
         self.assertIn("scatter more, Sir.", a["said"])
+
+    def test_he_begins_with_the_first_sentence(self):
+        self.halfway = True
+        a = self.say("Explain Iron Man, the first movie.")
+        self.assertEqual(a["said"], "It is a film from 2008, Sir.")
+        self.assertTrue(a["later"] and a["goes_on"])
+        self.assertEqual(self.t.before(), [("Explain Iron Man, the first movie.", "It is a film from 2008.")])  # as far as he got, in case he is interrupted
+        b = self.t.ask({"later": a["later"]})
+        self.assertTrue(b["said"].startswith("Demo Actor plays the lead.") and b["goes_on"] and not b["later"])
+        self.assertNotIn("Sir", b["said"])
+        self.assertTrue(any(b["said"].endswith(x) for x in manner.LINES["deeper"]["merlin"]))
+        self.assertEqual(self.t.before(), [("Explain Iron Man, the first movie.", "It is a film from 2008. Demo Actor plays the lead.")])
+        self.assertTrue(self.t.turns[-1]["said"].startswith("It is a film from 2008, Sir. Demo Actor"))
+        self.assertEqual(len(self.out), 1)
+
+    def test_the_plan_comes_second_and_for_going_deeper_first(self):
+        self.reply.update(said="", ok=False)
+        self.plan = {"ok": True, "said": "The plan knows it.", "word": "", "links": [], "model": "gemini-helium-medium", "private": False}
+        self.assertIn("The plan knows it", self.whole("Explain Iron Man, the first movie.")["said"])
+        self.assertEqual([x[3:] for x in self.out], [(), ("plan",)])
+        self.out.clear()
+        self.plan, self.reply = {**self.plan, "ok": False, "said": ""}, {**self.reply, "said": "A long story."}
+        self.assertIn("A long story", self.whole("go deeper")["said"])
+        self.assertEqual(self.out, [("Explain Iron Man, the first movie.", False, True, "plan"), ("Explain Iron Man, the first movie.", False, True)])
+
+    def test_what_turns_out_to_be_recent_is_searched(self):
+        self.reply.update(said="", word="SEARCH")
+        self.plan = {"ok": True, "said": "Demo Person is.", "word": "", "links": [], "model": "gemini-helium-medium", "private": False}
+        self.assertIn("Demo Person", self.whole("Who runs Demo Town?")["said"])
+        self.assertEqual(self.out[-1][1], True)
+
+    def test_a_well_known_fact_stays_here_when_it_is_right(self):
+        for q, said in (("What is the capital of Australia?", "Canberra is the capital of Australia."), ("When did the Berlin Wall Fall?", "The Berlin Wall fell on November 9, 1989."), ("When did World War Two end?", "World War Two ended in 1945.")):
+            self.model.says = [said]
+            self.assertIn(said[:-1], self.say(q)["said"])
+            self.assertEqual(self.out, [], q)
+        for q, said in (("What is the capital of Australia?", "Sydney is the capital of Australia."), ("What is the capital of Tunisia?", "The capital of Tunisia is Sfax."), ("What is the capital of Australia?", "It is not Sydney but Canberra."), ("When did the Berlin Wall fall?", "The Berlin Wall fell on October 9, 1989."),
+                        ("When did the Berlin Wall fall?", "The Berlin Wall fell on November 9, 1989, after 28 years."), ("When did the Titanic sink?", "It sank in 1913."), ("When did the Titanic sink?", "LOOKUP")):
+            self.t.forget()
+            self.out.clear()
+            self.model.says = [said]
+            self.assertIn("2008", self.whole(q)["said"], said)
+            self.assertEqual(len(self.out), 1, said)
+        self.assertEqual(known.fact("When was the Berlin Wall built?"), None)
+        self.assertEqual(known.fact("When was the battle of Mohacs?"), None)
+        self.assertEqual(known.fact("what's the capital of the philippines"), known.Fact("manila"))
+        self.assertEqual(known.fact("What is the capital of my company?"), None)
+        self.assertEqual(known.fact("In what year did World War One start?").year, 1914)
+
+    def test_asleep_he_doesnt_wake_the_model_for_a_fact(self):
+        with mock.patch.object(general, "warm", return_value=False):
+            self.assertIn("2008", self.say("What is the capital of Australia?")["said"])
+        self.assertEqual(self.model.asked, [])
 
     def test_a_small_model_that_is_unsure_or_brings_up_a_number_is_not_believed(self):
         for doubt in ("LOOKUP", "I am not sure. LOOKUP", "It takes 4,500 newtons to do that."):
             self.t.forget()
             self.out.clear()
             self.model.says = [doubt]
-            self.assertIn("2008", self.whole("How does a jet engine work?")["said"])
+            self.assertIn("2008", self.whole("Tell me a riddle.")["said"])
             self.assertEqual(len(self.out), 1, doubt)
 
     def test_a_riddle_keeps_its_question_mark(self):
@@ -289,7 +362,7 @@ class World(Case):
     def test_what_it_is(self):
         for text, want in {"Explain Iron Man, the first movie.": "facts", "Who plays Tony Stark?": "facts", "When did the Berlin Wall fall?": "facts", "How tall is a giraffe?": "facts", "Who won the battle of Hastings?": "facts", "what is the capital of peru": "facts", "What is the neutral point of an aircraft?": "facts", "What's a good name for a cat?": "easy",
                            "Who won the game last night?": "live", "What is the latest iPhone?": "live", "Who is the president of France?": "live", "What's going on in Paris?": "live", "What does a U8 motor cost today?": "live", "Any new movies out?": "live",
-                           "Why is the sky blue?": "easy", "How does a jet engine work?": "easy", "Tell me a joke.": "easy", "I can't sleep. Any advice?": "easy", "What should I cook tonight?": "easy", "How do I tie a tie?": "easy"}.items():
+                           "Why is the sky blue?": "facts", "How does a jet engine work?": "facts", "How do bills become laws?": "facts", "Should I take pills for my headache?": "facts", "I have a fever. Any advice?": "facts", "Should I sue my landlord?": "facts", "Should I invest in gold?": "facts", "How do I solder a battery?": "facts", "Tell me a joke.": "easy", "I can't sleep. Any advice?": "easy", "What should I cook tonight?": "easy", "How do I tie a tie?": "easy"}.items():
             self.assertEqual(general.level(text, text.lower()), want, text)
 
     def test_words_that_only_sound_like_the_owners_own(self):
@@ -337,19 +410,19 @@ class World(Case):
         self.assertIn(self.whole("Who invented the demo spoon?")["said"], manner.LINES["unsure"]["merlin"])
         self.reply.update(said="Dana Example did.", word="", links=["https://a.example/spoon"])
         a = self.whole("Yes, look it up")
-        self.assertEqual(self.out[-1], ("Who invented the demo spoon?", True, False))
+        self.assertEqual(self.out[-1][:3], ("Who invented the demo spoon?", True, False))
         self.assertEqual((a["sources"][0]["url"], a["sources"][0]["by"]), ("https://a.example/spoon", "Gemini"))
         self.reply.update(said="", word="UNSURE", links=[])
         self.assertIn(self.whole("What is the latest demo spoon?")["said"], manner.LINES["not_found"]["merlin"])
 
     def test_without_any_way_out_he_does_not_guess(self):
         self.reply.update(ok=False, said="", word="")
-        self.assertIn(self.whole("When did the Berlin Wall fall?")["said"], manner.LINES["cant_look"]["merlin"])
+        self.assertIn(self.whole("When did the Vasa sink?")["said"], manner.LINES["cant_look"]["merlin"])
         self.assertFalse([s for s, _ in self.model.asked if "LOOKUP" in s])  # the small model isn't asked for a date
 
     def test_one_moment_is_said_once(self):
         with mock.patch.object(general, "warm", return_value=False):
-            a = self.say("Why is the sky blue?")
+            a = self.say("What's the weather in Paris?")
             self.assertTrue(a["later"])
             b = self.t.ask({"later": a["later"]})
             self.assertEqual(b["later"], "")
@@ -370,15 +443,25 @@ class World(Case):
         self.assertEqual(self.out, [])
 
     def test_no_router_means_nothing_leaves(self):
-        """The free key is asked only after the router said that the question may go."""
+        """There is no way out but the router, which checks first, and only the question goes there."""
         mock.patch.stopall()
-        for router, hub in (((0, {}), False), ((200, {"ok": False, "private": True}), False), ((500, {}), False), ((200, {"ok": False, "private": False}), True)):
-            calls = []
-            with mock.patch.object(general, "_post", side_effect=lambda url, body, secret, seconds: (calls.append((url, body)), router if "/cli/" in url else (200, {"said": "x", "word": "", "model": "m"}))[1]):
-                got = general.look({"hub": "http://hub"}, "Why is the sky blue?", False, False, "merlin")
-            self.assertEqual((len(calls) == 2, got["ok"]), (hub, hub))
-            for _, body in calls:
-                self.assertLessEqual(set(body), {"question", "live", "long", "who"})
+        self.assertRaises(ValueError, general.router)  # so for every other test here
+        p = mock.patch.object(general, "router", return_value=("http://127.0.0.1:1", "made-up"))
+        p.start()
+        self.addCleanup(p.stop)
+        calls = []
+        with mock.patch.object(general, "_post", side_effect=lambda url, body, secret, seconds: (calls.append((url, body)), (0, {}))[1]):
+            self.assertFalse(general.look("Why is the sky blue?", False, False, "merlin")["ok"])
+        self.assertEqual((len(calls), calls[0][0].endswith("/cli/general"), set(calls[0][1])), (1, True, {"question", "live", "long", "who"}))
+        sent = []
+
+        def closed(request, timeout=0):
+            sent.append((request.full_url, json.loads(request.data)))
+            raise OSError("closed")
+        with mock.patch.object(general.urllib.request, "urlopen", closed):
+            a = general.Answer("Why is the sky blue?", False, "merlin")
+            self.assertEqual((a.first(5), a.end["ok"]), ("", False))
+        self.assertEqual((len(sent), sent[0][0].endswith("/quick"), set(sent[0][1])), (1, True, {"question", "long", "who"}))
 
 
 class Explaining(Case):

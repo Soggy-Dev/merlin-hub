@@ -7,7 +7,7 @@ from datetime import timedelta
 
 import pytest
 
-from router import ask, config, db, dlp_gate, own_design, service, throttle
+from router import ask, config, db, dlp_gate, own_design, quick, service, throttle
 
 SCAN = dlp_gate.Gate.scan
 DAY = "The shop sold 20 hoodies at 6 dollars, so sales were 120 dollars."
@@ -25,6 +25,11 @@ OWN = [{"id": "d1", "source_agent": "CLAUDE_CODE", "domain": "ENGINEERING", "aud
 CLAUDE = b'{"type":"system","model":"claude-x"}\n{"type":"result","result":"Looks right.","num_turns":1,"usage":{"input_tokens":5,"output_tokens":7}}\n'
 
 
+def nobody(*_):
+    raise AssertionError("the free key must not be asked here")
+    yield
+
+
 class Start:
     def __init__(self, out=AGY, code=0, err=b"", signed_in=True):
         self.calls, self.out, self.code, self.err, self.signed_in = [], out, code, err, signed_in
@@ -40,7 +45,7 @@ class Start:
 def make(cfg, quick_gate, bench):
     def one(**more):
         b, start = bench(), Start(**more)
-        return ask.Asker(cfg, b.db, dlp_gate.Gate(cfg), start, b.clock, b.clock.sleep, lambda: OWN), start, b
+        return ask.Asker(cfg, b.db, dlp_gate.Gate(cfg), start, b.clock, b.clock.sleep, lambda: OWN, quick.Free(cfg, b.db, b.clock, nobody, lambda *_: None)), start, b
     return one
 
 

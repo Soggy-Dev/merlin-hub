@@ -18,6 +18,7 @@ LONGEST = 700  # characters in one go; the hall asks sentence by sentence
 VOICES = {"george": ("George", {"bm_george": 1.0}, "en-gb"), "fable": ("Fable", {"bm_fable": 1.0}, "en-gb"), "blend": ("George and Fable", {"bm_george": 0.6, "bm_fable": 0.4}, "en-gb"),
           "lewis": ("Lewis", {"bm_lewis": 1.0}, "en-gb"), "daniel": ("Daniel", {"bm_daniel": 1.0}, "en-gb"), "michael": ("Michael, American", {"am_michael": 1.0}, "en-us")}
 FOR = {"merlin": ("blend", "george", "fable"), "banker": ("lewis", "daniel", "michael")}  # who may speak with which
+PAUSE = 0.12  # seconds left after "one moment": the answer may be waiting for it to end
 PACE = 1.0  # as the voice was recorded; stretched, it drags
 BREATH, COMMA = 0.32, 0.06  # seconds of silence after a sentence, or the next one treads on its heels, and after a part of one
 LEVEL = 0.085  # how loud speech is made, on average: one voice is recorded half as loud as another
@@ -116,10 +117,10 @@ class Voice:
         self.lately = [x for x in self.lately if time.time() - x[0] < 45]
         return [t for _, t in self.lately]
 
-    def say(self, text: str, voice: str = "blend", speed: float = 1.0, keep: bool = False, aloud: bool = True) -> bytes:
-        """A WAV of it. Neither the text nor the sound is saved. `keep`: one of his fixed lines, held in memory for the next time. `aloud`: False while it is only made ready."""
+    def say(self, text: str, voice: str = "blend", speed: float = 1.0, keep: bool = False, aloud: bool = True, short: bool = False) -> bytes:
+        """A WAV of it. Neither the text nor the sound is saved. `keep`: one of his fixed lines, held in memory for the next time. `aloud`: False while it is only made ready. `short`: without the silence at its end."""
         import numpy
-        text, key = spoken(text)[:LONGEST], (text, voice, speed)
+        text, key = spoken(text)[:LONGEST], (text, voice, speed, short)
         if aloud:
             self.own()
             self.lately.append((time.time(), text))
@@ -133,7 +134,9 @@ class Voice:
             self._used = time.time()
         loud = numpy.sqrt(numpy.mean(sound[numpy.abs(sound) > 0.01] ** 2)) if (numpy.abs(sound) > 0.01).any() else 1.0
         sound = sound * min(LEVEL / loud, 0.95 / max(1e-6, float(numpy.abs(sound).max())))
-        sound = numpy.concatenate([sound, numpy.zeros(int(rate * (BREATH if re.search(r"[.!?][\"”)]*$", text) else COMMA)), sound.dtype)])
+        if short and (numpy.abs(sound) > 0.01).any():
+            sound = sound[:numpy.flatnonzero(numpy.abs(sound) > 0.01)[-1] + 1]
+        sound = numpy.concatenate([sound, numpy.zeros(int(rate * (PAUSE if short else BREATH if re.search(r"[.!?][\"”)]*$", text) else COMMA)), sound.dtype)])
         out = io.BytesIO()
         with wave.open(out, "wb") as w:
             w.setnchannels(1), w.setsampwidth(2), w.setframerate(rate)

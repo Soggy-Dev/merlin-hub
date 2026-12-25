@@ -18,6 +18,8 @@ def main() -> None:
     name = f"{sys.argv[1] if len(sys.argv) > 1 else 'claude'}_cli"
     cfg = config.load()
     a = ask.Asker(cfg, db.Database(config.path(cfg["paths"]["database"])), dlp_gate.Gate(cfg))
+    if why := a.kept(name):
+        raise SystemExit(why)
     got = a.ask(name, SYSTEM, json.dumps(ENTRY, indent=1), "opinion", ref="made-up test")
     print(f"{ask.NAMES[name]}: {'answered' if got['ok'] else 'no answer'}\nmodel:   {got['model'] or '-'}\ntime:    {got['seconds']} s\n{'answer' if got['ok'] else 'reason'}:  {got['text'] or got['why']}")
     print(f"planted mistake (40 x 6 = 240) found: {'240' in got['text']}")

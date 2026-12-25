@@ -4,6 +4,7 @@ import os
 import re
 import subprocess
 import tempfile
+import threading
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -35,21 +36,73 @@ class Result:
 Spawn = Callable[..., "subprocess.CompletedProcess[bytes]"]
 
 
-def spawn(argv: List[str], stdin: bytes, timeout: float, cwd: str, extra: Optional[Dict[str, str]] = None) -> "subprocess.CompletedProcess[bytes]":
+LEAVE = 0.7  # seconds a program may take to end by itself after its last word
+
+
+def spawn(argv: List[str], stdin: bytes, timeout: float, cwd: str, extra: Optional[Dict[str, str]] = None, last: Optional[Callable[[bytes], bool]] = None) -> "subprocess.CompletedProcess[bytes]":
     """Starts a program with a list of arguments and without a shell. When it takes too long, it and everything it started are ended.
-    It gets no keys: with an API key in its environment a CLI would bill that instead of using the plan."""
+    It gets no keys: with an API key in its environment a CLI would bill that instead of using the plan. `last`: knows the line that ends the answer. After it a program that lingers is ended too:
+    agy waited five seconds for its own statistics once the answer was there."""
     env = {k: v for k, v in os.environ.items() if not re.search(r"KEY|SECRET|TOKEN|PASSWORD|^CLAUDE_CODE|^CLAUDECODE$|_BASE_URL$", k, re.I)}
     env.update(extra or {})
     p = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=cwd, env=env, shell=False, creationflags=QUIET)
-    try:
-        out, err = p.communicate(stdin, timeout=timeout)
-    except BaseException:
+
+    def end() -> None:
         if os.name == "nt":
             subprocess.run([os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "taskkill.exe"), "/PID", str(p.pid), "/T", "/F"], capture_output=True, creationflags=QUIET)
         p.kill()
+
+    if last:
+        return _until(p, argv, stdin, timeout, last, end)
+    try:
+        out, err = p.communicate(stdin, timeout=timeout)
+    except BaseException:
+        end()
         p.communicate()
         raise
     return subprocess.CompletedProcess(argv, p.returncode, out, err)
+
+
+def _until(p: "subprocess.Popen[bytes]", argv: List[str], stdin: bytes, timeout: float, last: Callable[[bytes], bool], end: Callable[[], None]) -> "subprocess.CompletedProcess[bytes]":
+    """The same, line by line, and no longer than until its last word."""
+    lines: List[bytes] = []
+    errors: List[bytes] = []
+    over = threading.Event()
+
+    def read() -> None:
+        for line in p.stdout:
+            lines.append(line)
+            if last(line):
+                break
+        over.set()
+        for line in p.stdout:  # so that it never waits for somebody to read
+            pass
+    threads = [threading.Thread(target=read, daemon=True), threading.Thread(target=lambda: errors.append(p.stderr.read()), daemon=True)]
+    for t in threads:
+        t.start()
+    try:
+        try:
+            p.stdin.write(stdin)
+            p.stdin.close()
+        except OSError:
+            pass  # it ended early, and says why itself
+        if not over.wait(timeout):
+            raise subprocess.TimeoutExpired(argv, timeout)
+        said = bool(lines) and last(lines[-1])
+        try:
+            code = p.wait(LEAVE if said else 10)
+        except subprocess.TimeoutExpired:
+            end()
+            code = 0 if said else p.wait()
+    except BaseException:
+        end()
+        raise
+    finally:
+        p.wait()
+        for t in threads:
+            t.join(2)
+        p.stdout.close(), p.stderr.close()
+    return subprocess.CompletedProcess(argv, code, b"".join(lines), b"".join(errors))
 
 
 def events(raw: bytes) -> List[Dict[str, Any]]:

@@ -1,12 +1,22 @@
 """Google's Antigravity CLI, `agy`, on your personal Google plan. It replaced the Gemini CLI. Its deny list in config/merlin.toml covers files, commands,
 pages and connectors. Its own web search has no setting: a question about something recent needs it, and everything else is told not to use it."""
+import functools
 import json
+from typing import Any, Dict
 
-from .base import Cli, Result, events
+from .base import Cli, Result, Spawn, events, spawn
+
+
+def ends(line: bytes) -> bool:
+    """Its last line: the result, good or bad."""
+    return any(r.get("event") == "result" or isinstance(r.get("result"), dict) for r in events(line))
 
 
 class Gemini(Cli):
     name = "gemini_cli"
+
+    def __init__(self, cfg: Dict[str, Any], start: Spawn = spawn):
+        super().__init__(cfg, functools.partial(spawn, last=ends) if start is spawn else start)
 
     def feed(self, prompt: str) -> bytes:
         return (json.dumps({"event": "user", "message": {"content": prompt}}) + "\n").encode("utf-8")

@@ -8,7 +8,7 @@ import json
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, Iterator, Optional
 
 from . import ask, config, db, dlp_gate, gpu, spend, throttle
 
@@ -23,7 +23,7 @@ class Service:
         self.ledger, self.counts = spend.Ledger(cfg, self.db), throttle.DailyCounts(cfg, self.db)
         self.asker = asker or ask.Asker(cfg, self.db, self.gate)
         self.ways: Dict[str, Callable[[Dict[str, Any]], Any]] = {
-            "/health": self.health, "/dlp": self.dlp, "/cli": lambda b: self.asker.state(), "/cli/ask": self.ask_cli, "/cli/research": self.research, "/cli/general": self.general, "/spend": self.spend, "/spend/reserve": self.reserve,
+            "/health": self.health, "/dlp": self.dlp, "/cli": lambda b: self.asker.state(), "/cli/ask": self.ask_cli, "/cli/research": self.research, "/cli/general": self.general, "/quick": self.quick, "/spend": self.spend, "/spend/reserve": self.reserve,
             "/spend/settle": lambda b: {"micros": self.ledger.settle(int(b["row"]), str(b["model"]), int(b["tokens_in"]), int(b["tokens_out"]), int(b.get("total") or 0))},
             "/spend/keep": lambda b: {"micros": self.ledger.keep(int(b["row"]))}, "/spend/release": lambda b: {"micros": self.ledger.release(int(b["row"]))},
             "/calls/take": lambda b: {"ok": self.counts.take(str(b["day"]), str(b["model"]), b.get("cap"), int(b.get("at_least") or 0))},
@@ -51,10 +51,16 @@ class Service:
         return self.asker.research(str(b["question"]))
 
     def general(self, b: Dict[str, Any]) -> Dict[str, Any]:
-        """A general question to Merlin. There is no field for anything but the question and how it is to be answered."""
-        if set(b) - {"question", "live", "long", "who"} or b.get("who", "merlin") not in ask.WORLD.STYLE:
-            raise ValueError("a question, live, long and who")
-        return self.asker.general(str(b["question"]), bool(b.get("live")), bool(b.get("long")), str(b.get("who") or "merlin"))
+        """A general question to Merlin on the owner's plans. There is no field for anything but the question and how it is to be answered."""
+        if set(b) - {"question", "live", "long", "who", "test"} or b.get("who", "merlin") not in ask.WORLD.STYLE:
+            raise ValueError("a question, live, long, who and test")
+        return self.asker.general(str(b["question"]), bool(b.get("live")), bool(b.get("long")), str(b.get("who") or "merlin"), b.get("test") is True)
+
+    def quick(self, b: Dict[str, Any]) -> Iterator[Dict[str, Any]]:
+        """The same on the free key, line by line while it is being written."""
+        if set(b) - {"question", "long", "who", "test"} or b.get("who", "merlin") not in ask.WORLD.STYLE:
+            raise ValueError("a question, long, who and test")
+        return self.asker.spoken(str(b["question"]), bool(b.get("long")), str(b.get("who") or "merlin"), b.get("test") is True)
 
     def spend(self, b: Dict[str, Any]) -> Dict[str, Any]:
         self.ledger.before(int(b.get("before") or 0), int(b.get("estimated") or 0))
@@ -98,6 +104,24 @@ def handler(service: Service, secret: str):
             self.end_headers()
             self.wfile.write(data)
 
+        def _lines(self, rows: Iterator[Dict[str, Any]]) -> None:
+            """One JSON line at a time. Whoever listens may leave in the middle, and then nothing more is asked for."""
+            self.send_response(200)
+            self.send_header("Content-Type", "application/x-ndjson")
+            self.send_header("Connection", "close")
+            self.close_connection = True
+            self.end_headers()
+            try:
+                for row in rows:
+                    self.wfile.write(json.dumps(row, ensure_ascii=False).encode() + b"\n")
+                    self.wfile.flush()
+            except OSError:
+                pass
+            except Exception as exc:  # the answer has begun, so it can only stop
+                print(f"[router] {self.path}: {type(exc).__name__}", flush=True)
+            finally:
+                rows.close()
+
         def _answer(self, body: bool) -> None:
             if self.headers.get("Origin") or self.headers.get("Sec-Fetch-Site") or (self.headers.get("Host") or "").rsplit(":", 1)[0] not in NAMES:
                 return self._say(403, {"detail": "not for web pages"})
@@ -111,7 +135,8 @@ def handler(service: Service, secret: str):
                 if not 0 <= size <= MOST:
                     return self._say(413, {"detail": "too large"})
                 said = json.loads(self.rfile.read(size) or b"{}") if size else {}
-                self._say(200, way(said if isinstance(said, dict) else {}))
+                got = way(said if isinstance(said, dict) else {})
+                self._lines(got) if isinstance(got, Iterator) else self._say(200, got)
             except spend.Stopped as exc:
                 self._say(409, {"detail": str(exc)})
             except (KeyError, TypeError, ValueError) as exc:

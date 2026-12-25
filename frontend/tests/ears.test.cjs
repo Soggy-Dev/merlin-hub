@@ -22,7 +22,7 @@ test("held, the light is on; let go, the microphone is off, also when the window
 });
 
 test("he listens while the hall is open: the words stay hidden while they can be heard, and are shown when they can't", async () => {
-  const { act } = React; document.body.innerHTML = "<main data-ready='true'></main><div id='r'></div>"; let live = 0, node, say = true, next = {}; const asked = [], how = { hears: true, here: true, listen: true, muted: false, captions: false, volume: 80, banker_volume: 80 };
+  const { act } = React; document.body.innerHTML = "<main data-ready='true'></main><div id='r'></div>"; let live = 0, node, say = true, next = {}; let talk = () => ({}); const asked = [], how = { hears: true, here: true, listen: true, muted: false, captions: false, volume: 80, banker_volume: 80 };
   Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { addEventListener() {}, enumerateDevices: async () => [], getUserMedia: async () => { live++; const t = { stop: () => { live--; }, label: "Demo microphone", getSettings: () => ({}) }; return { getTracks: () => [t], getAudioTracks: () => [t] }; } } });
   const part = () => ({ connect(x) { return x; }, disconnect() {}, gain: { value: 1, setTargetAtTime() {}, cancelScheduledValues() {} }, getByteTimeDomainData() {} });
   Object.assign(globalThis.AudioContext.prototype, { createGain: part, createAnalyser: part, decodeAudioData: async () => ({}), createBufferSource() { const s = { connect() {}, stop() {}, start() { setTimeout(() => s.onended(), 5); } }; return s; } });
@@ -30,7 +30,7 @@ test("he listens while the hall is open: the words stay hidden while they can be
   globalThis.fetch = async (u, o) => { u = String(u); asked.push(u); const j = (x) => ({ ok: true, json: async () => x, arrayBuffer: async () => new ArrayBuffer(8) });
     if (/private\/voice/.test(u)) { if (o?.body) Object.assign(how, JSON.parse(o.body)); return j({ ...how }); }
     if (/private\/listen/.test(u)) { const a = next; next = {}; return j({ speech: false, ...a }); }
-    if (/private\/talk/.test(u)) return j({ heard: "", who: "merlin", name: "Merlin", said: "It is noon, Sir.", parts: ["It is noon, Sir."], sources: [], do: {}, later: "" });
+    if (/private\/talk/.test(u)) return j({ heard: "", who: "merlin", name: "Merlin", said: "It is noon, Sir.", parts: ["It is noon, Sir."], sources: [], do: {}, later: "", ...talk(JSON.parse(o.body)) });
     if (/private\/say/.test(u) && !say) return { ok: false, json: async () => ({ error: "The voice is gone." }) }; return j({}); };
   const Mic = require("../components/hall/Mic.tsx").default, voice = require("../components/hall/voice.ts"); await voice.readManner();
   const root = createRoot(document.getElementById("r")), wait = (n = 60) => act(async () => { await new Promise((r) => setTimeout(r, n)); }), hear = async (a) => { next = a; await act(async () => { for (let i = 0; i < 4; i++) node.port.onmessage({ data: new Float32Array(FRAME) }); }); await wait(); }, box = () => document.querySelector("aside[aria-label='Merlin']"), lamp = () => document.querySelector("[data-lamp]").dataset.lamp;
@@ -39,6 +39,9 @@ test("he listens while the hall is open: the words stay hidden while they can be
   await hear({ text: "what time is it?" }); assert.ok(asked.some((u) => /private\/say/.test(u))); assert.equal(box(), null, "heard, so not shown");
   asked.length = 0; await hear({}); assert.ok(asked.some((u) => /open=1/.test(u)), "for a while no name is needed");
   say = false; await hear({ text: "what time is it?" }); assert.match(box().textContent, /It is noon, Sir/); say = true;
+  talk = (b) => b.later ? { said: "People cheered.", parts: ["People cheered."], goes_on: true } : { said: "It fell in 1989, Sir.", parts: ["It fell in 1989, Sir."], later: "t1", goes_on: true };
+  asked.length = 0; await hear({ text: "when did it fall?" }); await wait(200); assert.deepEqual(asked.filter((u) => /talk|say/.test(u)).map((u) => (/talk/.test(u) ? "talk" : "say")).sort(), ["say", "say", "talk", "talk"], "his first sentence, and the rest while it is heard, each made once");
+  say = false; await hear({ text: "when did it fall?" }); await wait(200); assert.match(box().textContent, /It fell in 1989, Sir\. People cheered\./, "without sound the whole answer is shown"); say = true;
   await act(async () => document.querySelector("button[aria-label='Mute']").click()); await wait(); assert.equal(live, 0, "muted: the microphone is off"); assert.equal(lamp(), "off");
   await act(async () => root.unmount());
 });

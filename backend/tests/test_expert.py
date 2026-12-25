@@ -86,59 +86,5 @@ class ExpertTests(unittest.TestCase):
         self.assertNotIn("expert", open(file, encoding="utf-8").read())
 
 
-class GeneralTests(ExpertTests):
-    """A general question to Merlin on the free key."""
-
-    def ask(self, question="Why is the sky blue?", secret="s" * 40, **more):
-        return run(main.api_general(main.GeneralRequest(question=question, **more), secret))
-
-    def refused(self, code, **more):
-        with self.assertRaises(HTTPException) as e:
-            self.ask(**more)
-        self.assertEqual(e.exception.status_code, code)
-
-    def test_the_article_and_the_question_and_nothing_else(self):
-        self.assertEqual(self.ask()["said"], "It flew 48 miles.")
-        self.assertIn("Why is the sky blue?", str(self.sent.calls))
-        self.assertEqual(self.router.dlp()[0]["destination"], "gemini_free")
-        self.assertEqual(self.router.dlp()[0]["text"], "Why is the sky blue?")
-        for field in ({"entry": "x"}, {"notes": "x"}, {"before": ["x"]}):
-            with self.assertRaises(ValidationError):
-                main.GeneralRequest(question="ok then", **field)
-
-    def test_five_a_day(self):
-        with mock.patch.object(expert, "GENERAL_PER_DAY", 2):
-            self.ask(), self.ask()
-            self.refused(429)
-        self.assertEqual(len(self.sent.calls), 2)
-
-    def test_nothing_is_sent_or_counted_when_the_article_does_not_load(self):
-        """What DLP holds back is neither sent nor counted, and without the router nothing goes."""
-        for kind in ("secret", "finance", "export", "cad"):
-            self.router.kinds = [kind]
-            self.refused(422)
-        self.router.kinds, self.router.away = [], True
-        self.refused(422)
-        self.assertEqual(self.sent.calls, [])
-
-    def test_the_models_own_cap_holds(self):
-        with mock.patch.dict(quota.DAILY_CAPS, {auditor.GEMINI_MODEL: 1}), mock.patch.object(quota, "FALLBACK_MODELS", []):
-            self.ask()
-            self.refused(429)
-        self.assertEqual(len(self.sent.calls), 1)
-
-    def test_never_the_paid_key(self):
-        paid, spent = fake_client(['{"answer": "x"}'])
-        with mock.patch.object(auditor, "paid_client", paid), mock.patch.object(auditor, "gemini_client", None):
-            self.refused(503)
-        self.assertEqual(spent.calls, [])
-
-    def test_the_gateway_does_not_know_it(self):
-        file = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "gateway", "templates", "default.conf.template")
-        if not os.path.exists(file):
-            self.skipTest("the gateway's file isn't in this container")
-        self.assertNotIn("general", open(file, encoding="utf-8").read())
-
-
 if __name__ == "__main__":
     unittest.main()

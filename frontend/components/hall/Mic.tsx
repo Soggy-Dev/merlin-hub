@@ -5,14 +5,14 @@ import { createPortal } from "react-dom";
 import { alone, hearing, look, open, pcm, useHearing, weigh, which, type Ear } from "./ears";
 import Gear from "./Gear";
 import { onScreen, SCREEN } from "./screen";
-import { duck, readManner, speak, stop, tune, useVoice, type Who } from "./voice";
+import { duck, early, readManner, speak, stop, tune, useVoice, type Who } from "./voice";
 import { useSteady } from "../steady";
 import css from "./mic.module.css";
 
 const HERE = process.env.NEXT_PUBLIC_BRIEFING_URL || "http://127.0.0.1:8787";
 interface Source { title: string; url: string; from: string; at?: number | null; day?: string; entry: string; by?: string }
 export interface Deed { stop?: boolean; open?: string; close?: boolean; entry?: string; read?: string; research?: string }
-interface Answer { heard: string; who: Who; name: string; said: string; sources: Source[]; do: Deed; later: string; first?: boolean; parts?: string[]; links?: boolean }
+interface Answer { heard: string; who: Who; name: string; said: string; sources: Source[]; do: Deed; later: string; first?: boolean; goes_on?: boolean; parts?: string[]; links?: boolean }
 interface Shown { heard: string; who: Who; name: string; said: string; sources: Source[]; note: string; ask?: string; links?: boolean }
 type State = "idle" | "opening" | "listening" | "working";
 const NOTHING: Shown = { heard: "", who: "merlin", name: "Merlin", said: "", sources: [], note: "" }, web = (u: string) => (/^https?:\/\//i.test(u) ? u : undefined);
@@ -31,7 +31,7 @@ const taken = (code: string) => !!document.activeElement?.closest(`textarea, sel
 const YES = /^\W*(yes|yeah|yep|yup|correct|right|exactly|that's (right|it)|i did)\b/i, NO = /^\W*(no|nope|wrong|not that)\b/i;
 const TAIL = 260; // ms that he goes on listening after the button is let go: people let go on their last word
 const PRE = 16, SEND = 4, MOST = 220; // frames: kept from before the button was pressed, sent at once, and at most while an answer is awaited
-const OPEN = 8000, SLOW = 800, SOUND = 1050; // ms in which no name is needed after an answer, and after which he says that it takes a moment: without an answer, and without its sound
+const OPEN = 8000, SLOW = 800, SOUND = 1700; // ms in which no name is needed after an answer, and after which he says that it takes a moment: without an answer, and without the sound of one that is there. That sound takes about a second, and the line would only hold it up
 /** What is told by the listener in the briefing, always.py. */
 interface Heard { speech: boolean; off?: string; began?: boolean; over?: boolean; cut?: boolean; text?: string; called?: boolean; who?: Who }
 const DEAF: Record<string, string> = { muted: "Muted: he doesn’t speak, and doesn’t listen for his name", locked: "Not listening: the computer is locked", game: "Not listening while a game is running", off: "" };
@@ -44,21 +44,22 @@ export default function Mic({ away, onDo, onEntry }: { away: boolean; onDo: (d: 
   const held = useRef(false), kept = useRef<Float32Array[]>([]), ear = useRef<Ear | null>(null), steady = useRef<Ear | null>(null), turn = useRef(0), since = useRef(0), quiet = useRef(0), lately = useRef<Float32Array[]>([]), ending = useRef(false), next = useRef(0); // `next`: until when he listens without his name
   const talking = useRef(false); if (talking.current && !speaking) quiet.current = Date.now(); talking.current = !!speaking;
 
-  const ask = useSteady(async (body: { text: string } | { later: string }, heard: string, mine: number, before?: Promise<unknown>): Promise<void> => {
+  const ask = useSteady(async (body: { text: string } | { later: string }, heard: string, mine: number, before?: Promise<unknown>, sofar = ""): Promise<void> => {
     let line: Promise<unknown> | null = null; const began = Date.now(), who: Who = /^\W*(the |my |mister |mr\.? )?banker\b/i.test(heard) || onScreen().vault ? "banker" : "merlin";
     const slow = before ? undefined : setTimeout(() => { if (mine === turn.current) line = speak("talk", "", { who, line: "thinking" }); }, SLOW);
-    const a = await tell<Answer>("private/talk", { ...body, screen: onScreen() }).finally(() => clearTimeout(slow)); await before; await line;
+    const a = await tell<Answer>("private/talk", { ...body, screen: onScreen() }).finally(() => clearTimeout(slow)); const made = before && a.goes_on && a.parts?.length ? early(a.parts[0], a.who) : null; await before; await line;
     if (mine !== turn.current) return;
     if (a.do.stop) { stop(); setShown(null); setState("idle"); return; }
-    if (a.said || a.sources.length) setShown({ heard: heard || a.heard, who: a.who, name: a.name, said: a.said, sources: a.sources, note: "", links: a.links }); else setShown(null);
+    if (a.said || a.sources.length) setShown({ heard: heard || a.heard, who: a.who, name: a.name, said: a.goes_on ? `${sofar} ${a.said}`.trim() : a.said, sources: a.sources, note: "", links: a.links }); else if (!a.goes_on) setShown(null);
     if (Object.keys(a.do).length) onDo(a.do);
+    if (a.later && a.goes_on) return ask({ later: a.later }, heard || a.heard, mine, speak("talk", a.said, { who: a.who, parts: a.parts, made }), a.said); // the answer itself has begun: the rest is fetched while its first sentence is heard
     if (a.later) { // the rest is made while he says so; only what leaves this computer waits until he has said it, and "stop" still stops it
       const said = line && !a.first ? Promise.resolve() : speak("talk", a.said, { who: a.who, parts: a.parts });
       if (a.first) { await said; if (mine !== turn.current) return; }
       return ask({ later: a.later }, heard || a.heard, mine, said);
     }
     setState("idle");
-    if (a.said) { await speak("talk", a.said, { who: a.who, parts: a.parts, by: before || line ? undefined : began + SOUND }); if (mine === turn.current) next.current = Date.now() + OPEN; }
+    if (a.said) { await speak("talk", a.said, { who: a.who, parts: a.parts, made, by: before || line ? undefined : began + SOUND }); if (mine === turn.current) next.current = Date.now() + OPEN; }
   });
   const answer = useSteady(async (text: string) => { const mine = ++turn.current; asked.current = ""; setMending(null); setState("working"); setShown({ ...NOTHING, heard: text }); try { await ask({ text }, text, mine); } catch (e) { if (mine === turn.current) { setState("idle"); setShown({ ...NOTHING, heard: text, note: (e as Error).message }); } } });
 

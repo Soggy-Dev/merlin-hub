@@ -9,7 +9,7 @@ from datetime import date, datetime, timedelta
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo
 
-from . import article, general, machine, manner, names, spoken, stocks, sums, write
+from . import article, general, known, machine, manner, names, spoken, stocks, sums, write
 from . import brain as brains
 from .sources import link
 
@@ -93,6 +93,7 @@ class Talk:
         self.lock = threading.RLock()
         self.said_so = threading.local()  # whether "one moment" was said already for the question this thread works on
         self.heard = ""  # the question as it was heard, with its capitals
+        self.test = False  # asked by tools/twenty_questions.py: saved answers, and never more than half of the owner's allowance
 
     # ---------------------------------------------------------------- memory
 
@@ -129,7 +130,7 @@ class Talk:
         text = " ".join(str(b.get("text") or "").split())[:600]
         screen = {k: str(v)[:600] for k, v in (b.get("screen") or {}).items() if k in ("entry", "board", "article", "vault", "piece", "symbol", "list") and isinstance(v, (str, bool)) and v} if isinstance(b.get("screen"), dict) else {}
         t, called = tidy(text)
-        self.heard = text
+        self.heard, self.test = text, b.get("test") is True
         self.who = called or ("banker" if screen.get("vault") else "merlin")
         if machine.locked():
             self.forget()
@@ -145,7 +146,7 @@ class Talk:
             a["said"] = manner.once(manner.formal(a["said"]) if who == "banker" else a["said"])
         with self.lock:
             if self.turns and a.get("said"):
-                self.turns[-1]["said"] = a["said"]
+                self.turns[-1]["said"] = f"{self.turns[-1]['said']} {a['said']}".strip() if a.get("goes_on") else a["said"]
         return {"heard": heard, "who": who, "name": manner.WHO[who], "said": "", "sources": [], "do": {}, "later": "", "by": "", **a}
 
     def say(self, key: str, **values: Any) -> str:
@@ -153,10 +154,10 @@ class Talk:
 
     def soon(self, line: str, job: Callable[[], Dict[str, Any]], first: bool = False) -> Dict[str, Any]:
         """Something to say now, and a ticket for the rest: silence longer than three seconds feels like nothing happened. `first`: the line is said to the end before the rest is asked for."""
-        token, who, heard = chance.token_urlsafe(9), self.who, self.heard
+        token, who, heard, test = chance.token_urlsafe(9), self.who, self.heard, self.test
 
         def run():
-            self.who, self.heard, self.said_so.yes = who, heard, True
+            self.who, self.heard, self.test, self.said_so.yes = who, heard, test, True
             try:
                 return {"who": who, **job()}
             finally:
@@ -365,7 +366,7 @@ class Talk:
         return None
 
     def general(self, text: str, follows: bool = False, long: bool = False, level: str = "", whole: bool = False) -> Dict[str, Any]:
-        """Easy ones are answered here at once. The rest is looked up, and he says "one moment" first. `whole`: the question already stands on its own."""
+        """Easy ones are answered here at once, facts as soon as the first sentence is there. What a program looks up takes longer, and he says "one moment" first. `whole`: the question already stands on its own."""
         before, brain = self.before(), brains.quick(self.cfg, self.brain)
         ready, q = general.warm(brain) and brains.here(brain), " ".join(text.split())[:general.LONGEST] if whole else re.sub(r"^\W*(?:(?:hey|ok|okay|hi),? )?(?:merlin|merlyn|marlin|banker)\b[\s,.!:]*", "", text, flags=re.I) or text
         if not whole and before and (follows or re.search(general.BACK, q.lower())):
@@ -374,24 +375,56 @@ class Talk:
         level = level or general.level(q, low)
         if follows and level == "easy" and self.turns and self.turns[-1].get("level") != "easy":
             level = "facts"  # it is still about the same film or person
+        if level == "facts" and ready and not long and (f := known.fact(q)):
+            try:
+                if said := general.recall(brain, self.who, q, f):
+                    return self.told(q, said, level, long, brain.cfg.get("model", ""))
+            except brains.Unavailable:
+                pass
         if level == "easy" and ready and not long:
             try:
                 if said := general.think(brain, self.who, q, before if follows else []):
                     return self.told(q, said, level, long, brain.cfg.get("model", ""))
             except brains.Unavailable:
                 pass
-        return self.moment(lambda: self.looked(q, level, long))
+        return (None if long or level == "live" else self.quickly(q, level)) or self.moment(lambda: self.looked(q, level, long))
+
+    def quickly(self, q: str, level: str, long: bool = False) -> Optional[Dict[str, Any]]:
+        """The free key's answer from its first sentence on; the rest follows while that is said. None when it can't, and then the plan is asked. Only `q` leaves, and not when something private is in it."""
+        if self.private.secret_in(q):
+            return None
+        a = general.Answer(q, long, self.who, self.test)
+        if not (first := a.first()):
+            word, by = a.end.get("word"), a.end.get("model", "")
+            if word == "SEARCH":
+                return self.moment(lambda: self.looked(q, "live"))
+            if word:
+                self.remember("general", q=q, level=level, long=long, offer="look")
+                return {"said": self.say("unsure"), "by": by}
+            return None
+        if a.end:
+            return self.told(q, " ".join(a.said), level, long, a.end.get("model", ""))
+        self.remember("general", q=q, level=level, long=long, offer="" if long else "deeper", answer=first)
+        turn = self.turns[-1]
+
+        def rest() -> Dict[str, Any]:
+            more = a.rest()
+            turn["answer"] = " ".join([first, *more])
+            return {"said": " ".join([*more, *([] if long else [self.say("deeper")])]), "by": a.end.get("model", ""), "goes_on": True}
+        return {**self.soon(manner.sir(first), rest), "goes_on": True}
 
     def looked(self, q: str, level: str, long: bool = False) -> Dict[str, Any]:
         """The answer from outside. Only `q` leaves, and not even that when something private is in it. Where that can't be, the model here does what it is sure of."""
         live, private = level == "live", self.private.secret_in(q)
-        got = {} if private else general.look(self.cfg, q, live, long, self.who)
+        got = {} if private else general.look(q, live, long, self.who, self.test)
         if got.get("said"):
             return self.told(q, got["said"], level, long, got["model"], general.pages(got["links"]))
         if got.get("word"):  # it was asked, and didn't know
             self.remember("general", q=q, level=level, long=long, offer="" if live else "look")
             return {"said": self.say("not_found" if live else "unsure"), "by": got["model"]}
         private = private or bool(got.get("private"))
+        if long and not live and not private and (a := self.quickly(q, level, True)):
+            return a
         brain = brains.quick(self.cfg, self.brain)
         if level == "easy" and brains.here(brain) and brain is not None:
             try:

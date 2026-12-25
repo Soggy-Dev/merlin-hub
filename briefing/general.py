@@ -1,12 +1,14 @@
 """Questions that aren't about the owner's own things: films, history, science, how things work, news, advice, a chat. Here is decided what such a question is, who answers it, and
 what leaves this computer for it: the question alone, never an entry, a figure or what was said before.
 
-  easy    the model on this computer
-  facts   Gemini on the owner's own plan, and on the free key when that can't: exact names, dates and numbers, which a small model makes up without noticing
+  easy    the model on this computer: advice, a joke, a chat, and the well-known facts of known.py, which code checks
+  facts   Gemini's fast model on the free key, heard from its first sentence on, and the owner's own plan when that can't: exact names, dates and numbers, which a small model makes up
+          without noticing, and everything technical, medical, legal or about money. "Go deeper" is the other way round: the plan first
   live    a web search by Gemini, and by Grok when that finds nothing: anything recent
 Claude, ChatGPT and the paid key are never asked."""
 import json
 import re
+import threading
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, wait
@@ -14,7 +16,7 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlsplit
 
-from . import article, config, manner
+from . import article, config, known, manner
 from . import brain as brains
 
 LONGEST = 400  # letters, as backend/world.py takes them
@@ -37,6 +39,9 @@ NOW = (r"\b(?:latest|newest|current(?:ly)?|right now|these days|nowadays|at the 
        r"most recent|recent(?:ly)?|so far|just (?:released|announced|happened|came out)|(?:coming|came|comes) out|release date|out (?:yet|now)|new (?:movies?|films?|shows?|games?|songs?|albums?|phones?|iphone|laptops?|cars?|books?|season|law|rules?)|news|scores?|standings|winning|price of|how much (?:is|are|does|do) .+ costs?|how much (?:is|are) (?:a|an|the)|still alive|202[6-9])\b"
        r"|\bwho(?:'s| is) (?:the )?(?:\w+ )?(?:president|prime minister|ceo|king|queen|pope|mayor|governor|senator|champions?|chancellor|richest|coach|captain|owner)\b|\bwho (?:won|is winning)\b(?!.*\b(?:war|battle|(?:1\d{3}|20[01]\d))\b)|\bwhat(?:'s| is) (?:going on|happening) (?:in|with|at)\b")
 ADVICE = r"\b(?:should i|should we|any (?:advice|tips|ideas|suggestions)|help me|how (?:do|can|should) i|i(?:'m| am| feel| can't| cannot| don't| need)|give me (?:some )?(?:advice|tips|ideas))\b"
+SERIOUS = (r"\b(?:dose|dosage|medicines?|medications?|pills?|tablets?|vitamins?|supplements?|symptoms?|pain|fever|rash|infect\w*|disease|pregnan\w*|blood pressure|heart|chest|dizzy|bleeding|allerg\w*|doctor|diagnos\w*|treat(?:ment)?|cure"
+           r"|legal(?:ly)?|illegal|laws?|lawyer|sue|contract|visa|tax(?:es)?|invest\w*|loans?|mortgage|credit|interest|insurance|retirement|crypto\w*|bonds?"
+           r"|volts?|voltage|amps?|wir(?:e|ing)|solder\w*|batter(?:y|ies)|engines?|torque|gas leak|chemicals?|bleach|ammonia)\b")  # advice where a mistake does harm: never from the small model
 EXACT = (r"^(?:so |and |but |tell me )?(?:who|whose|when|where|which)\b|^what(?:'s| is| are| was| were)\b(?!.*\b(?:good|nice|fun|best|better|like|wrong|up)\b)|\bhow (?:many|much|long|tall|high|far|old|big|large|fast|heavy|deep|hot|cold|wide)\b|\bwhat (?:year|date|day|country|city|state|team|language|movie|film|book)\b|\b(?:capital|population|distance|speed of|temperature|boil\w*|melt\w*|record|named|called|founded|born|died|dose|dosage|medicine|medication|pills?|symptoms?|legal|illegal|laws?|tax(?:es)?|visa|aircraft|aerodynam\w*|airfoils?|aerofoils?|stall\w*|drag|torque|voltage|thrust to weight|center of gravity|stability|composites?)\b|\d")
 
 RULES = ("You are answering aloud. You can chat, give everyday advice and explain in general terms how things work. Asked for a joke, a riddle or a poem, give a short, clean one. The owner can also ask you about their entries, calendar, weather, stocks and news, or to open a page, but none of that is in front of you now: never state anything about it.\n"
@@ -50,7 +55,7 @@ def about_the_world(t: str, act: str) -> bool:
     """Whether words that code took for something of the owner's are plainly a general question: "how do bills become laws?"."""
     if re.search(POSSESS, t) or re.search(OWN, t) or re.search(VERSION, t):
         return False
-    return bool(re.search(WORKS, t) or re.search(PAST, t) or re.search(WORK, t) or re.search(TELL, t))
+    return bool(known.fact(t) or re.search(WORKS, t) or re.search(PAST, t) or re.search(WORK, t) or re.search(TELL, t))
 
 
 def own(t: str, names: List[str]) -> bool:
@@ -60,12 +65,12 @@ def own(t: str, names: List[str]) -> bool:
 
 def level(text: str, t: str) -> str:
     """easy, facts or live. A small model is sure of itself also when it is wrong, so code decides this, not the model."""
-    if re.search(ADVICE, t) and not re.search(r"\b(?:latest|news|price|cost|dose|dosage|medicine|medication|pills?|legal|tax(?:es)?|visa)\b|\d", t):
+    if re.search(ADVICE, t) and not re.search(r"\b(?:latest|news|price|cost)\b|\d", t) and not re.search(SERIOUS, t):
         return "easy"
     if re.search(NOW, t):
         return "live"
     named = [w for w in re.findall(r"(?<=[\w,;] )([A-Z][\w’'-]+)", text) if not re.match(r"(?:I|I['’]\w+|Merlin|Sir|Mr|Mrs|Banker)$", w)]  # the ears write names with a capital
-    return "facts" if named or re.search(EXACT, t) or re.search(PAST, t) or re.search(WORK, t) and not re.search(r"\b(?:joke|riddle|poem)\b", t) else "easy"
+    return "facts" if named or re.search(EXACT, t) or re.search(WORKS, t) and not re.search(r"^what(?:'s| is) an? (?:good|nice|fun)\b", t) or re.search(SERIOUS, t) or re.search(PAST, t) or re.search(WORK, t) and not re.search(r"\b(?:joke|riddle|poem)\b", t) else "easy"
 
 
 def elsewhere(text: str, home: str) -> bool:
@@ -111,6 +116,53 @@ def think(brain: Any, who: str, question: str, before: List[Tuple[str, str]], lo
     return "" if [n for n in re.findall(r"\d[\d.,]*\d", said) if n not in f"{question} {talk_before(before)}"] else said
 
 
+def recall(brain: Any, who: str, question: str, f: known.Fact) -> str:
+    """A well-known fact from the model on this computer, or "" when it isn't what known.py says."""
+    said = " ".join(re.sub(r"[*_`#]+", "", brain.ask(f"{manner.STYLE[who]} Don't say 'Sir'.\n{known.ASK} {known.PLACE if f.capital else known.TIME}", f"Question: {question}", most=45, stay=brains.STAY)).split())
+    return said if said and said[-1] in ".!" and known.agrees(said, f) else ""
+
+
+class Answer:
+    """An answer of the free key while it is still being written. The router compares the question with the owner's own designs and runs DLP before it sends it; without a router nothing leaves."""
+
+    def __init__(self, question: str, long: bool, who: str, test: bool = False):
+        self.said: List[str] = []
+        self.end: Dict[str, Any] = {}
+        self.news = threading.Condition()
+        threading.Thread(target=self._read, args=({"question": question[:LONGEST], "long": long, "who": who, **({"test": True} if test else {})},), daemon=True).start()
+
+    def _read(self, body: Dict[str, Any]) -> None:
+        end = {"ok": False, "why": "the router didn't answer"}
+        try:
+            url, secret = router()
+            with urllib.request.urlopen(urllib.request.Request(f"{url}/quick", json.dumps(body).encode(), {"Content-Type": "application/json", "X-Merlin-Secret": secret}), timeout=12) as r:
+                for line in r:
+                    row = json.loads(line)
+                    if row.get("end"):
+                        end = row
+                        break
+                    with self.news:
+                        self.said.append(str(row["say"]))
+                        self.news.notify_all()
+        except (OSError, ValueError, KeyError):
+            pass
+        with self.news:
+            self.end = end
+            self.news.notify_all()
+
+    def first(self, seconds: float = 8) -> str:
+        """Its first sentence, as soon as it is there. "" when there is none: `end` says why."""
+        with self.news:
+            self.news.wait_for(lambda: self.said or self.end, seconds)
+            return self.said[0] if self.said else ""
+
+    def rest(self, seconds: float = 15) -> List[str]:
+        """The other sentences, once the last one is there."""
+        with self.news:
+            self.news.wait_for(lambda: self.end, seconds)
+            return self.said[1:]
+
+
 def _post(url: str, body: Dict[str, Any], secret: str, seconds: float) -> Tuple[int, Dict[str, Any]]:
     try:
         with urllib.request.urlopen(urllib.request.Request(url, json.dumps(body).encode(), {"Content-Type": "application/json", "X-Merlin-Secret": secret}), timeout=seconds) as r:
@@ -121,22 +173,27 @@ def _post(url: str, body: Dict[str, Any], secret: str, seconds: float) -> Tuple[
         return 0, {}
 
 
-def look(cfg: Dict[str, Any], question: str, live: bool, long: bool, who: str) -> Dict[str, Any]:
-    """{ok, said, word, links, model, private}. The router compares the question with the owner's own designs, runs DLP and asks the plan. The free key is tried only after the router said
-    that the question may leave, so without a router nothing leaves at all."""
+def router() -> Tuple[str, str]:
+    """(its address, the secret it wants). Raises ValueError when its settings can't be read."""
     from router import config as settings
+
+    try:
+        s = settings.load()["service"]
+        return f"http://{s['host']}:{s['port']}", settings.secret(s["secret_env"])
+    except (OSError, KeyError, settings.Wrong) as e:
+        raise ValueError("no router") from e
+
+
+def look(question: str, live: bool, long: bool, who: str, test: bool = False) -> Dict[str, Any]:
+    """{ok, said, word, links, model, private} from the owner's plans. The router compares the question with the owner's own designs and runs DLP first, so without a router nothing leaves at all."""
 
     nothing = {"ok": False, "said": "", "word": "", "links": [], "model": "", "private": False}
     try:
-        s = settings.load()["service"]
-    except (OSError, KeyError, ValueError, settings.Wrong):
+        url, secret = router()
+    except ValueError:
         return nothing
-    secret, body = settings.secret(s["secret_env"]), {"question": question[:LONGEST], "long": long, "who": who}
-    code, a = _post(f"http://{s['host']}:{s['port']}/cli/general", {**body, "live": live}, secret, 140)
-    if code != 200 or a.get("ok") or a.get("private") or live:  # the free key has no web search
-        return {**nothing, **a} if code == 200 else nothing
-    code, a = _post(f"{cfg['hub']}/api/general", body, secret, 45)
-    return {**nothing, **a, "ok": True} if code == 200 and (a.get("said") or a.get("word")) else nothing
+    code, a = _post(f"{url}/cli/general", {"question": question[:LONGEST], "long": long, "who": who, "live": live, **({"test": True} if test else {})}, secret, 140)
+    return {**nothing, **a} if code == 200 else nothing
 
 
 def pages(links: List[str], seconds: float = 3) -> List[Dict[str, Any]]:

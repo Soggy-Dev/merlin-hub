@@ -1,0 +1,193 @@
+"""Spoken general questions on the free key: what leaves, who is heard, when the next way is taken, and that tests leave the owner's allowance alone. Nothing is sent."""
+import json
+import sys
+import threading
+import time
+import urllib.request
+
+import pytest
+
+from router import ask, config, dlp_gate, quick, service
+from router.executors import base, gemini_cli
+
+from test_ask import OWN, Start
+
+Q = "When did the Berlin Wall fall?"
+
+
+class Google:
+    """Stands in for the free key: per model a list of pieces, seconds to wait, or an error."""
+
+    def __init__(self, **by):
+        self.by, self.calls, self.stopped = by, [], []
+
+    def __call__(self, url, key, body, line, stop):
+        model = "first" if "3.5" in url else "second"
+        self.calls.append((model, key, body))
+        for x in self.by.get(model, ["It fell in 1989. ", "People cheered."]):
+            if isinstance(x, Exception):
+                raise x
+            if isinstance(x, (int, float)):
+                stop.wait(x)
+                continue
+            if stop.is_set():
+                self.stopped.append(model)
+                return
+            yield x
+
+
+@pytest.fixture
+def make(cfg, quick_gate, bench):
+    cfg["quick"].update(second_after_sec=0.05, first_word_sec=0.4)
+
+    def one(**by):
+        b, g = bench(), Google(**by)
+        a = ask.Asker(cfg, b.db, dlp_gate.Gate(cfg), Start(), b.clock, b.clock.sleep, lambda: OWN, quick.Free(cfg, b.db, b.clock, g, lambda *_: None))
+        return a, g, b
+    return one
+
+
+def test_sentence_by_sentence_and_only_the_question_is_sent(make, cfg):
+    a, g, _ = make(first=["It fell in", " 1989. Robert Downey", " Jr. was there. Peo", "ple cheered."])
+    rows = list(a.spoken(Q))
+    assert [r["say"] for r in rows[:-1]] == ["It fell in 1989.", "Robert Downey Jr. was there.", "People cheered."]
+    assert rows[-1]["ok"] and rows[-1]["model"] == cfg["quick"]["models"][0]
+    model, key, body = g.calls[0]
+    assert (len(g.calls), key) == (1, "made-up-free-key") and body["contents"] == [{"role": "user", "parts": [{"text": ask.WORLD.prompt(Q, f"{a.clock().astimezone():%A %d %B %Y}")}]}]
+    assert body["generationConfig"]["thinkingConfig"] == {"thinkingLevel": "minimal"} and not any(e["title"] in str(body) for e in OWN)
+
+
+def test_the_first_sentence_does_not_wait_for_the_rest(make):
+    a, _, _ = make(first=["It fell in 1989. P", 0.3, "eople cheered."])
+    began, rows = time.monotonic(), a.spoken(Q)
+    assert next(rows)["say"] == "It fell in 1989." and time.monotonic() - began < 0.25
+    assert next(rows)["say"] == "People cheered."
+
+
+@pytest.mark.parametrize("question", ["Which airfoil suits a 318 mm chord?", "Why does V999 stall?", "What is my account balance at Bank of Nowhere?", "What does this do?\ndef go(x):\n    return x", "Is ITAR a problem for this part?"])
+def test_what_is_the_owners_own_is_not_sent(make, question):
+    a, g, _ = make()
+    rows = list(a.spoken(question))
+    assert len(rows) == 1 and rows[0]["private"] and not rows[0]["ok"] and not g.calls
+
+
+def test_unchecked_nothing_is_sent(make):
+    a, g, _ = make()
+    a.entries = lambda: 1 / 0
+    assert list(a.spoken(Q))[0]["private"] and not g.calls
+    a.entries, a.gate.check = lambda: OWN, lambda *_, **__: dlp_gate.Verdict(False, ["It could not be checked"], ["scanner"])
+    assert list(a.spoken(Q))[0]["private"] and not g.calls
+
+
+def test_the_check_is_over_before_anything_is_sent(make):
+    a, g, _ = make()
+    real, seen = a.gate.check, []
+
+    def slow(*x, **y):
+        time.sleep(0.1)
+        seen.append(len(g.calls))
+        return real(*x, **y)
+    a.gate.check = slow
+    assert list(a.spoken(Q))[-1]["ok"] and seen == [0]
+
+
+def test_a_silent_model_gets_a_second_beside_it(make):
+    a, g, _ = make(first=[2, "Too late. "], second=["It fell in 1989."])
+    rows = list(a.spoken(Q))
+    assert [c[0] for c in g.calls] == ["first", "second"] and rows[0]["say"] == "It fell in 1989." and "3.1" in rows[-1]["model"]
+
+
+def test_a_refused_model_rests_and_the_next_is_asked_at_once(make):
+    a, g, b = make(first=[quick.Refused(429, '{"retryDelay": "33s"}')])
+    assert list(a.spoken(Q))[-1]["ok"] and [c[0] for c in g.calls] == ["first", "second"]
+    list(a.spoken(Q))
+    assert [c[0] for c in g.calls][2:] == ["second"]
+    b.clock.sleep(34)
+    list(a.spoken(Q))
+    assert g.calls[-2][0] == "first"
+
+
+def test_no_answer_and_half_an_answer(make):
+    a, _, _ = make(first=[OSError()], second=[OSError()])
+    rows = list(a.spoken(Q))
+    assert len(rows) == 1 and not rows[0]["ok"] and not rows[0]["private"]
+    a, _, _ = make(first=[5], second=[5])
+    assert "in time" in list(a.spoken(Q))[0]["why"]
+    a, _, _ = make(first=["It fell in 1989. And th", OSError()])
+    rows = list(a.spoken(Q))
+    assert [r.get("say") for r in rows] == ["It fell in 1989.", None] and rows[-1]["ok"]  # half a sentence is never said
+
+
+@pytest.mark.parametrize("word", ["UNSURE", "SEARCH.", "UNSURE. I am not certain."])
+def test_it_may_say_that_it_does_not_know(make, word):
+    a, _, _ = make(first=[word])
+    rows = list(a.spoken(Q))
+    assert len(rows) == 1 and rows[0]["word"] == word[:6]
+
+
+def test_never_the_paid_key_and_never_more_than_the_day_allows(make, cfg, monkeypatch):
+    a, g, _ = make()
+    cfg["quick"]["per_day"] = 1
+    for want in (True, True, False):  # one on each model
+        assert list(a.spoken(Q))[-1]["ok"] is want
+    assert len(g.calls) == 2
+    monkeypatch.setenv("GEMINI_API_KEY", "made-up-paid-key")
+    cfg["quick"]["per_day"] = 9
+    assert "same as the paid one" in list(a.spoken(Q))[0]["why"] and len(g.calls) == 2
+
+
+def test_a_test_is_played_again_and_leaves_half_to_the_owner(make, cfg):
+    a, g, _ = make()
+    cfg["quick"]["per_day"] = 4
+    first = list(a.spoken(Q, test=True))
+    again = list(a.spoken(Q, test=True))
+    assert len(g.calls) == 1 and again[:-1] == first[:-1] and again[-1]["saved"]
+    assert list(a.spoken("Why is the sea salty?", test=True))[-1]["ok"]
+    assert "kept for the owner" in list(a.spoken("Why is the sky blue?", test=True))[0]["why"] and len(g.calls) == 2
+    assert list(a.spoken("Why is the sky blue?"))[-1]["ok"] and list(a.spoken(Q))[-1]["ok"] and len(g.calls) == 4  # the owner's own are always asked anew
+
+
+def test_a_test_never_takes_more_than_half_of_a_plan(make, cfg):
+    a, _, _ = make()
+    cap = cfg["windows"]["gemini_cli"]["5HR"]["tokens"]
+    assert a.general(Q, test=True)["ok"] and a.general(Q, test=True)["ok"] and len(a.clis["gemini_cli"].start.calls) == 1
+    a.throttle.used("gemini_cli", int(cap * 0.3))  # 30%, and one more like that would be 60
+    got = a.general("Why is the sea salty?", test=True)
+    assert not got["ok"] and "kept for the owner" in got["why"] and a.general("Why is the sea salty?")["ok"]
+
+
+def test_settings_that_would_open_too_much(cfg):
+    for part, name, value in (("quick", "url", "https://evil.example/{model}"), ("quick", "models", []), ("tests", "most_pct", 80)):
+        before, cfg[part][name] = cfg[part][name], value
+        with pytest.raises(config.Wrong):
+            config.check(cfg)
+        cfg[part][name] = before
+
+
+def test_the_service_sends_it_line_by_line(cfg, make):
+    a, g, b = make(first=["It fell in 1989. P", 0.3, "eople cheered."])
+    s = service.Service(cfg, b.db, a.gate, b.router.lease, a)
+    http = service.server(s, "made-up-secret", 0)
+    threading.Thread(target=http.serve_forever, daemon=True).start()
+    try:
+        r = urllib.request.Request(f"http://127.0.0.1:{http.server_address[1]}/quick", json.dumps({"question": Q}).encode(), {"X-Merlin-Secret": "made-up-secret"})
+        began, times = time.monotonic(), []
+        with urllib.request.urlopen(r, timeout=5) as got:
+            rows = [(json.loads(x), times.append(time.monotonic() - began))[0] for x in got]
+        assert [x.get("say") for x in rows] == ["It fell in 1989.", "People cheered.", None] and times[1] - times[0] > 0.2
+    finally:
+        http.shutdown()
+    for more in ({"notes": "x"}, {"live": True}, {"who": "somebody"}):
+        with pytest.raises(ValueError):
+            s.ways["/quick"]({"question": Q, **more})
+
+
+def test_a_program_that_lingers_after_its_answer_is_not_waited_for(tmp_path):
+    line = '{"event":"result","status":"SUCCESS","response":"Yes."}'
+    began = time.monotonic()
+    got = base.spawn([sys.executable, "-c", f"import sys,time; sys.stdin.read(); print('{line}', flush=True); time.sleep(20)"], b"x", 15, str(tmp_path), None, gemini_cli.ends)
+    assert time.monotonic() - began < 8 and got.returncode == 0 and line.encode() in got.stdout
+    got = base.spawn([sys.executable, "-c", "import sys; sys.stderr.write('not signed in'); sys.exit(3)"], b"x", 15, str(tmp_path), None, gemini_cli.ends)
+    assert (got.returncode, got.stderr) == (3, b"not signed in")
+    with pytest.raises(base.subprocess.TimeoutExpired):
+        base.spawn([sys.executable, "-c", "import time; time.sleep(20)"], b"x", 1, str(tmp_path), None, gemini_cli.ends)

@@ -71,6 +71,7 @@ def cfg(tmp_path, monkeypatch):
     """The real settings, with made-up keys and nothing that points outside a temporary folder."""
     c = copy.deepcopy(REAL)
     c["paths"] = {"database": str(tmp_path / "merlin.db"), "artifacts": str(tmp_path / "handoffs")}
+    c["tests"]["answers"] = str(tmp_path / "answers.json")
     c["dlp"]["private_rules"] = str(tmp_path / "none.toml")
     c["metered_api"]["enabled"] = True
     c["local_gpu"]["approved_for"] = ["audit"]

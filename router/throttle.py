@@ -55,6 +55,14 @@ class Throttle:
             self._refresh(c, provider)
             return any(r["est_pct"] >= self.cfg["throttle"]["soft_window_pct"] for r in c.execute("SELECT est_pct FROM quota_windows WHERE provider = ?", (provider,)))
 
+    def after_one_more(self, provider: str) -> float:
+        """How full its five hours would be, in percent, after one more question as large as the largest of the last days."""
+        with self.db.change() as c:
+            self._refresh(c, provider)
+            most = c.execute("SELECT COALESCE(MAX(tokens), 0) FROM usage_events WHERE provider = ?", (provider,)).fetchone()[0]
+            now = c.execute("SELECT est_pct FROM quota_windows WHERE provider = ? AND window_type = '5HR'", (provider,)).fetchone()["est_pct"]
+        return now + 100 * most / self.cfg["windows"][provider]["5HR"]["tokens"]
+
     def used(self, provider: str, tokens: int, told: Optional[Dict[str, tuple[float, datetime]]] = None) -> None:
         """A call that was answered. `told`: how full the provider says its windows are, and until when that holds."""
         with self.db.change() as c:
