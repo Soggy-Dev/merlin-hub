@@ -30,5 +30,17 @@ export default function Allowance({ of }: { of: string }) {
       </div>
     );
   }
+  if (of === "GROK") {
+    const g = now?.grok, n = (x: number) => x.toLocaleString();
+    return (
+      <div className={styles.allowance}>
+        <h3>Tokens today</h3>
+        {!now ? <p>Counting…</p> : !g ? <p>The router isn’t running, so I can’t count.</p> : !g.runs ? <p>None. Grok hasn’t been asked anything here today.</p> : <>
+          <p><b>{n(g.new + g.cached)}</b> in {g.runs === 1 ? "1 run" : `${g.runs} runs`}: {n(g.new)} new, {n(g.cached)} cached</p>
+        </>}
+        <p>One run per question, {g?.max_steps ?? 8} steps at most. Grok’s own window isn’t counted.</p>
+      </div>
+    );
+  }
   return null;
 }

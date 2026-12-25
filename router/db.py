@@ -43,7 +43,7 @@ CREATE TABLE IF NOT EXISTS quota_windows (
   told_pct REAL, told_until TEXT,               -- what the provider itself said, which wins over the estimate
   PRIMARY KEY (provider, window_type)
 );
-CREATE TABLE IF NOT EXISTS usage_events (provider TEXT NOT NULL, at TEXT NOT NULL, tokens INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS usage_events (provider TEXT NOT NULL, at TEXT NOT NULL, tokens INTEGER NOT NULL DEFAULT 0, cached INTEGER NOT NULL DEFAULT 0); -- cached: how many of the tokens were read before
 CREATE INDEX IF NOT EXISTS idx_usage ON usage_events(provider, at);
 CREATE TABLE IF NOT EXISTS api_spend_ledger (
   spend_id INTEGER PRIMARY KEY AUTOINCREMENT, month_ym TEXT NOT NULL, provider TEXT NOT NULL,
@@ -96,6 +96,8 @@ class Database:
         self.file.parent.mkdir(parents=True, exist_ok=True)
         with self.open() as c:
             c.executescript("PRAGMA journal_mode = WAL;" + SCHEMA)
+            if "cached" not in [r["name"] for r in c.execute("PRAGMA table_info(usage_events)")]:  # a database from before 2026-12-25
+                c.execute("ALTER TABLE usage_events ADD COLUMN cached INTEGER NOT NULL DEFAULT 0")
 
     @contextmanager
     def open(self) -> Iterator[sqlite3.Connection]:

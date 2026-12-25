@@ -31,6 +31,7 @@ class Result:
     searched: bool = False  # it really looked on the web, so its answer isn't from memory
     problem: str = ""  # in plain words, without keys
     wait: str = ""  # it can't run now, and this is why; it is tried again
+    tokens_cached: int = 0  # how many of tokens_in it had read before, where the program says so
 
 
 Spawn = Callable[..., "subprocess.CompletedProcess[bytes]"]

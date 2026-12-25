@@ -36,10 +36,11 @@ class Service:
         return {"ok": True, "paid": not config.paid_key(self.cfg)[1], "paid_problem": config.paid_key(self.cfg)[1], "approved_for": self.cfg["local_gpu"]["approved_for"]}
 
     def usage(self, _: Dict[str, Any]) -> Dict[str, Any]:
-        """What today has used, for the characters' cards. Google's day begins at midnight US Pacific time."""
+        """What today has used, for the characters' cards. Google's day begins at midnight US Pacific time, Grok's here at midnight on this computer."""
         now = db.google_time(self.asker.clock())
         midnight = now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
-        return {"free_key": {**self.counts.key(f"{now:%Y-%m-%d}"), "used_up": self.asker.free.used_up(), "resets_at": db.stamp(midnight)}}
+        return {"free_key": {**self.counts.key(f"{now:%Y-%m-%d}"), "used_up": self.asker.free.used_up(), "resets_at": db.stamp(midnight)},
+                "grok": {**self.asker.throttle.today("grok_cli"), "max_steps": self.cfg["executors"]["grok_cli"]["max_steps"]}}
 
     def dlp(self, b: Dict[str, Any]) -> Dict[str, Any]:
         to = str(b["destination"])

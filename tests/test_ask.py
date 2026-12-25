@@ -211,7 +211,7 @@ def test_not_installed_or_not_for_this(make, cfg):
 
 
 @pytest.mark.parametrize("change", [lambda e: e["grok_cli"].update(sees_engineering=True), lambda e: e["grok_cli"].update(sees_code=True), lambda e: e["gemini_cli"]["args"].append("--dangerously-skip-permissions"), lambda e: e["grok_cli"]["args"].append("--yolo"),
-                                    lambda e: e["grok_cli"]["for"].append("audit"), lambda e: e["grok_cli"]["args"].remove("--no-memory"), lambda e: e["grok_cli"]["env"].pop("GROK_CLAUDE_AGENTS_ENABLED"),
+                                    lambda e: e["grok_cli"]["for"].append("audit"), lambda e: e["grok_cli"]["args"].remove("--no-memory"), lambda e: e["grok_cli"]["env"].update(GROK_MAX_RETRIES="3"), lambda e: e["grok_cli"].update(max_steps=30), lambda e: e["grok_cli"]["env"].pop("GROK_CLAUDE_AGENTS_ENABLED"),
                                     lambda e: e["grok_cli"]["args"].__setitem__(e["grok_cli"]["args"].index("--tools") + 1, "web_search,Shell")])
 def test_settings_that_would_open_too_much(cfg, change):
     change(cfg["executors"])
@@ -255,6 +255,33 @@ def test_a_general_question_never_goes_out_unchecked(make):
     a.entries = lambda: OWN
     a.gate.check = lambda *_, **__: dlp_gate.Verdict(False, ["It could not be checked"], ["scanner"])
     assert a.general("Why is the sky blue?")["private"] and not start.calls
+
+
+def test_grok_runs_once_per_question_with_few_steps_and_no_retries(make, cfg):
+    a, start, b = make(out=GROK)
+    assert a.research("What does a U8 motor cost today?")["ok"]
+    again = a.research("what does a U8 motor cost today")
+    assert not again["ok"] and "among your entries" in again["why"] and len(start.calls) == 1
+    argv, _, _, _, env = start.calls[0]
+    assert env["GROK_MAX_RETRIES"] == "0" and int(argv[argv.index("--max-turns") + 1]) == cfg["executors"]["grok_cli"]["max_steps"] <= 10
+    b.clock.sleep(25 * 3600)
+    assert a.research("What does a U8 motor cost today?")["ok"] and len(start.calls) == 2
+
+
+def test_a_run_without_an_answer_counts_and_is_not_started_again(make, cfg):
+    stopped = "\n".join(json.dumps(r) for r in ({"type": "assistant", "message": {"content": [], "usage": {"input_tokens": 500, "cache_read_input_tokens": 9000, "output_tokens": 20}}}, {"type": "max_turns_reached"})).encode()
+    a, start, b = make(out=stopped, code=1)
+    got = a.research("What does a U8 motor cost today?")
+    assert "used up its 8 steps" in got["why"] and a.research("What does a U8 motor cost today?")["why"] == got["why"] and len(start.calls) == 1
+    assert a.throttle.today("grok_cli") == {"runs": 1, "new": 520, "cached": 9000}
+    assert service.Service(cfg, b.db, a.gate, b.router.lease, a).usage({})["grok"] == {"runs": 1, "new": 520, "cached": 9000, "max_steps": 8}
+
+
+def test_the_same_recent_question_is_not_searched_twice_by_grok(make):
+    a, start, _ = make(out=GROK)  # Gemini's plan can't read that, so Grok comes second
+    first, n = a.general("Who won the last race in Demo Town?", live=True), len([c for c in start.calls if "--max-turns" in c[0]])
+    assert first["ok"] and n == 1 and a.general("Who won the last race in Demo Town?", live=True)["ok"]
+    assert len([c for c in start.calls if "--max-turns" in c[0]]) == 1
 
 
 def test_something_recent_is_searched_and_grok_comes_second(make):

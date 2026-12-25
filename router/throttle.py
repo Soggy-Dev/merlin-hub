@@ -63,10 +63,23 @@ class Throttle:
             now = c.execute("SELECT est_pct FROM quota_windows WHERE provider = ? AND window_type = '5HR'", (provider,)).fetchone()["est_pct"]
         return now + 100 * most / self.cfg["windows"][provider]["5HR"]["tokens"]
 
-    def used(self, provider: str, tokens: int, told: Optional[Dict[str, tuple[float, datetime]]] = None) -> None:
+    def spent(self, provider: str, tokens: int, cached: int = 0) -> None:
+        """A call without an answer uses the plan as well."""
+        with self.db.change() as c:
+            c.execute("INSERT INTO usage_events (provider, at, tokens, cached) VALUES (?,?,?,?)", (provider, db.stamp(self.clock()), tokens, cached))
+            self._refresh(c, provider)
+
+    def today(self, provider: str) -> Dict[str, int]:
+        """How often it ran since midnight here, and the tokens: new ones, and those it had read before."""
+        midnight = self.clock().astimezone().replace(hour=0, minute=0, second=0, microsecond=0)
+        with self.db.open() as c:
+            n, tokens, cached = c.execute("SELECT COUNT(*), COALESCE(SUM(tokens), 0), COALESCE(SUM(cached), 0) FROM usage_events WHERE provider = ? AND at >= ?", (provider, db.stamp(midnight))).fetchone()
+        return {"runs": n, "new": tokens - cached, "cached": cached}
+
+    def used(self, provider: str, tokens: int, told: Optional[Dict[str, tuple[float, datetime]]] = None, cached: int = 0) -> None:
         """A call that was answered. `told`: how full the provider says its windows are, and until when that holds."""
         with self.db.change() as c:
-            c.execute("INSERT INTO usage_events VALUES (?,?,?)", (provider, db.stamp(self.clock()), tokens))
+            c.execute("INSERT INTO usage_events (provider, at, tokens, cached) VALUES (?,?,?,?)", (provider, db.stamp(self.clock()), tokens, cached))
             c.execute("DELETE FROM usage_events WHERE at < ?", (db.stamp(self.clock() - timedelta(days=8)),))
             self._refresh(c, provider)
             c.execute("UPDATE quota_windows SET consec_429 = 0, cooldown_until = NULL WHERE provider = ?", (provider,))
@@ -79,7 +92,7 @@ class Throttle:
         t = self.cfg["throttle"]
         with self.db.change() as c:
             self._refresh(c, provider)
-            c.execute("INSERT INTO usage_events VALUES (?,?,0)", (provider, db.stamp(self.clock())))
+            c.execute("INSERT INTO usage_events (provider, at) VALUES (?,?)", (provider, db.stamp(self.clock())))
             n = (c.execute("SELECT MAX(consec_429) FROM quota_windows WHERE provider = ?", (provider,)).fetchone()[0] or 0) + 1
             seconds = t["backoff_429_sec"][min(n, len(t["backoff_429_sec"])) - 1]
             if n >= t["circuit_breaker_429_threshold"]:

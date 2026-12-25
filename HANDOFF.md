@@ -17,6 +17,7 @@ Updated 2026-12-24, night. This file is public, like the whole repo. On the owne
 
 - **The job of 2026-12-24, late** (seven parts, each committed on its own):
   1. **Free Gemini key, done**: `[free_key]` counts every request of a Google day together (spoken, second model, audits, "think harder"). The last 100 of 240 are for spoken questions, and audits wait. `/usage` on the router, `/api/usage` on the hub, shown on Gemini's card by `components/hall/Allowance.tsx`.
+  2. **Grok, done**: one run per question (`Asker._once`; the same research question again within a day is refused, a live one within an hour gets the same answer), 8 steps at most, no retries (left alone, Grok repeats a failed request up to 15 times). A run without an answer counts too. Today's tokens are on his card. Not yet tried with the real Grok, because no test calls were wanted. The calls of Dec 24, 23:39 to 23:41 UTC did not come from M.E.R.L.I.N.: see the private notes.
 
 ## Left
 1. **Live questions on the plan**: ask one ("Who won the last Formula One race?") once the allowance is free. The hub now stops waiting for `agy` as soon as its answer is there, which should save up to 5 s; that is tested only with a stand-in program. The quick model was changed from `gemini-helium-low` to `gemini-helium-medium` after the last live answer in the hall, and Grok as the second choice has only been tested with made-up answers.
@@ -54,7 +55,7 @@ The desktop icon starts everything. After a change, restart what changed:
 
 | Tests | Command | Last result |
 |---|---|---|
-| Router | `.venv\Scripts\python -m pytest -q tests` | 188 passed |
+| Router | `.venv\Scripts\python -m pytest -q tests` | 193 passed |
 | Hub | `bash local/dev/hubtests.sh v2`, then `v1` | 207 each, 26 skipped |
 | Briefing and voice | `bash local/dev/brief.sh` | 245 passed |
 | Hall | `cd frontend; npm test; npx tsc --noEmit` | 50 passed, no type errors |

@@ -34,6 +34,7 @@ export async function askGrok(question: string): Promise<{ id: string; why: stri
 
 /** What today has used of the owner's allowances. Google's own limits aren't known here: `per_day` is what M.E.R.L.I.N. allows itself. */
 export interface Usage {
+  grok?: { runs: number; new: number; cached: number; max_steps: number }; // tokens since midnight
   free_key?: { used: number; left: number; per_day: number; kept_for_spoken: number; left_for_audits: number; spoken: number; used_up: boolean; resets_at: string };
 }
 export const usageToday = async (): Promise<Usage> => { try { const r = await fetch(`${API_URL}/api/usage`); return r.ok ? await r.json() : {}; } catch { return {}; } };
