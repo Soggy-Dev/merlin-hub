@@ -7,7 +7,6 @@
 *.key
 
 # Private notes and working files of this installation
-HANDOFF.md
 CLAUDE.md
 .claude/
 design-refs/
