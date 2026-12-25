@@ -1,6 +1,7 @@
 # Starts everything M.E.R.L.I.N. needs and opens the hall in a window of its own, or stops it all again with -Stop.
 # Run by the desktop shortcuts that install.ps1 makes. Nothing here is reachable from outside this computer.
-param([switch]$Stop, [switch]$NoWindow)
+# -Again: the hall's page has crashed (briefing/hall_window.py): what is left of its window is shut, and it is opened as always.
+param([switch]$Stop, [switch]$NoWindow, [switch]$Again)
 $ErrorActionPreference = 'Stop'
 $Root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $Front = Join-Path $Root 'frontend'
@@ -78,9 +79,10 @@ if ($Stop) {
 # ---------------------------------------------------------------- start
 $created = $false
 $mutex = New-Object Threading.Mutex($true, 'Local\MERLIN-launcher', [ref]$created)
-$open = Get-EdgeWindow $Profile_
+$open = if (-not $Again) { Get-EdgeWindow $Profile_ }
 if ($open) { if ([Win.Api]::IsIconic($open.MainWindowHandle)) { [void][Win.Api]::ShowWindow($open.MainWindowHandle, 9) }; [void][Win.Api]::SetForegroundWindow($open.MainWindowHandle) }
 if (-not $created) { exit } # a double click while it is already starting
+if ($Again) { Write-Log 'The hall crashed, so it is opened again'; Close-Edge $Profile_ }
 if ((Test-Path $Log) -and (Get-Item $Log).Length -gt 500kb) { Remove-Item $Log -Confirm:$false }
 
 $Edge = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe' -ErrorAction SilentlyContinue).'(default)'

@@ -118,7 +118,7 @@ MIT Licensed. See [CONTRIBUTING.md](CONTRIBUTING.md) to help expand parsers, con
 
 ## Desktop icon (Windows)
 
-`powershell -ExecutionPolicy Bypass -File tools\launcher\install.ps1` puts two icons on the desktop.
+`powershell -ExecutionPolicy Bypass -File tools\launcher\install.ps1` puts two icons on the desktop. If the hall's page crashes, the briefing program writes the error and the memory of the last minutes to `%LOCALAPPDATA%\MERLIN\hall-crashes.jsonl` and opens the hall again, once (`local/briefenv/Scripts/pip install psutil`).
 
 - **M.E.R.L.I.N** starts what is not running yet (the router, Docker Desktop, the database and backend, the hall's production build, God's Eye View, the briefing, the dashboard, and the gateway and tunnel once `CLOUDFLARE_TUNNEL_TOKEN` is set) and opens the hall in an Edge window with a profile of its own. On mains power that window uses the fast graphics chip, on battery the frugal one; this is decided when it opens.
 - **Stop M.E.R.L.I.N** closes the window and stops all of it, the tunnel included. Entries are kept and Docker Desktop stays open.

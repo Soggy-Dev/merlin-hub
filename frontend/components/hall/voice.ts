@@ -6,7 +6,7 @@ import { loud } from "./music";
 import { speaker } from "./ears";
 
 /** The voice of Merlin and of the banker. It is made on this computer, one sentence at a time, so the first is heard while the next is still being made. */
-const HERE = process.env.NEXT_PUBLIC_BRIEFING_URL || "http://127.0.0.1:8787";
+export const HERE = process.env.NEXT_PUBLIC_BRIEFING_URL || "http://127.0.0.1:8787";
 export type Who = "merlin" | "banker";
 export interface Manner { voice: string; banker: string; listen: boolean; captions: boolean; game?: string; warm?: { ready: boolean; model: boolean; why: string } | null; volume: number; banker_volume: number; speed: number; banker_speed: number; ears: string; muted: boolean; quiet: boolean; from: string; to: string; hush: boolean; here: boolean; hears: boolean; locked: boolean; choices: { id: string; name: string }[]; banker_choices: { id: string; name: string }[] }
 interface State { manner: Manner | null; speaking: string; trouble: string }

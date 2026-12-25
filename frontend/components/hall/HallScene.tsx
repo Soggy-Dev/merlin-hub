@@ -34,6 +34,7 @@ import { useFrame } from "./frame";
 import { aside, flight, fovIn, HOLD, LEAST, SAFE, SECONDS, type Way } from "./vault/safe";
 import Portal, { diveOf, type Gate, type Passage } from "./Portal";
 import { FOV, fovFor, HALL, HOME, ORB, ORB_POSE, type Pose } from "./view";
+import { broke } from "./broke";
 
 const Treasury = lazy(() => import("./vault/room/Treasury")); // fetched when the vault's door is opened, not before
 
@@ -217,10 +218,12 @@ function Setup() {
     gl.shadowMap.needsUpdate = true;
     const again = () => location.reload(); // the graphics chip was switched or restarted, and everything on it is gone
     // The browser keeps a page that was left, for the back button, with everything it holds on the graphics chip. The hall lets go of it, and starts anew when it is come back to.
-    const leave = () => { gl.domElement.removeEventListener("webglcontextrestored", again); gl.forceContextLoss(); }, back = (e: PageTransitionEvent) => { if (e.persisted) again(); };
-    gl.domElement.addEventListener("webglcontextrestored", again);
+    let wait: ReturnType<typeof setTimeout>;
+    const lost = () => { void broke("picture", "the graphics chip dropped the hall's picture").then((may) => { if (may) wait = setTimeout(again, 10_000); }); }; // mostly the browser brings it back before that
+    const leave = () => { gl.domElement.removeEventListener("webglcontextlost", lost); gl.domElement.removeEventListener("webglcontextrestored", again); gl.forceContextLoss(); }, back = (e: PageTransitionEvent) => { if (e.persisted) again(); };
+    gl.domElement.addEventListener("webglcontextlost", lost); gl.domElement.addEventListener("webglcontextrestored", again);
     window.addEventListener("pagehide", leave); window.addEventListener("pageshow", back);
-    return () => { gl.domElement.removeEventListener("webglcontextrestored", again); window.removeEventListener("pagehide", leave); window.removeEventListener("pageshow", back); };
+    return () => { clearTimeout(wait); gl.domElement.removeEventListener("webglcontextlost", lost); gl.domElement.removeEventListener("webglcontextrestored", again); window.removeEventListener("pagehide", leave); window.removeEventListener("pageshow", back); };
   }, [gl]);
   useEffect(() => {
     if (!new URLSearchParams(location.search).has("probe")) return;

@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Dict
 
-from . import always, caller
+from . import always, caller, hall_window
 from . import ears as speech
 from . import machine, music, names, talk, warm, write
 from .sources.inside import memory
@@ -77,6 +77,7 @@ class Worker(threading.Thread):
             self.ears.chosen, self.ears.names = private.ears_model, lambda: names.gather(private, store)
             private.playing = game
             self.warm = private.warm = warm.Warm(cfg, brain, self.ears, private.lines)
+            self.window = hall_window.Window()
             self.always = always.Listener(lambda sound: self.ears.hear(sound, sure=True), private.talk.clear)
 
     def stay(self) -> bool:
@@ -86,6 +87,7 @@ class Worker(threading.Thread):
     def run(self):
         if self.private:
             self.warm.start()
+            self.window.start()
         while True:
             try:
                 self.ears.rest(keep=self.stay())
@@ -306,6 +308,13 @@ def handler(cfg, store, brain, worker, private=None):
                     return self.clip(dict(urllib.parse.parse_qsl(self.path.partition("?")[2])))
                 how, given = private.posts.get(self.path[9:]), self.body()
                 return self.told(how, given) if how and given is not None else self.reply(400 if how else 404, {"error": "not something I can do"})
+            if self.path == "/crash":  # the hall's page says that something broke; the answer is whether it may load itself anew
+                if not self.of_the_hall():
+                    return
+                given = self.body(8000)
+                if not given or not isinstance(given.get("error"), str):
+                    return self.reply(400, {"error": "not an error"})
+                return self.reply(200, {"again": worker.window.crash("picture" if given.get("what") == "picture" else "error", given["error"], itself=True)})
             size = int(self.headers.get("Content-Length") or 0) if (self.headers.get("Content-Length") or "0").isdigit() else 0
             if self.path in ("/hear", "/hear?part=1"):
                 if not worker.ears.here or size % 2 or not speech.RATE // 2 < size <= speech.RATE * 2 * speech.LONGEST or self.headers.get("Content-Type") != "application/octet-stream":

@@ -234,3 +234,8 @@
 .cut strong { display: block; font-size: 23px; font-weight: 600; line-height: 1.15; color: #7d1216; }
 /* On the way into the vault and inside it, nothing of the hall's own page is there. */
 .hall:not([data-vault="shut"]) :is(.sound, .status, .agentName, .orbName, .card, .cut, .dot, .plate, .part) { opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 200ms; }
+
+/* The page has failed, see error.tsx. */
+.broken { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 22px; padding: 24px; background: #070504; color: #ffe9c4; font: 24px/1.35 var(--font-fell), serif; text-align: center; }
+.broken p { margin: 0; max-width: 30em; text-wrap: balance; }
+.broken button { min-height: 44px; padding: 6px 22px 8px; border: 1px solid #a8763a; border-radius: 4px; background: #241208; color: inherit; font: inherit; cursor: pointer; } .broken button:hover { background: #3a1e0d; } .broken button:focus-visible { outline: 2px solid #ffc873; outline-offset: 2px; }

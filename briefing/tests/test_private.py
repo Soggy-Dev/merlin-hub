@@ -600,6 +600,16 @@ class Doors(Case):
                 self.assertNotIn("http://localhost:3100", got.get("Access-Control-Allow-Origin") or "") if head.get("Origin") != "http://localhost:3100" else None
             self.assertEqual(self.ask("/private/key", {"name": "finnhub", "value": "x" * 20}, **head)[0], 403)
 
+    def test_only_the_hall_can_say_that_it_broke(self):
+        with mock.patch("briefing.hall_window.Window.crash", return_value=True) as crash:
+            for head in ({}, {"Origin": "http://localhost:3000"}, {"Origin": "https://evil.example"}):
+                self.assertEqual(self.ask("/crash", {"error": "x"}, **head)[0], 403)
+            self.assertEqual(self.ask("/crash", {"error": 5}, **self.hall)[0], 400)
+            crash.assert_not_called()
+            code, body, _ = self.ask("/crash", {"what": "error", "error": "TypeError"}, **self.hall)
+            self.assertEqual((code, json.loads(body)), (200, {"again": True}))
+            crash.assert_called_once_with("error", "TypeError", itself=True)
+
     def test_keys_go_in_and_never_come_out(self):
         code, said, _ = self.ask("/private/key", {"name": "finnhub", "value": "abcdefabcdefabcdefab"}, **self.hall)
         self.assertEqual(code, 200)
