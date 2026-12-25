@@ -1,0 +1,84 @@
+# What Graphify may never read. It also follows .gitignore; the private paths are repeated here so they stay out
+# even if .gitignore changes or someone runs it with --no-gitignore.
+
+# Keys, tokens and environment files
+.env
+.env.*
+*.env
+*.env.local
+*.pem
+*.key
+*.p12
+*.pfx
+*credentials*.json
+*secret*.json
+*token*.json
+
+# Private data: entries, uploads, hand-offs, notes, bank and briefing files
+local/
+data/
+uploads/
+handoffs/
+inbox/
+artifacts/
+backups/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite*
+*.sql
+*.dump
+*.bundle
+*.log
+*.har
+
+# Configs and the private rules for the agents
+config/
+.claude/
+.mcp.json
+claude_desktop_config*.json
+docker-compose*.yml
+AGENTS.md
+CLAUDE.md
+GEMINI.md
+
+# Character designs
+design-refs/
+frontend/public/models/
+*.blend
+*.blend1
+*.glb
+*.gltf
+
+# Screenshots and recordings
+.playwright-mcp/
+screenshots/
+recordings/
+test-results/
+playwright-report/
+
+# Virtual environments
+.venv/
+venv/
+
+# Node
+node_modules/
+package-lock.json
+
+# AI models
+*.gguf
+*.safetensors
+*.onnx
+
+# Build output, caches and third-party decoders
+.next/
+.next-hall/
+frontend/out/
+dist/
+frontend/next-env.d.ts
+*.tsbuildinfo
+__pycache__/
+.pytest_cache/
+frontend/public/basis/
+frontend/public/draco/
+graphify-out/
