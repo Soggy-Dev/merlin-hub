@@ -456,7 +456,7 @@ def test_the_service(web, monkeypatch):
     code, got = web("/spend/reserve", {"ref": "a", "model": "gemini-helium", "worst": 100_000, "before": 1_000_000})
     assert code == 200 and web("/spend", {"before": 1_000_000})[1]["spent_micros"] == 1_100_000
     assert web("/spend/settle", {"row": got["row"], "model": "gemini-helium", "tokens_in": 1000, "tokens_out": 100})[1]["micros"] == 2250
-    assert web("/spend/reserve", {"ref": "a", "model": "gemini-helium", "worst": 5_000_000})[0] == 409
+    assert web("/spend/reserve", {"ref": "a", "model": "gemini-helium", "worst": 7_000_000})[0] == 409
     assert [web("/calls/take", {"day": "2026-12-10", "model": "m", "cap": 3, "at_least": 1})[1]["ok"] for _ in range(3)] == [True, True, False]
     assert web("/calls/on", {"day": "2026-12-10"})[1] == {"m": [3, 0]} and web("/gpu/switch", {"to": "paused"})[1]["manual"] == "paused" and web("/gpu/gemma")[1]["why"]
     monkeypatch.setenv("GEMINI_PAID_API_KEY", "made-up-free-key")

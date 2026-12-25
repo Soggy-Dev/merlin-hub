@@ -34,7 +34,7 @@ Updated 2026-12-25, midday. This file is public, like the whole repo. On the own
 - **The job of 2026-12-25, midday** (three parts):
   1. **Graphify, done**: `.graphifyignore` is in Git, `graphify-out/` stays out. The map is made without an AI model: `graphify extract . --code-only`. Use it with function names (`graphify explain _sent_topic`), not with sentences, and check the code: it knows neither web requests between programs nor conditions.
   2. **Topic names, done**: the topic of an entry may be called `domain` or `division`, through the local server, connected apps and the JSON way. The rule is `_sent_topic` in `backend/main.py`: division counts if both came; one that isn't a topic is logged as `[topics] WARNING`, and the entry is sorted as usual. Before, connected apps got no word that their `domain` was ignored, and a wrong `division` was refused. The entries this may have touched are listed in `local/topic-check-20261225.md`; none was moved.
-  3. **Private limits, done**: the spending cap, the usage limits and the game folders are in `local/settings/merlin.toml`. `router/settings.py` puts them over `config/merlin.toml`, which now holds low examples that count when the private file is missing or broken. The hub asks the router for the money limits (`/limits`, `limits()` in `backend/spend.py`), because no container may see `local/`: `briefing/proof.py` checks that. Together the two files give exactly the settings of before. Tests use made-up limits.
+  3. **Private limits, done**: the spending cap, the usage limits and the game folders are in `local/settings/merlin.toml`. `router/settings.py` puts them over `config/merlin.toml`, which now holds low examples that count when the private file is missing or broken. The hub asks the router for the money limits (`/limits`, `limits()` in `backend/spend.py`), because no container may see `local/`: `briefing/proof.py` checks that. Together the two files give exactly the settings of before. Tests use made-up limits. The most that can be approved for one audit is the month's cap from the same place (`api_run_audit` in `backend/main.py`), and the low one while the router hasn't said the owner's.
 
 ## Left
 0. **Start the new hub and router**: `docker compose up -d --build backend`, then stop and start M.E.R.L.I.N. with its icons. The icon alone doesn't build the hub. Do both together: an old hub that is only restarted reads the low example limits.
@@ -76,7 +76,7 @@ The desktop icon starts everything. After a change, restart what changed:
 | Tests | Command | Last result |
 |---|---|---|
 | Router | `.venv\Scripts\python -m pytest -q tests` | 208 passed |
-| Hub | `bash local/dev/hubtests.sh v2`, then `v1` | 218 each, 26 skipped |
+| Hub | `bash local/dev/hubtests.sh v2`, then `v1` | 220 each, 26 skipped |
 | Briefing and voice | `bash local/dev/brief.sh` | 260 passed |
 | Hall | `cd frontend; npm test; npx tsc --noEmit` | 56 passed, no type errors |
 

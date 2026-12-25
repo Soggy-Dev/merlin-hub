@@ -568,6 +568,27 @@ class Button(Base):
             self.assertEqual(self.press(origin=None, **given)[0], 403)
         self.assertEqual(self.press(neon=True, approve_usd=0.4)[1].call_args.kwargs, {"best": True, "approved": 400_000, "later": []})
 
+    def test_an_ok_is_never_for_more_than_the_months_cap(self):
+        self.add(**DRONE)
+        cap = fake_router.CAP / 1e6
+        self.assertEqual(self.press(approve_usd=cap)[1].call_args.kwargs["approved"], fake_router.CAP)
+        main.auditor.IN_FLIGHT.discard("e1")
+        code, started = self.press(approve_usd=cap + 0.01)
+        self.assertEqual((code, started.called), (422, False))
+        self.assertEqual(self.press(origin=None, approve_usd=cap + 0.01)[0], 403)  # a stranger doesn't learn the limit
+        for bad in (float("inf"), float("nan"), -1):
+            with self.assertRaises(ValueError):
+                main.AuditRequest(approve_usd=bad)
+
+    def test_without_the_owners_limits_an_ok_goes_no_further_than_the_low_cap(self):
+        self.add(**DRONE)
+        self.router.away = True
+        low = spend.CAP / 1e6
+        self.assertLess(spend.CAP, fake_router.CAP)
+        code, started = self.press(approve_usd=low + 0.01)
+        self.assertEqual((code, started.called), (422, False))
+        self.assertNotEqual(self.press(approve_usd=low)[0], 422)
+
     def test_neon_isnt_for_other_work_and_finances_never_start(self):
         self.add(**SHOP)
         self.assertEqual(self.press(neon=True)[0], 409)

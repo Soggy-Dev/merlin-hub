@@ -528,7 +528,7 @@ async def api_update_submission(sub_id: str, req: FlagsRequest, request: Request
 
 class AuditRequest(BaseModel):
     neon: bool = False  # the dearer model, for the entries that matter
-    approve_usd: float = Field(0, ge=0, le=5)  # the owner saw the most it can cost and said yes
+    approve_usd: float = Field(0, ge=0, allow_inf_nan=False)  # the owner saw the most it can cost and said yes. Never more than the month's cap, see api_run_audit
     with_ids: List[str] = Field(default_factory=list, max_length=3)  # later entries that correct this one: the auditor reads them too
 
 
@@ -568,6 +568,8 @@ async def api_run_audit(sub_id: str, request: Request, req: Optional[AuditReques
     req = req or AuditRequest()
     if (req.neon or req.approve_usd) and (request.headers.get("origin") or "").lower() not in ALLOWED_ORIGINS:
         raise HTTPException(status_code=403, detail="Only the hall or the dashboard may choose Neon or approve a cost")
+    if req.approve_usd and req.approve_usd * 1e6 > (cap := spend.limits()["cap"]):  # the owner's own, from the router; the low one when it can't say
+        raise HTTPException(status_code=422, detail=f"One audit can't be approved for more than the month's {spend.usd(cap)}")
     item = get_submission(sub_id)
     if not item:
         raise HTTPException(status_code=404, detail="Submission not found")
