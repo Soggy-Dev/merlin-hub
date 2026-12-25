@@ -12,6 +12,9 @@ STYLE = {  # for the model, when it words something longer
     "banker": "You are the owner's private banker of the old school: formal, polite, brief. Never shorten words (write 'I am', not 'I'm'). No slang, no exclamation marks, no flattery. Say 'Sir' once at most.",
 }
 
+EAR = ("It is read out, so write for the ear: whole, connected sentences in everyday words, joined with words such as 'so', 'because' or 'which means'. No lists, brackets or markup. "
+       "Where a number would mean little to a listener, say in a few words what it means, but only from what stands in the notes.")
+
 # key -> who -> ways to say it. {} are filled in by code.
 LINES: Dict[str, Dict[str, List[str]]] = {
     "hello": {"merlin": ["Good {part}, Sir. It’s {day}."], "banker": ["Good {part}, Sir. Today is {day}."]},

@@ -28,14 +28,15 @@ export const tune = async (b: Partial<Manner>) => {
   try { set({ manner: await (await ask("voice", b)).json() }); } catch { void readManner(); }
 };
 
-let ctx: AudioContext | null = null, level: GainNode | null = null, ear: AnalyserNode | null = null, turn = 0, whose: Who = "merlin", now: AudioBufferSourceNode | null = null, raf = 0;
+let ctx: AudioContext | null = null, level: GainNode | null = null, ear: AnalyserNode | null = null, turn = 0, whose: Who = "merlin", raf = 0, until = 0; // `until`: when the sound that was scheduled last is over, by the clock of the sound card
+const sounding = new Set<AudioBufferSourceNode>();
 function listen() { // how loud the voice is at this moment, for the orb
   const d = new Uint8Array(ear!.fftSize); ear!.getByteTimeDomainData(d);
   let sum = 0; for (const x of d) sum += ((x - 128) / 128) ** 2;
   loud.voice = Math.min(1, Math.sqrt(sum / d.length) * 5.5); raf = requestAnimationFrame(listen);
 }
 export function stop() {
-  turn++; now?.stop(); now = null; cancelAnimationFrame(raf); loud.voice = 0;
+  turn++; for (const s of sounding) s.stop(); sounding.clear(); until = 0; cancelAnimationFrame(raf); loud.voice = 0;
   if (state.speaking) set({ speaking: "" });
 }
 /** Which loudspeaker the voices come from. One that is gone is the Windows default again. */
@@ -50,7 +51,8 @@ const ready = () => { if (!ctx) { ctx = new AudioContext(); level = ctx.createGa
 const full = () => (whose === "banker" ? state.manner?.banker_volume : state.manner?.volume) ?? 80;
 /** Softer while somebody seems to speak, so that they are heard better, and as before if it was nothing. */
 export const duck = (on: boolean) => { if (ctx && level && state.speaking) level.gain.setTargetAtTime((full() / 100) * (on ? 0.25 : 1), ctx.currentTime, 0.04); };
-const play = (sound: AudioBuffer, mine: number) => new Promise<void>((done) => { if (mine !== turn) return done(); const s = ctx!.createBufferSource(); s.buffer = sound; s.connect(level!); s.onended = () => done(); now = s; s.start(); });
+/** Begins exactly when the piece before it is over: that is known to the sound card beforehand, while a message that something has ended comes late, and is heard as a hitch. */
+const play = (sound: AudioBuffer, mine: number) => new Promise<void>((done) => { if (mine !== turn) return done(); const s = ctx!.createBufferSource(); s.buffer = sound; s.connect(level!); s.onended = () => { sounding.delete(s); done(); }; sounding.add(s); const at = Math.max(ctx!.currentTime, until); until = at + sound.duration; s.start(at); });
 
 const make = async (p: string, how: { who?: Who; voice?: string; sample?: boolean; line?: string }) => ctx!.decodeAudioData(await (await ask("say", { text: p, who: how.who, voice: how.voice, sample: how.sample, line: how.line })).arrayBuffer());
 /** The sound of what he says next, made while he is still speaking, so that one sentence follows the other without a gap. */
@@ -74,11 +76,13 @@ export async function speak(id: string, text: string, how: { unasked?: boolean; 
     let next = parts.length ? how.made?.catch(() => make(parts[0], how)) ?? make(parts[0], how) : null; cancelAnimationFrame(raf); raf = requestAnimationFrame(listen);
     if (next && how.by && !(await Promise.race([next.then(() => true), new Promise<boolean>((r) => setTimeout(() => r(false), Math.max(0, how.by! - Date.now())))])) && mine === turn)
       await play(await ctx!.decodeAudioData(await (await ask("say", { text: "", who: how.who, line: "thinking" })).arrayBuffer()), mine);
+    let heard: Promise<void> = Promise.resolve(), before = heard; // each piece is made while the one before is heard, and handed over as soon as it is there
     for (let i = 0; next && mine === turn; i++) {
       const sound = await next; next = i + 1 < parts.length && mine === turn ? make(parts[i + 1], how) : null; next?.catch(() => {});
       if (!i && mine === turn) how.begun?.();
-      await play(sound, mine);
+      await before; before = heard; heard = play(sound, mine); // never more than one waits its turn, so stopping him wastes little
     }
+    await heard;
     if (mine !== turn) return false;
     stop(); return true;
   } catch (e) { if (mine === turn) { stop(); if (!how.unasked) set({ trouble: (e as Error).message }); } return false; }

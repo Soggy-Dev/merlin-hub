@@ -13,7 +13,7 @@ import wave
 
 from voice_times import ROOT, TAIL, ask  # noqa: F401
 
-BASE, SLOW, SOUND = "http://127.0.0.1:8787", 0.8, 1.7  # after this long without an answer, or without its sound, the hall lets him say "One moment, Sir"
+BASE, SLOW, SOUND = "http://127.0.0.1:8787", 1.1, 1.7  # after this long without an answer, or without its sound, the hall lets him say "One moment, Sir"
 ASKED = {
     "general": ["Explain Iron Man, the first movie.", "Who plays him?", "Go deeper.", "Why is the sky blue?", "How does a jet engine work?", "When did the Berlin Wall fall?", "I can't sleep. Any advice?", "Tell me a joke.", "Who won the last Formula One race?", "What is the capital of Australia?"],
     "own": ["What needs me?", "How did my stocks do today?", "What's next on my calendar?", "How's the weather tomorrow?", "Did I spend more this month than last month?"],
@@ -38,7 +38,7 @@ def length(sound):
 
 
 def one(text, hide):
-    """Works out when each thing would be heard in the hall (Mic.tsx): "One moment, Sir" after 0.8 s without an answer, and the answer when its sound is there and that line is over."""
+    """Works out when each thing would be heard in the hall (Mic.tsx): "One moment, Sir" after 1.1 s without an answer, and the answer when its sound is there and that line is over."""
     said, hear = heard(text)
     moment = length(ask(BASE, "/private/say", {"text": "", "who": "merlin", "line": "thinking"}))
     t, line, start, over, whole = time.perf_counter(), None, None, 0.0, []

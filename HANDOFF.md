@@ -18,6 +18,7 @@ Updated 2026-12-24, night. This file is public, like the whole repo. On the owne
 - **The job of 2026-12-24, late** (seven parts, each committed on its own):
   1. **Free Gemini key, done**: `[free_key]` counts every request of a Google day together (spoken, second model, audits, "think harder"). The last 100 of 240 are for spoken questions, and audits wait. `/usage` on the router, `/api/usage` on the hub, shown on Gemini's card by `components/hall/Allowance.tsx`.
   2. **Grok, done**: one run per question (`Asker._once`; the same research question again within a day is refused, a live one within an hour gets the same answer), 8 steps at most, no retries (left alone, Grok repeats a failed request up to 15 times). A run without an answer counts too. Today's tokens are on his card. Not yet tried with the real Grok, because no test calls were wanted. The calls of Dec 24, 23:39 to 23:41 UTC did not come from M.E.R.L.I.N.: see the private notes.
+  3. **Natural voice, done** (same voice): `briefing/units.py` and `words.py` turn every number and unit into words, rounded for the ear and by context ("60 nm" with a motor is newton meters); the screen keeps the exact value. `voice.pieces` cuts only after a sentence, at a comma or before a new clause, each voice has one steady loudness, and the hall hands the pieces to the sound card ahead of time (`voice.ts`). The instructions in `backend/world.py`, `general.py` and `manner.EAR` ask for connected sentences and what a number means. Eight threads instead of six make up for the longer first piece: first sound of a general answer 0.94 s instead of 0.83. Ten answers before and after are in `local/voice-samples/`.
 
 ## Left
 1. **Live questions on the plan**: ask one ("Who won the last Formula One race?") once the allowance is free. The hub now stops waiting for `agy` as soon as its answer is there, which should save up to 5 s; that is tested only with a stand-in program. The quick model was changed from `gemini-helium-low` to `gemini-helium-medium` after the last live answer in the hall, and Grok as the second choice has only been tested with made-up answers.
@@ -30,7 +31,7 @@ Updated 2026-12-24, night. This file is public, like the whole repo. On the owne
 - **Testing uses the allowance.** `[windows]` in `config/merlin.toml` is the hub's own cautious guess: 400,000 tokens in 5 hours for Gemini's plan, 200,000 for Grok's. A question that is looked up costs about 12,000 to 15,000. At 70% the rest is kept for live questions; at 85% nothing is sent until it is below 60%. The free key gets at most 100 requests a day to each of the two fast models and 240 in all, also a guess.
 - **Tests leave at least half to the owner** (`[tests]`): `tools/twenty_questions.py` and `tools/try_cli.py` stop at 50%, and answers are kept in `local/test-answers.json` and played again. Changing `[quick]` or the instructions makes them new. `briefing/tests/__init__.py` cuts the unit tests off from the running router; before that, one of them asked Google for real.
 - **Where the 29 seconds went**: `agy` started in 3 s, wrote for 17 to 19 s with all of it waited for, and closed down for 5 s after its answer was there.
-- **What a spoken answer costs now**: hearing 0.5 s, checks 0.3 s, Google mostly 0.6 to 1 s (now and then 2 to 4), voice about 1 s on the processor. "One moment, Sir" (1.2 s) is only said when there is no answer after 0.8 s.
+- **What a spoken answer costs now**: hearing 0.5 s, checks 0.3 s, Google mostly 0.6 to 1 s (now and then 2 to 4), voice about 1 s on the processor. "One moment, Sir" (1.2 s) is only said when there is no answer after 1.1 s: at 0.8 it often held up an answer that had just come.
 - **"Low" thinking is no better than "minimal"** for these short answers and twice as slow (10 questions each, 2 models).
 - **A word that is also in the owner's notes costs 1 to 2 s more**, because the notes are searched first ("neutral point").
 - **The first lookup after a restart is slow**: up to about 30 seconds, later ones mostly 7 to 14. The model on this computer takes about 15 s to load when the hall has been closed; until then facts go to the free key.
@@ -57,7 +58,7 @@ The desktop icon starts everything. After a change, restart what changed:
 |---|---|---|
 | Router | `.venv\Scripts\python -m pytest -q tests` | 193 passed |
 | Hub | `bash local/dev/hubtests.sh v2`, then `v1` | 207 each, 26 skipped |
-| Briefing and voice | `bash local/dev/brief.sh` | 245 passed |
+| Briefing and voice | `bash local/dev/brief.sh` | 248 passed |
 | Hall | `cd frontend; npm test; npx tsc --noEmit` | 50 passed, no type errors |
 
 `bash local/dev/all.sh` runs all four side by side in half a minute, and `bash local/dev/commit.sh "<message>"` runs Betterleaks, commits and pushes. `tools/load.py` measures what each part asks of the computer.

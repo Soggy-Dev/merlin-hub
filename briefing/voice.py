@@ -2,6 +2,7 @@
 With `pip install misaki[en]` it reads the phonetic spelling it was trained on. Without that it gets eSpeak’s, and says many words wrong. How flat a voice sounds is another matter and lies in the voice itself: Fable moves most, George least, a blend in between."""
 import importlib.util
 import io
+import os
 import re
 import threading
 import time
@@ -13,20 +14,24 @@ from typing import Any, Dict, List
 from .aloud import aloud
 
 STAY = 300  # seconds the voice stays in memory after it last spoke, once the hall is closed
-FIRST = (42, 110, 190)  # letters in the first pieces: each is made while the one before is heard, and the first is waited for
+FIRST = (62, 150)  # letters in the first pieces: each is made while the one before is heard, and the first is waited for (about a second)
 LONGEST = 700  # characters in one go; the hall asks sentence by sentence
 VOICES = {"george": ("George", {"bm_george": 1.0}, "en-gb"), "fable": ("Fable", {"bm_fable": 1.0}, "en-gb"), "blend": ("George and Fable", {"bm_george": 0.6, "bm_fable": 0.4}, "en-gb"),
           "lewis": ("Lewis", {"bm_lewis": 1.0}, "en-gb"), "daniel": ("Daniel", {"bm_daniel": 1.0}, "en-gb"), "michael": ("Michael, American", {"am_michael": 1.0}, "en-us")}
 FOR = {"merlin": ("blend", "george", "fable"), "banker": ("lewis", "daniel", "michael")}  # who may speak with which
 PAUSE = 0.12  # seconds left after "one moment": the answer may be waiting for it to end
 PACE = 1.0  # as the voice was recorded; stretched, it drags
-BREATH, COMMA = 0.32, 0.06  # seconds of silence after a sentence, or the next one treads on its heels, and after a part of one
+BREATH, COMMA = 0.34, 0.14  # seconds of silence after a sentence, or the next one treads on its heels, and after a part of one
 LEVEL = 0.085  # how loud speech is made, on average: one voice is recorded half as loud as another
+EVEN = 0.25  # how much of its own loudness a piece adds to what is known of the voice: every piece set to LEVEL on its own would make the joins jump
 SAMPLE = {"merlin": "Good evening, Sir. It’s Tuesday, December 22, and the rain should clear by 9:30 PM. Nothing is on your calendar until tomorrow, and you’re up 2% today. The S&P managed 1.",
           "banker": "Good evening, Sir. I am pleased to report a rise of 14% over the last month. The market as a whole advanced 3%. The books are in order, and the vault is quiet."}
 
-SAID = [(r"\bM\.E\.R\.L\.I\.N\.?", "Merlin"), (r"\bS&P\b", "S and P"), (r"\s&\s", " and "), (r"\bNWS\b", "National Weather Service"), (r"\be\.g\.", "for example"), (r"\bi\.e\.", "that is"), (r"\bvs\.?(?=\s)", "versus"), (r"\bapprox\.", "approximately"),
-        (r"°\s?F\b", " degrees"), (r"°\s?C\b", " degrees Celsius"), (r"(?<=\d)\s?mph\b", " miles an hour"), (r"(?<=\d)\s?km/h\b", " kilometres an hour"), (r"[−–](?=\$?\d)", "minus "), (r"\s[–—]\s", ", ")]
+SAID = [(r"\bM\.E\.R\.L\.I\.N\.?", "Merlin"), (r"\bNWS\b", "National Weather Service"), (r"\be\.g\.", "for example"), (r"\bi\.e\.", "that is"), (r"\bvs\.?(?=\s)", "versus"), (r"\betc\.(?=\s+[A-Z]|\s*$)", "and so on."), (r"\betc\.", "and so on"),
+        (r"\bapprox\.", "approximately"), (r"\bmax\.(?=\s)", "maximum"), (r"\bmin\.(?=\s[a-z])", "minimum"), (r"\bavg\.?(?=\s)", "average"), (r"\bincl\.", "including"), (r"\bw/o\s", "without "), (r"\bw/\s?", "with "), (r"\bNo\.\s?(?=\d)", "number "), (r"\bJr\.?(?=\W|$)", "Junior"), (r"\bSr\.(?=\W|$)", "Senior"),
+        (r"\bL/D\b", "lift to drag ratio"), (r"\bAoA\b", "angle of attack"), (r"\bASAP\b", "as soon as possible"), (r"\bETA\b", "expected arrival"), (r"\bTBD\b", "still open"), (r"\b([A-Z])\s?&\s?([A-Z])\b", r"\1 and \2"), (r"\s&\s", " and "),
+        (r"(?:~|≈|≃)\s?(?=[$\d])", "about "), (r"(?:≤|<=)\s?(?=[$\d])", "at most "), (r"(?:≥|>=)\s?(?=[$\d])", "at least "), (r"(?<=\s)<\s?(?=[$\d])", "less than "), (r"(?<=\s)>\s?(?=[$\d])", "more than "), (r"\s(?:→|->|=>)\s", " to "), (r"\s=\s", " is "), (r"\s\+\s", " plus "),
+        (r"(?<![\w%°)])[−–](?=\$?\d)", "minus "), (r"\s[–—]\s|(?<=[A-Za-z])—(?=[A-Za-z])", ", "), (r"\s\(([^()]{1,90})\)", r", \1,"), (r",(?=\s?[.,;:!?])", "")]
 
 
 def spoken(text: str) -> str:
@@ -35,48 +40,42 @@ def spoken(text: str) -> str:
     t = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", t)
     t = re.sub(r"https?://([^\s/)]+?)(?:/\S*?)?(?=[.,;:!?)\]]*(?:\s|$))", r"\1", t)
     t = re.sub(r"^\s*\|?[\s:|-]+\|?\s*$", "", t, flags=re.M)
+    t = re.sub(r"^\s{0,3}(?:[-*+•]|\d+[.)])\s+([A-Z][\w /&-]{1,40}): (?=[~≈<>±$+−-]?\d)", r"\1 is ", t, flags=re.M)  # "- Drag: 41 N"
     t = re.sub(r"^\s{0,3}(#{1,6}|>|[-*+•]|\d+[.)])\s+", "", t, flags=re.M)
-    t = re.sub(r"[*_`~|\\]+", " ", t)
     for a, b in SAID:
         t = re.sub(a, b, t)
+    t = re.sub(r"[*_`~|\\]+", " ", t)
     t = aloud(t)
-    lines = [ln.strip() for ln in t.splitlines() if re.search(r"\w", ln)]
+    lines = [ln[0].upper() + ln[1:] if ln[1:2].islower() or ln[1:2] == " " else ln for ln in (x.strip() for x in t.splitlines()) if re.search(r"\w", ln)]
     return re.sub(r"\s+", " ", " ".join(ln if ln[-1] in ".!?:;," else ln + "." for ln in lines)).strip()
 
 
+def _pause(s: str, room: int) -> int:
+    """Where somebody reading this aloud would breathe, as near to `room` letters as can be, or 0. Only at a comma, a colon or a semicolon, or before a new clause in a very long sentence: anywhere else the cut is heard."""
+    fits = lambda n: n >= 14 and len(s) - n > 14  # noqa: E731
+    marks = [m.end() for m in re.finditer(r"[,;:](?=\s)", s) if fits(m.end()) and not re.match(r"\s(?:good )?Sir\b", s[m.end():])]
+    if len(s) > 1.6 * room and not [n for n in marks if n <= 1.3 * room]:
+        marks += [m.start() for m in re.finditer(r"\s(?=(?:but|while|because|which|although|whereas|so that|when|where|if|(?:and|or|so) (?:it|he|she|they|we|you|I|nobody|somebody|nothing|this|that|there|the|then))\s)", s) if fits(m.start())]
+    early = [n for n in marks if n <= 1.3 * room]
+    return max(early) if early else min(marks, default=0)
+
+
 def pieces(text: str, most: int = 260) -> List[str]:
-    """Sentences, short ones together. The first pieces are short, also in the middle of a sentence, so that he is heard soon."""
-    out: List[str] = []
-    todo = [s for s in re.split(r"(?<=[.!?])\s+(?=[\"“(]?[A-Z0-9])", spoken(text)) if s.strip()]
-    while todo and len(out) < len(FIRST):
-        s, room = todo.pop(0).strip(), FIRST[len(out)]
+    """What is made in one go. A new piece begins where a person would pause: after a sentence, and in a long first one after a comma. So the first is soon there, and no join is heard."""
+    todo, out = [s.strip() for s in re.split(r"(?<=[.!?])\s+(?=[\"“(]?[A-Z0-9])", spoken(text)) if s.strip()], []
+    while todo:
+        s, room = todo.pop(0), FIRST[len(out)] if len(out) < len(FIRST) else most
         while todo and len(s) + len(todo[0]) < room:
-            s += " " + todo.pop(0).strip()
-        cut = [m.start() for m in re.finditer(r"(?<=[,;:])\s|\s(?=(?:and|but|while|because|which|so|though|whereas|with|from|over|for|in|on|at|until)\s)", s) if 14 <= m.start() <= room and len(s) - m.start() > 12]
-        if len(s) > room and not cut:  # no clause in it that is short enough: then between any two words
-            cut = [m.start() for m in re.finditer(r"\s(?=(?:is|are|was|were|has|have|will|to|of|by|as)\s)", s) if 14 <= m.start() <= 2 * room and len(s) - m.start() > 12]
-        if len(s) > room and cut:
-            commas = [n for n in cut if s[n - 1] in ",;:"]
-            n = max([n for n in commas or cut if n <= room], default=(commas or cut)[0])
-            if sir := re.match(r"\s(?:good )?Sir[,;:.!?]", s[n:]):  # "…, Sir" is one breath
-                n += sir.end()
-            s, rest = s[:n], s[n:].strip()
-            todo.insert(0, rest)
-        out.append(s)
-        if len(s) > LONGEST:
-            todo.insert(0, out.pop())
-            break
-    early = len(out)
-    for s in todo:
-        while len(s) > LONGEST:
-            cut = max(s.rfind(c, 0, most * 2) for c in ",; ")
-            cut = cut if cut > 0 else most * 2
-            out.append(s[:cut + 1].strip())
-            s = s[cut + 1:]
-        if len(out) > early and len(out[-1]) + len(s) < most:  # a word or two alone sounds clipped
-            out[-1] += " " + s
-        elif s.strip():
-            out.append(s.strip())
+            s += " " + todo.pop(0)
+        if (len(s) > room and len(out) < len(FIRST) or len(s) > LONGEST) and (n := _pause(s, min(room, LONGEST - 1))) and n <= LONGEST:
+            todo.insert(0, s[n:].strip())
+            s = s[:n].strip()
+        while len(s) > LONGEST:  # words without any pause
+            n = s.rfind(" ", 0, 2 * most)
+            out.append(s[:n if n > 0 else 2 * most].strip())
+            s = s[n if n > 0 else 2 * most:].strip()
+        if s:
+            out.append(s)
     return out
 
 
@@ -86,6 +85,7 @@ class Voice:
         self.model, self.styles = folder / "kokoro-v1.0.onnx", folder / "voices-v1.0.bin"
         self.here = self.model.exists() and self.styles.exists() and importlib.util.find_spec("kokoro_onnx") is not None
         self._it, self._sounds, self._used, self._lock = None, {}, 0.0, threading.Lock()
+        self._loud: Dict[str, float] = {}  # how loud each voice is by itself
         self._made: "OrderedDict[Any, bytes]" = OrderedDict()  # the short lines he says all the time, ready before they are needed; in memory only
         self.lately: List[Any] = []  # (when, words) of the last half minute, so that he can tell his own voice from the owner's
 
@@ -94,7 +94,7 @@ class Voice:
             import onnxruntime
             from kokoro_onnx import Kokoro
             how = onnxruntime.SessionOptions()
-            how.intra_op_num_threads = 6
+            how.intra_op_num_threads = min(8, max(2, (os.cpu_count() or 8) // 2))  # one per real core: a fifth faster than six, and ten are no faster
             self._it = Kokoro.from_session(onnxruntime.InferenceSession(str(self.model), how, providers=["CPUExecutionProvider"]), str(self.styles))
         self._used = time.time()
 
@@ -133,7 +133,12 @@ class Voice:
             sound, rate = self._it.create(sounds or text, voice=style.astype("float32"), speed=PACE * speed, lang=VOICES[voice][2], is_phonemes=bool(sounds))
             self._used = time.time()
         loud = numpy.sqrt(numpy.mean(sound[numpy.abs(sound) > 0.01] ** 2)) if (numpy.abs(sound) > 0.01).any() else 1.0
-        sound = sound * min(LEVEL / loud, 0.95 / max(1e-6, float(numpy.abs(sound).max())))
+        known = self._loud[voice] = loud if voice not in self._loud else (1 - EVEN) * self._loud[voice] + EVEN * loud
+        sound = sound * min(LEVEL / known, 0.95 / max(1e-6, float(numpy.abs(sound).max())))
+        edge = min(len(sound) // 2, int(0.006 * rate))  # no click where a piece begins or ends
+        if edge:
+            sound[:edge] *= numpy.linspace(0, 1, edge)
+            sound[-edge:] *= numpy.linspace(1, 0, edge)
         if short and (numpy.abs(sound) > 0.01).any():
             sound = sound[:numpy.flatnonzero(numpy.abs(sound) > 0.01)[-1] + 1]
         sound = numpy.concatenate([sound, numpy.zeros(int(rate * (PAUSE if short else BREATH if re.search(r"[.!?][\"”)]*$", text) else COMMA)), sound.dtype)])

@@ -31,7 +31,7 @@ const taken = (code: string) => !!document.activeElement?.closest(`textarea, sel
 const YES = /^\W*(yes|yeah|yep|yup|correct|right|exactly|that's (right|it)|i did)\b/i, NO = /^\W*(no|nope|wrong|not that)\b/i;
 const TAIL = 260; // ms that he goes on listening after the button is let go: people let go on their last word
 const PRE = 16, SEND = 4, MOST = 220; // frames: kept from before the button was pressed, sent at once, and at most while an answer is awaited
-const OPEN = 8000, SLOW = 800, SOUND = 1700; // ms in which no name is needed after an answer, and after which he says that it takes a moment: without an answer, and without the sound of one that is there. That sound takes about a second, and the line would only hold it up
+const OPEN = 8000, SLOW = 1100, SOUND = 1700; // ms in which no name is needed after an answer, and after which he says that it takes a moment: without an answer, and without the sound of one that is there. That sound takes about a second, and the line would only hold it up
 /** What is told by the listener in the briefing, always.py. */
 interface Heard { speech: boolean; off?: string; began?: boolean; over?: boolean; cut?: boolean; text?: string; called?: boolean; who?: Who }
 const DEAF: Record<string, string> = { muted: "Muted: he doesn’t speak, and doesn’t listen for his name", locked: "Not listening: the computer is locked", game: "Not listening while a game is running", off: "" };

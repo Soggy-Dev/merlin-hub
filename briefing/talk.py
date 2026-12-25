@@ -986,7 +986,7 @@ class Talk:
 
     def do_question(self, t, screen, text="") -> Optional[Dict[str, Any]]:
         """Nothing when no note answers it."""
-        a = write.answer(self.cfg, self.store, brains.quick(self.cfg, self.brain), text or t, manner.STYLE[self.who], stay=brains.STAY)
+        a = write.answer(self.cfg, self.store, brains.quick(self.cfg, self.brain), text or t, f"{manner.STYLE[self.who]} {manner.EAR}", stay=brains.STAY)
         cards = [{"title": n["title"], "url": n["url"], "from": n["source"], "at": n["at"], "entry": n["entry"]} for n in a["notes"][:4]]
         if not a["notes"] or re.search(r"\b(?:notes?|entries|entry)\b[^.]{0,40}\b(?:do(?:es)? not|don['’]t|doesn['’]t|did not|didn['’]t|contains? no|provides? no|says? nothing)\b|\bno (?:information|mention|details?)\b", re.split(r"(?<=[.!?])\s", a["answer"])[0]):
             return None

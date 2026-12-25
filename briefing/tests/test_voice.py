@@ -17,18 +17,43 @@ from briefing.private import Private, Refusal
 
 class Words(unittest.TestCase):
     def test_marks_are_not_read_out(self):
-        self.assertEqual(voice.spoken("## Title\n- One [link](https://a.b/c) & **more**\n\n| a | b |\n|---|---|"), "Title. One link and more. a b.")
-        self.assertEqual(voice.spoken("See https://example.com/x?y. It is 41°F."), "See example.com. It is 41 degrees.")
+        self.assertEqual(voice.spoken("## Title\n- One [link](https://a.b/c) & **more**\n\n| a | b |\n|---|---|"), "Title. One link and more. A b.")
+        self.assertEqual(voice.spoken("See https://example.com/x?y. It is 41°F."), "See example.com. It is forty-one degrees.")
         self.assertNotIn("print", voice.spoken("Run:\n```\nprint(1)\n```\nDone."))
 
     def test_said_as_a_person_says_it(self):
         for written, said in {
             "It’s Tuesday, December 22.": "It’s Tuesday, December the twenty-second.", "Dec. 1, 2026 and 3 March": "December the first, twenty twenty-six and March the third", "On 2026-01-30.": "On January the thirtieth, twenty twenty-six.",
             "at 9:30 AM": "at half past nine in the morning", "by 9 p.m. Then": "by nine at night. Then", "from 12:00 PM": "from noon", "at 4:05 PM": "at four oh five in the afternoon", "at 6:45 pm": "at quarter to seven in the evening", "at 17:35": "at seventeen thirty-five",
-            "a 1986 death": "a nineteen eighty-six death", "in 2006, 2026": "in two thousand and six, twenty twenty-six", "the 1990s": "the nineteen nineties", "2000 people": "2000 people", "1,986 homes": "1,986 homes",
-            "$1,234.56": "1,234 dollars and 56 cents", "$1": "1 dollar", "$0.05": "5 cents", "-$3.5B": "minus 3.5 billion dollars", "$40 million": "40 million dollars", "$5, then": "5 dollars, then", "up 6.8%": "up 6.8 percent",
-            "May 22% rise": "May 22 percent rise", "won 3:2": "won 3:2", "I may 5 times": "I may 5 times"}.items():
+            "a 1986 death": "a nineteen eighty-six death", "in 2006, 2026": "in two thousand and six, twenty twenty-six", "the 1990s": "the nineteen nineties", "2000 people": "two thousand people", "1,986 homes": "one thousand nine hundred and eighty-six homes",
+            "$1,234.56": "about one thousand two hundred and thirty-five dollars", "$12.50": "twelve dollars and fifty cents", "$1": "one dollar", "$0.05": "five cents", "-$3.5B": "minus three point five billion dollars", "$40 million": "forty million dollars", "$5, then": "five dollars, then", "up 6.8%": "up six point eight percent",
+            "May 22% rise": "May twenty-two percent rise", "won 3:2": "won three to two", "I may 5 times": "I may five times"}.items():
             self.assertEqual(aloud(written), said)
+
+    def test_units_and_what_they_stand_for(self):
+        for written, said in {
+            "It gives 60 Nm.": "It gives sixty newton meters.", "It weighs 12.76 kg.": "It weighs about twelve point eight kilos.", "The motor gives 60 nm.": "The motor gives sixty newton meters.", "Blue light has 450 nm.": "Blue light has four hundred and fifty nanometers.",
+            "a chip on a 3 nm process": "a chip on a three nanometer process", "The ship has a range of 50 nm.": "The ship has a range of fifty nautical miles.", "4.70 Nm/kg": "four point seven newton meters per kilo", "1 kg, 1.0 m": "one kilo, one meter", "exactly 12.76 kg": "exactly twelve point seven six kilos",
+            "roughly 12.76 kg": "roughly twelve point eight kilos", "a 12.76 kg wing": "a twelve point eight kilo wing", "9.81 m/s²": "nine point eight one meters per second squared", "1.2 kg/m³": "one point two kilos per cubic meter", "12-20 mm": "twelve to twenty millimeters", "-5 °C": "minus five degrees Celsius",
+            "48,750 rpm": "about forty-eight thousand eight hundred revolutions per minute", "Dec 28 in 2026": "December the twenty-eighth in twenty twenty-six", "10 in wide": "ten inches wide", "5 min. Then": "five minutes. Then", "10 km/h": "ten kilometers an hour", "4 GB": "four gigabytes", "12.76%": "about twelve point eight percent"}.items():
+            self.assertEqual(aloud(written), said)
+        for name in ("R9", "V999", "2.0.25", "M4", "2 A students"):
+            self.assertIn(name.split()[-1], voice.spoken(f"It is {name} here."))
+
+    def test_a_list_and_signs_become_sentences(self):
+        self.assertEqual(voice.spoken("- Drag: 41.23 N\n- L/D: ~7.5"), "Drag is about forty-one point two newtons. Lift to drag ratio is about seven point five.")
+        self.assertEqual(voice.spoken("It is light (about 3 kg) — and cheap, e.g. $5."), "It is light, about three kilos, and cheap, for example five dollars.")
+        for text in ("60 Nm, 12.76 kg and 3:2 on Dec 28 at 5:30 PM for $1,234.56", "- Drag: 41.23 N\n- L/D: 7.52"):
+            once = voice.spoken(text)
+            self.assertEqual(voice.spoken(once), once)  # the pieces go through it a second time
+            self.assertNotRegex(once, r"[\d$%/]")
+
+    def test_he_only_stops_where_a_person_would(self):
+        for text in ("Iron Man is a 2008 superhero film about an industrialist who builds a mechanized suit. It began a long series.", "Rayleigh scattering causes the sky to appear blue. Gas molecules scatter blue light more.",
+                     "A jet engine draws in air, compresses it, and ignites it with fuel. The exhaust pushes the aircraft forward, which is why it must be hot and fast, and also why it is so loud on the ground."):
+            for p in voice.pieces(text):
+                self.assertRegex(p, r"[.!?,;:]$")
+        self.assertEqual(voice.pieces("The model sees what nobody else has noticed so far because it reads every single one of these long reports from the first page to the last page.")[0], "The model sees what nobody else has noticed so far")
 
     def test_pieces_are_short_and_lose_nothing(self):
         text = " ".join(f"Sentence number {n} is here." for n in range(60)) + " " + "word " * 600
@@ -38,7 +63,7 @@ class Words(unittest.TestCase):
         self.assertEqual(voice.pieces("  \n --- \n"), [])
 
     def test_the_first_piece_is_short_so_that_he_is_heard_soon(self):
-        for text, first in {"One moment, Sir.": "One moment, Sir.", "You are up 2% over the last month, Sir, while the S&P managed three, and nothing else asks for you.": "You are up 2 percent over the last month, Sir,",
+        for text, first in {"One moment, Sir.": "One moment, Sir.", "You are up 2% over the last month, Sir, while the S&P managed three, and nothing else asks for you.": "You are up two percent over the last month, Sir,",
                             "Three things are waiting for you, Sir. I would start with the hinge test.": "Three things are waiting for you, Sir."}.items():
             self.assertEqual(voice.pieces(text)[0], first)
         self.assertFalse(any(p.endswith("1,") for p in voice.pieces("It cost 1,234 dollars and 1,500 more at the very first and only shop in town.")))  # never inside a number
@@ -46,7 +71,7 @@ class Words(unittest.TestCase):
     def test_a_long_name_does_not_hold_him_up(self):
         self.assertEqual(spoken.plain_name("Demo Index Funds - Demo Total Market Index Fund ETF Shares"), "Demo Total Market")
         self.assertEqual(spoken.plain_name("Demo Motors, Inc. Common Stock"), "Demo Motors")
-        self.assertLess(len(voice.pieces("The Greater Sampleville Public Works Improvement Society is up 3 percent over the last month and nobody knows quite why that is.")[0]), 70)
+        self.assertLess(len(voice.pieces("The Greater Sampleville Public Works Improvement Society is up 3 percent over the last month and nobody knows quite why that is.")[0]), 100)
 
     def test_he_listens_by_himself_and_captions_are_off(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:

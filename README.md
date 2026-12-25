@@ -206,7 +206,7 @@ While the hall is open it listens for a name: "Merlin", "Banker", or Claude, Cha
 - **How they talk**: Merlin is a calm butler, the banker is more formal and old-fashioned. There is one manner each and no setting for it; their voices are chosen under the bell and in the vault's ledger. The lines are in `briefing/manner.py`, and their mood follows the numbers, without deposits and against the S&P 500. Debts and missed bills are always said calmly. Amounts are only spoken when you ask "how much".
 - **Listen for a name** (on; the switch is under the gear): a small model on this computer finds speech in the sound (`briefing/always.py`), and only what it finds is read. It pauses during a game, when muted, when the computer is locked and when the hall is hidden. One window listens at a time.
 
-Everything is said and understood on this computer: Kokoro-82M speaks (`briefing/voice.py`), Parakeet or Whisper listens (`briefing/ears.py`), and neither sound nor words are kept.
+Everything is said and understood on this computer: Kokoro-82M speaks (`briefing/voice.py`), Parakeet or Whisper listens (`briefing/ears.py`), and neither sound nor words are kept. Before anything is spoken, numbers, units, dates and money are turned into words (`briefing/units.py`, `briefing/aloud.py`): "60 Nm" is "sixty newton meters", "12.76 kg" is "about twelve point eight kilos", and the page keeps the exact value.
 
 It needs `pip install kokoro-onnx faster-whisper` in `local/briefenv`, and `kokoro-v1.0.onnx` with `voices-v1.0.bin` (from the releases of thewh1teagle/kokoro-onnx) in `local/briefing/voice`. Without them the hall stays silent. Tests: `python -m unittest briefing.tests.test_talk`.
 
