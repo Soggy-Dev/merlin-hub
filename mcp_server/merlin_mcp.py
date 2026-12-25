@@ -111,6 +111,7 @@ TOOLS = [
                     "type": "string",
                     "description": "Optional topic: ENGINEERING, SOFTWARE, BUSINESS, RESEARCH, CREATIVE, LIFE or GENERAL. Leave it out unless you are sure: the hub sorts every entry itself",
                 },
+                "division": {"type": "string", "description": "Another name for domain. Send one of the two; if both come, division counts"},
                 "file_paths": {
                     "type": "array",
                     "items": {"type": "string"},
@@ -215,6 +216,7 @@ def main():
                         "title": args.get("title", "Deliverable"),
                         "summary": args.get("summary", ""),
                         "domain": args.get("domain"),
+                        "division": args.get("division"),  # the hub decides between the two, see _sent_topic in backend/main.py
                         "metrics_json": json.dumps(args.get("metrics", [])),
                         "details_json": json.dumps({k: args[k] for k in DETAILS if args.get(k) is not None}),
                         "is_test": "true" if args.get("is_test") else "false",

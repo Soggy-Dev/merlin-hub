@@ -246,7 +246,8 @@ class JsonIngestRequest(BaseModel):
     source_agent: str = Field(default="UNKNOWN", description="An ID from agents.json, e.g. CLAUDE, CHATGPT or USER")
     title: str = Field(..., description="Short title e.g. 'CFD Run 14 Results' or 'Weekly orders'")
     summary: str = Field(..., description="Finished deliverable summary, findings, and assumptions")
-    domain: Optional[str] = Field(default=None, description=f"Optional: {', '.join(topics.IDS)}. Sorted by the local model if omitted")
+    domain: Any = Field(default=None, description=f"Optional: {', '.join(topics.IDS)}. Sorted by the local model if omitted")
+    division: Any = Field(default=None, description="The same as domain; if both are sent, this one counts")
     metrics: List[Dict] = Field(default_factory=list, description="List of {label, value, unit} numeric claims")
     is_test: bool = Field(default=False, description="Tag as a test/smoke entry: stored, but never sent to an LLM for audit")
     files: List[InlineFile] = Field(default_factory=list, description="Raw scripts, logs and small text files, sent whole")
@@ -307,6 +308,17 @@ def _topic(name: str) -> str:
     if not found:
         raise HTTPException(status_code=422, detail=f"The topic must be one of {', '.join(topics.IDS)}")
     return found
+
+
+def _sent_topic(division: Any, domain: Any, agent: str) -> Optional[str]:
+    """The topic that a sender named. Some call it `division`, others `domain`; if both came, division counts. One that isn't a topic is said in the log, and the entry is sorted as if none was sent."""
+    name, given = next(((n, v) for n, v in (("division", division), ("domain", domain)) if v is not None and str(v).strip()), ("", None))
+    if given is None:
+        return None
+    if isinstance(given, str) and topics.resolve(given):
+        return given.strip().upper()
+    print(f"[topics] WARNING: {agent[:32]!r} sent {name}={str(given)[:40]!r}, which isn't a topic, so the entry is sorted as usual", flush=True)
+    return None
 
 
 class FlagsRequest(BaseModel):
@@ -812,6 +824,7 @@ async def ingest_multipart(
     title: str = Form("Deliverable"),
     summary: str = Form(""),
     domain: Optional[str] = Form(None),
+    division: Optional[str] = Form(None),
     metrics_json: str = Form("[]"),
     details_json: str = Form("{}"),
     is_test: bool = Form(False),
@@ -839,7 +852,7 @@ async def ingest_multipart(
         source_agent=source_agent.upper(),
         title=title,
         summary=summary,
-        domain=domain.upper() if domain else None,
+        domain=_sent_topic(division, domain, source_agent),
         raw_files=raw_files,
         metrics=metrics,
         is_test=is_test,
@@ -866,7 +879,7 @@ async def ingest_json(
         source_agent=req.source_agent.upper(),
         title=req.title,
         summary=req.summary,
-        domain=req.domain.upper() if req.domain else None,
+        domain=_sent_topic(req.division, req.domain, req.source_agent),
         raw_files=raw_files,
         metrics=req.metrics,
         is_test=req.is_test,
@@ -961,6 +974,7 @@ MCP_SUBMIT_TOOL = {
                 "enum": list(topics.IDS),
                 "description": "Optional topic. Leave it out unless you are sure: the hub sorts every entry itself",
             },
+            "domain": {"type": "string", "enum": list(topics.IDS), "description": "Another name for division. Send one of the two; if both come, division counts"},
             "metrics": {
                 "type": "array",
                 "items": {
@@ -1003,7 +1017,6 @@ def _mcp_tool_text(msg_id, text: str, is_error: bool = False) -> JSONResponse:
 async def _mcp_submit(msg_id, args: dict, source_agent: str) -> JSONResponse:
     title = args.get("title")
     summary = args.get("summary")
-    division = args.get("division")
     metrics = args.get("metrics") or []
     is_test = args.get("is_test", False)
 
@@ -1011,10 +1024,6 @@ async def _mcp_submit(msg_id, args: dict, source_agent: str) -> JSONResponse:
         return _mcp_tool_text(msg_id, "'is_test' must be a boolean.", True)
     if not isinstance(title, str) or not title.strip() or not isinstance(summary, str) or not summary.strip():
         return _mcp_tool_text(msg_id, "'title' and 'summary' are required non-empty strings.", True)
-    if division:
-        division = str(division).upper()
-        if not topics.resolve(division):
-            return _mcp_tool_text(msg_id, f"'division' must be one of {', '.join(topics.IDS)}.", True)
     if not isinstance(metrics, list) or not all(
         isinstance(m, dict) and "label" in m and "value" in m for m in metrics
     ):
@@ -1040,7 +1049,7 @@ async def _mcp_submit(msg_id, args: dict, source_agent: str) -> JSONResponse:
             source_agent=source_agent,
             title=title,
             summary=summary,
-            domain=division or None,
+            domain=_sent_topic(args.get("division"), args.get("domain"), source_agent),
             raw_files=raw_files,
             metrics=metrics,
             is_test=is_test,

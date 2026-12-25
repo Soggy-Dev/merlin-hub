@@ -17,7 +17,7 @@ def main():
     parser.add_argument("--agent", required=True, choices=[a["id"] for a in agent_list()])
     parser.add_argument("--title", required=True)
     parser.add_argument("--summary", default="")
-    parser.add_argument("--domain", default=None, help="a topic from frontend/public/topics.json; without one the hub sorts it")
+    parser.add_argument("--domain", "--division", default=None, help="a topic from frontend/public/topics.json; without one the hub sorts it")
     parser.add_argument("--files", nargs="*", default=[])
     args = parser.parse_args()
 
