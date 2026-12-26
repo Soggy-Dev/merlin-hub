@@ -1,6 +1,6 @@
 # M.E.R.L.I.N. hand-off
 
-Updated 2026-12-25, evening. This file is public, like the whole repo. On the owner's computer, read `local/HANDOFF-private.md` next: private notes, open security findings and the history. How everything works is in `README.md`.
+Updated 2026-12-26. This file is public, like the whole repo. On the owner's computer, read `local/HANDOFF-private.md` next: private notes, open security findings and the history. How everything works is in `README.md`.
 
 - **Branch**: `phase0`, pushed, not merged, no pull request. `main` is older. Merge only when the owner asks.
 - **State**: everything below runs on the owner's computer; **except the last job ("Go deeper")**: router and briefing still run the code from before it. See "Left", 0.
@@ -27,7 +27,7 @@ Updated 2026-12-25, evening. This file is public, like the whole repo. On the ow
   4. **Preload, done**: `briefing/warm.py` loads ears, voice and model when the icon starts M.E.R.L.I.N., tries each once and keeps them; about 20 s after the briefing starts he is ready, and the hall and the opening say "Ready". The card is given back for a solver, a game, the pause switch or less than 1.2 GB of free memory, and the model comes back by itself. The big find: the hub asked the same model with another context (4096 instead of 8192), or the smaller Gemma, and each time Ollama loaded anew for 12 s. `backend/local_model.py` now uses whichever is loaded, with the same context. The hall changes to light mode at 97 % of memory instead of 90.
   5. **Less load, done** (`tools/load.py`, rows in `local/measurements/load.jsonl`): the hall drew up to 165 pictures a second on a 165 Hz screen. Now at most 60, 30 after 8 s without a touch, 20 after three minutes, none when hidden: 59 % of the graphics chip before, 19 % after, half a minute after opening. The dashboard's container runs the finished pages instead of a development server: 858 MB before, 60 after; after a change it needs `docker compose up -d --build frontend`. The vault keeps its files, so going in again fetches nothing. Speech and hearing were on the processor already and stay there. Tried and left out: the voice without its memory arena (390 MB less, 40 % slower), the model file mapped into memory (no gain).
   6. **Nemotron 3.5 Bolt E4B, tested, not used**: the owner chose Gemma by ear, see the job of 2026-12-25, afternoon. The morning's job corrects the first count of wrong facts. With the instructions in use now: Gemma 0.46 s an answer and about 110 tokens a second, Nemotron 0.49 s and 73; 4.6 and 3.4 GB of the card. The file and a Modelfile are in `C:\models\nemotron-bolt`; `ollama create nemotron-bolt:e4b -f Modelfile` there takes 40 s, then set `brain.smart.model` in `local/briefing.json`. Answers: `local/nemotron-test/`.
-  7. **Light mode, done** (`frontend/app/hall/light/`): the orb from inside on a plain canvas, no three.js. `components/hall/web.ts` places the entries (a cluster and a colour per topic, in a circle) and finds the links (rare words in common); `Inside.tsx` paints what stands still once and adds only what moves, at most 30 pictures a second, none when idle, reading or hidden. `Mic` takes typed questions through its `typed` prop, and `loud.does` in `music.ts` tells the orb whether he listens, thinks or talks. `board.ts` was split: `slates.ts` holds what needs no 3D, and `tests/light.test.cjs` fails if 3D gets in. The hall's own cursor is off there, because it had the page put together 165 times a second. The same window with 70 made-up entries (`local/measurements/window.jsonl`), hall against light mode: mouse moving 24.7 and 2.5 % of the graphics chip, idle 15.6 and 1.6 %, memory about 1,900 and 490 MB, video memory 657 and 141 MB. While Merlin thinks, light mode takes 20 %. Picture: `local/screenshots/light-mode.png`.
+  7. **Light mode, done**: see "Light mode as the approved mockup" below. `Mic` takes typed questions through its `typed` prop, and `loud.does` in `music.ts` tells the orb whether he listens, thinks or talks. `board.ts` was split: `slates.ts` holds what needs no 3D. The hall's own cursor is off there, because it had the page put together 165 times a second.
 
 - **The job of 2026-12-25** (five parts):
   1. **Docker, done**: `~/.wslconfig` holds `memory=3GB` (there was none before; delete it and restart Docker to undo). The containers use about 0.3 GB without file cache, the whole Linux system 1.2 GB. After the restart all five run and every table of the database is the same as before. A full build of the dashboard's image passes under the cap. Docker's containers have no restart policy: after a restart of Docker by hand, start them with the icon.
@@ -83,6 +83,26 @@ The recorder's own test after the change: 0 of 92. His voice alone, given to the
 - **What `--room` can't show**: the canceller takes out everything the laptop plays, and there the recordings come out of the laptop's loudspeakers too. So the room run is right for his own voice, and for the owner's only while he is silent. How it is when the owner really talks over him from across the room is only known from the browser's fake microphone and from mixtures given to the listener. The fake microphone plays its file from the beginning for each opening, so the tool keeps the file in step.
 - **Not proven**: the exact sound of 4:08 PM is gone, because nothing was kept then, so "to explain items" itself was never reproduced, only sentences spoilt in the same way.
 
+### Light mode as the approved mockup (2026-12-26)
+The owner approved `local/orb-mockup.html` (not in Git). Light mode now uses its drawing code: the same shaders, sparks, strands, fly-in and moods, in plain WebGL without three.js.
+- **Files**: `components/hall/web.ts` places the entries, `app/hall/light/orb.ts` draws, `Inside.tsx` joins both to the page, `page.tsx` and `light.module.css` are the page. `Mic.tsx` and the listening are untouched; CSS alone puts its button into the field.
+- **Layout**: one neuron per topic that holds something. Each entry has dice of its own, from its id, and a topic grows in steps of a sixth, so a new entry moves about 2 % of the others. Room between lights is measured as the viewer sees it: with 300 entries on 1600 x 900 half of them have 44 px or more to the next, and the lights shrink a little where it is full.
+- **Load**, a real window of 1699 x 935 at scale 1.5, made-up entries, `local/measurements/window.jsonl`. The old light mode was measured again the same day, because its earlier numbers (2.5, 1.6 %, 490 MB) came from other moves:
+
+  | | old | mockup as it was | new, 70 entries | new, 300 entries |
+  |---|---|---|---|---|
+  | in use | 1.2 to 1.3 % | 21.6 to 22.5 % | 4.7 to 4.8 % | 4.5 to 4.7 % |
+  | thinking | 16.0 % | 23.2 % | 4.7 % | 2.7 % |
+  | at rest | 0.0 % | 0.0 % | 0.2 % | 0.1 % |
+  | hidden | 0 % | 0 % | 0 % | 0 % |
+  | memory in use | 757 to 839 MB | 420 MB | 416 to 419 MB | 454 to 456 MB |
+
+- **Why the mockup cost 22 %**: not the drawing. The NVIDIA chip draws, the AMD chip runs the screen, and the whole window was copied from one to the other for each picture. `desynchronized: true` gives the canvas a surface of its own, so only the canvas is copied, and that costs by its size. So it is drawn with at most 0.7 million pixels and stretched: a little softer than the mockup when looked at closely. Fewer sparks were not needed. `MOST` in `orb.ts` is the number to change.
+- **When it stops**: 14 s after the last move or word, at once when hidden, and after about 2 s when a board, the vault or the list is open. An audit that runs for minutes shows as "Working", but the orb rests.
+- **The book face** (EB Garamond, OFL) lies in `app/hall/fonts/` and is used by the hall too. The other three faces of the hall are still fetched by Next when it builds, never when the page runs.
+- **Listening there**, tested with `tools/hall_ears.py named --page "http://localhost:3110/hall/light?x="`: all of the sound arrives. But the running M.E.R.L.I.N. held the graphics card, so the test copy only got the small ears (Parakeet), and those often stop after the name: 26 and 13 of 92 words wrong in light mode, 49 in the hall. So it isn't light mode. **Still open**: the same run with the large ears (0 wrong in the hall on Dec 25), with M.E.R.L.I.N. stopped, and what to do when only the small ears fit.
+- **Pictures**: `local/screenshots/light/side-by-side.png`, and `mock-*.png` beside `new-*.png`.
+
 ## Left
 0. **Stop and start M.E.R.L.I.N. with its icons**: "Go deeper" needs the new router and the new briefing together. Then try it by voice; it was tested with real answers, but typed. Last run of `tools/go_deeper.py`, three levels each on Iron Man, jet engines, the Berlin Wall and one own entry: no sentence said twice. A few loose claims are still possible from the fast models. The last change to the instructions (no false "because") was only tried on Iron Man, because the tests had then used their half of the day.
 1. **Grok for real**: the short prompt and the 4 steps have not been tried with him. Watch the first answer after his week has started again: if he often stops without one, raise `max_steps` by one.
@@ -90,7 +110,7 @@ The recorder's own test after the change: 0 of 92. His voice alone, given to the
 3. **Codex** as a second opinion has never been tried for real: `.venv\Scripts\python tools\try_cli.py codex`. When: see the private notes.
 4. **The owner's own voice**: the fifteen sentences are read and are what `tools/hall_ears.py` plays. The timings of answers come from a computer voice.
 5. **A real game, a real solver and the pause button**: only tested with a stand-in. The hub refuses the button's address to anything but the hall and the dashboard, so it has to be pressed there.
-6. **Light mode with the real services**: tried in a browser with made-up entries and answers only. The hall that was running during the job is still the old one: stop and start M.E.R.L.I.N. with its icons, which builds the new one in about a minute. The launcher's new order and "Ready" are seen then for the first time too. The same start switches the watch over the hall's window on.
+6. **Light mode with the real services**: tried in a browser with made-up answers, and once with the owner's real list of entries (read only). The hall that was running during the job is still the old one: stop and start M.E.R.L.I.N. with its icons, which builds the new one in about a minute. The launcher's new order and "Ready" are seen then for the first time too. The same start switches the watch over the hall's window on.
 7. **The hall's crash has no known cause.** It was seen twice, both times in a test browser: once minimised with little memory free, and once on Dec 25 with about 5 GB free, on a page that had already failed on purpose. Twelve repeats with the exit codes watched did not crash. The next one in the real hall is written down.
 
 ## Good to know
@@ -125,7 +145,7 @@ The desktop icon starts everything. After a change, restart what changed:
 | Router | `.venv\Scripts\python -m pytest -q tests` | 243 passed |
 | Hub | `bash local/dev/hubtests.sh v2`, then `v1` | 220 each, 26 skipped |
 | Briefing and voice | `bash local/dev/brief.sh` | 294 passed |
-| Hall | `cd frontend; npm test; npx tsc --noEmit` | 58 passed, no type errors |
+| Hall | `cd frontend; npm test; npx tsc --noEmit` | 66 passed, no type errors |
 
 `bash local/dev/all.sh` runs all four side by side in half a minute, and `bash local/dev/commit.sh "<message>"` runs Betterleaks, commits and pushes. `tools/load.py` measures what each part asks of the computer.
 

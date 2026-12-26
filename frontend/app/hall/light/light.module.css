@@ -1,21 +1,38 @@
-.page { position: fixed; inset: 0; overflow: hidden; background: #070812; color: #f1e6d0; font: 18px/1.35 var(--font-garamond), Georgia, serif; }
-.page button, .page input { font: inherit; color: inherit; } .page button:enabled { cursor: pointer; }
-.page :is(button, input):focus-visible { outline: 2px solid #ffc873; outline-offset: 2px; }
+/* The look of the approved mockup: warm paper colours on the amber orb, one book face, and nothing with an edge but what is read. */
+.page { --ink: #f6e3cb; --soft: #c9a98a; --hot: #ffb469; --pill: min(620px, calc(100vw - 32px)); position: fixed; inset: 0; overflow: hidden; background: #0b0402; color: var(--ink); font: 18px/1.5 var(--font-garamond), Georgia, serif; color-scheme: dark; }
+.page :is(.does, .ask, .card) :is(button, input) { font: inherit; color: inherit; background: none; border: 0; } .page button { cursor: pointer; }
+.page :is(button, input):focus-visible { outline: 2px solid var(--hot); outline-offset: 2px; }
 .unseen { position: absolute; width: 1px; height: 1px; margin: 0; padding: 0; overflow: hidden; clip-path: inset(50%); list-style: none; }
 
-/* The one label: of the node that is pointed at. Its ground is solid, so nothing moves behind the words. */
-.label { position: absolute; z-index: 5; width: max-content; max-width: min(340px, 34vw); margin: 0; padding: 9px 15px 11px; border: 1px solid #56618a; border-radius: 4px; background: #10121f; pointer-events: none; transform: translate(20px, -50%); }
-.label[data-side="left"] { transform: translate(calc(-100% - 20px), -50%); }
-.label b { display: block; font-size: 20px; font-weight: 500; line-height: 1.2; color: #fff3da; text-wrap: balance; } .label small { display: block; margin-top: 3px; font-size: 16px; color: #b9bdd2; } .label em { font-style: normal; color: #ffc873; }
+/* The one label: of the light that is pointed at. orb.ts says where that is. */
+.label { position: fixed; left: 0; top: 0; z-index: 5; width: max-content; max-width: 290px; margin: 0; padding: 7px 14px; border-radius: 12px; background: #140803e6; line-height: 1.3; pointer-events: none; } .label small { display: block; font-size: 15px; }
 
-.does { position: absolute; top: 16px; right: 20px; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
-.does button { min-height: 44px; padding: 0 14px 2px; border: 0; border-radius: 4px; background: none; color: #b9bdd2; } .does button:hover { background: #1b1e30; color: #fff3da; }
-.does b { display: inline-block; min-width: 20px; margin-left: 8px; padding: 0 5px; border-radius: 11px; background: #ffc873; color: #1b1208; font-size: 15px; font-weight: 500; line-height: 21px; text-align: center; font-variant-numeric: tabular-nums; }
+.does { position: fixed; top: 18px; right: 24px; display: flex; flex-wrap: wrap; justify-content: flex-end; }
+.page .does button { min-height: 44px; padding: 0 12px; border-radius: 22px; color: var(--soft); } .page .does button:is(:hover, [aria-expanded="true"]) { color: var(--ink); } .does b { margin-left: 5px; font-weight: 500; color: var(--hot); font-variant-numeric: tabular-nums; }
+.line { position: fixed; top: 27px; left: 24px; max-width: min(46ch, 42vw); margin: 0; font-size: 16px; line-height: 1.4; color: var(--soft); }
 
-.ask { position: absolute; left: 50%; bottom: 18px; display: flex; gap: 6px; width: min(520px, calc(100vw - 420px)); transform: translateX(-50%); }
-.ask input { flex: 1; min-width: 0; height: 44px; box-sizing: border-box; padding: 0 16px 2px; border: 1px solid #3a4163; border-radius: 4px; background: #0d0f1b; } .ask input::placeholder { color: #9298b4; opacity: 1; } .ask input:focus { border-color: #8ea2d8; }
-.ask button { height: 44px; padding: 0 18px 2px; border: 1px solid #3a4163; border-radius: 4px; background: #171a2b; } .ask button:hover:enabled { background: #252a44; } .ask button:disabled { color: #7d829b; }
-.line { position: absolute; left: 24px; top: 26px; max-width: min(46ch, 42vw); margin: 0; color: #ffd796; }
+.ask { position: fixed; left: 50%; bottom: 26px; translate: -50% 0; box-sizing: border-box; display: flex; align-items: center; gap: 4px; width: var(--pill); padding: 4px 8px 4px 58px; border-radius: 30px; background: #1a0b05d9; box-shadow: 0 0 0 1px #ffb46926, 0 0 50px #ff7a1c1f; }
+.ask:focus-within { box-shadow: 0 0 0 1px #ffb46980, 0 0 60px #ff7a1c38; }
+.ask input { flex: 1; min-width: 0; height: 48px; padding: 0 6px; } .page .ask input { outline: 0; } .ask input::placeholder { color: #b08f72; opacity: 1; }
+.ask span, .page .ask button { padding: 0 10px; color: var(--hot); white-space: nowrap; } .page .ask button { min-height: 44px; border-radius: 22px; } .page .ask button:hover { color: var(--ink); }
 
-.page[data-reading="true"] :is(.does, .ask, .line, .label) { visibility: hidden; }
-@media (max-width: 760px) { .ask { left: 16px; right: 16px; bottom: 76px; width: auto; transform: none; } .does { left: 12px; right: 12px; justify-content: center; } .line { top: 118px; left: 16px; max-width: calc(100vw - 32px); } .label { max-width: 60vw; } }
+/* Talking is the hall's own part (Mic.tsx). Here its button stands in the field, its settings and the mute in the corner, and what it says in a word is in the field already. */
+.page > [data-lamp] { display: contents; }
+.page > [data-lamp] > button { position: fixed; z-index: 70; bottom: 37px; margin: 0; background: none; color: var(--soft); opacity: 1; } .page > [data-lamp] > button:is(:hover, [aria-expanded="true"]) { background: none; color: var(--ink); }
+.page > [data-lamp] > button:first-child { left: calc(50vw - var(--pill) / 2 + 8px); bottom: 32px; } .page > [data-lamp][data-state="listening"] > button:first-child { color: var(--hot); box-shadow: none; }
+.page > [data-lamp] > button:nth-child(2) { left: 18px; } .page > [data-lamp] > button:nth-child(3) { left: 58px; }
+.page > [data-lamp] > button i { top: 6px; right: 6px; width: 9px; height: 9px; animation: none; box-shadow: none; } /* no glow that never stops: it would have the screen drawn anew 165 times a second */
+.page > [data-lamp] > p { position: fixed; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
+.page:not(:has(> [data-lamp])) .ask { padding-left: 18px; }
+.page > :is(aside, [role="dialog"]) { bottom: 92px; border: 0; border-radius: 18px; background: #160a05f5; box-shadow: 0 0 0 1px #ffb46930; color: var(--ink); }
+
+.card { position: fixed; z-index: 6; right: 24px; top: 84px; max-height: calc(100dvh - 194px); box-sizing: border-box; width: min(440px, calc(100vw - 48px)); padding: 26px 30px; border-radius: 18px; background: #160a05f5; box-shadow: 0 0 0 1px #ffb46930; overflow: auto; scrollbar-color: #ffb46955 transparent; }
+.card h2 { margin: 0 0 10px; font-size: 32px; line-height: 1.1; font-weight: 500; } .card p { margin: 0 0 14px; } .card ul { margin: 0 -12px 8px; padding: 0; list-style: none; }
+.page .card li button { display: block; width: 100%; min-height: 44px; padding: 8px 12px; border-radius: 12px; line-height: 1.3; text-align: left; } .page .card li button:hover { background: #ffb46914; } .card small { display: block; font-size: 16px; color: var(--soft); } .card i { font-style: normal; }
+.page .card .shut { min-height: 44px; margin-top: 6px; padding: 0 18px; border-radius: 22px; box-shadow: inset 0 0 0 1px #ffb46940; color: var(--soft); } .page .card .shut:hover { color: var(--ink); }
+
+/* A board is only chalk: in the hall its slate stands behind it. Here it is the card, beside the light it belongs to. */
+.page article[data-board] { border-radius: 18px; background: #160a05f7; box-shadow: 0 0 0 1px #ffb46930; animation: none; }
+.page[data-side] dialog:has(> article[data-board]) { box-sizing: border-box; padding: 0 24px; } .page[data-side="left"] dialog:has(> article[data-board]) { justify-items: start; } .page[data-side="right"] dialog:has(> article[data-board]) { justify-items: end; }
+.page[data-reading="true"] > :is(.does, .ask, .line, .label) { visibility: hidden; }
+@media (max-width: 760px) { .does { left: 8px; right: 8px; justify-content: center; } .line { top: 118px; left: 16px; max-width: calc(100vw - 32px); } .page > [data-lamp] > button:not(:first-child) { bottom: 92px; } .page > :is(aside, [role="dialog"]) { bottom: 136px; } .card { top: 118px; max-height: calc(100dvh - 228px); } }

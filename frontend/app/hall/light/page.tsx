@@ -10,7 +10,7 @@ import Undo, { type Note } from "@/components/Undo";
 import { useGrok } from "@/components/hall/AskGrok";
 import BoardView, { aloud, type Open } from "@/components/hall/BoardView";
 import { useConnectorDown } from "@/components/hall/connector";
-import { ago, type Entry } from "@/components/hall/entry";
+import type { Entry } from "@/components/hall/entry";
 import { markOpened } from "@/components/hall/fresh";
 import Mic, { type Deed } from "@/components/hall/Mic";
 import { useRecords } from "@/components/hall/records";
@@ -18,25 +18,34 @@ import { SCREEN } from "@/components/hall/screen";
 import { boardFor, isBoard } from "@/components/hall/slates";
 import { search } from "@/components/hall/useNodes";
 import { speak, stop, useDaily, useHush, useVoice } from "@/components/hall/voice";
-import { webOf } from "@/components/hall/web";
+import { webOf, type Node } from "@/components/hall/web";
 import { Board } from "@/components/hall/vault/Board";
 import { askRoom, holdFull, type Room } from "../room";
-import Inside, { seen } from "./Inside";
+import Inside, { type Hot } from "./Inside";
+import type { Mood } from "./orb";
 import css from "./light.module.css";
 
 const Bell = dynamic(() => import("@/components/hall/Bell"), { ssr: false }), Vault = dynamic(() => import("@/components/hall/vault/Vault"), { ssr: false });
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000", WS_URL = process.env.NEXT_PUBLIC_WS_URL || "ws://localhost:8000/ws";
 const NONE: Entry[] = [];
 
-/** The hall without the hall: only the orb, seen from inside. Everything Merlin does works here too; nothing of the 3D is loaded. */
+/** The hall without the hall: only the orb, seen from inside. Everything Merlin does works here too; nothing of the 3D hall is loaded. */
 export default function LightPage() {
   const agents = useAgents(), topics = useTopics(), [news, setNews] = useState(0), { records, all, failed, rate, reload } = useRecords(true, news);
-  const { line, online, busy, ripple } = useFeed(setNews), cut = useConnectorDown(true), { speaking } = useVoice(); useHush(); useDaily(true);
+  const { line, online, busy, ripple } = useFeed(setNews), cut = useConnectorDown(true), { speaking, manner } = useVoice(); useHush(); useDaily(true);
   const [room, setRoom] = useState<Room | null>(null), [auto, setAuto] = useState(false), [still, setStill] = useState(false);
-  const [hot, setHot] = useState(-1), [open, setOpen] = useState<Open | null>(null), [bell, setBell] = useState(false), [vault, setVault] = useState(false), [text, setText] = useState(""), typed = useRef<((t: string) => void) | null>(null);
-  const web = useMemo(() => webOf(records ?? NONE, topics.map((t) => t.id)), [records, topics]), byId = useMemo(() => new Map((all ?? NONE).map((e) => [e.id, e])), [all]);
-  const found = useMemo(() => (text.trim().length < 2 || !all ? null : new Set(search(all, text, topics, (id) => nameIn(agents, id)).map((e) => e.id))), [text, all, topics, agents]), hits = found && found.size && found.size < web.spots.length ? found : null;
-  const shut = useCallback(() => setOpen(null), []), show = useCallback((to: Open | null) => { if (to?.entry) markOpened(to.entry); setHot(-1); setOpen(to); }, []);
+  const [hot, setHot] = useState<Hot | null>(null), [mood, setMood] = useState<Mood>("Ready"), [needs, setNeeds] = useState(false), [fresh, setFresh] = useState(""), [blind, setBlind] = useState(false), label = useRef<HTMLParagraphElement>(null), [open, setOpen] = useState<Open | null>(null), [bell, setBell] = useState(false), [vault, setVault] = useState(false), [text, setText] = useState(""), typed = useRef<((t: string) => void) | null>(null);
+  // The orb is laid out anew only when an entry came, went, or changed its topic or whether it waits, not each time the list is read.
+  const shape = (records ?? NONE).map((e) => `${e.id} ${e.domain} ${e.rating === "needs_you"}`).join("|") + topics.length, web = useMemo(() => webOf(records ?? NONE, topics.map((t) => t.id)), [shape]); // eslint-disable-line react-hooks/exhaustive-deps
+  const byId = useMemo(() => new Map((all ?? NONE).map((e) => [e.id, e])), [all]), nodeOf = useMemo(() => new Map(web.nodes.map((n) => [n.id, n])), [web]), waiting = useMemo(() => (records ?? NONE).filter((e) => e.rating === "needs_you").sort((a, b) => (b.created_at ?? "").localeCompare(a.created_at ?? "")).flatMap((e) => nodeOf.get(e.id) ?? []), [nodeOf]); // eslint-disable-line react-hooks/exhaustive-deps -- newest first; `nodeOf` is new whenever one more or one less waits
+  const hits = useMemo(() => (text.trim().length < 2 || !all ? null : search(all, text, topics, (id) => nameIn(agents, id)).flatMap((e) => nodeOf.get(e.id) ?? [])), [text, all, topics, agents, nodeOf]);
+  // What is lit, and the way from it to the core: what is pointed at, else what is being read, what was typed, what needs the owner, or what has just come in.
+  const lit = useMemo((): Node[] | null => {
+    const one = (id: string | null | undefined) => { const n = id ? nodeOf.get(id) : undefined; return n ? [n] : null; };
+    return (hot && !open ? (hot.node ? one(hot.node.id) : web.nodes.filter((n) => n.topic === hot.topic)) : null) ?? one(open?.entry) ?? (hits?.length ? hits : null) ?? (needs && waiting.length ? waiting : null) ?? one(fresh);
+  }, [hot, open, hits, needs, waiting, fresh, web, nodeOf]);
+  const shut = useCallback(() => setOpen(null), []), show = useCallback((to: Open | null) => { if (to?.entry) markOpened(to.entry); setHot(null); setOpen(to); }, []);
+  useEffect(() => { if (!ripple) return; setFresh(ripple.id); const t = setTimeout(() => setFresh(""), 2600); return () => clearTimeout(t); }, [ripple]); // a new entry shows itself for a moment
   const onEntry = useSteady((id: string) => { const e = byId.get(id); if (e) show({ board: boardFor(e), entry: id }); });
   const changed = useCallback(() => { void reload(); }, [reload]), [note, setNote] = useState<Note | null>(null), noted = useRef(0), tell = useCallback((said: string, undo?: () => void) => setNote({ key: ++noted.current, text: said, undo }), []);
   const grok = useGrok(tell, changed);
@@ -76,25 +85,32 @@ export default function LightPage() {
     location.assign("/hall");
   }, []);
 
-  const spot = hot >= 0 && !open ? web.spots[hot] : undefined, e = spot && byId.get(spot.id), at = spot && seen(spot.x, spot.y), tight = !!room && room.limit > 0 && room.used >= room.limit, waiting = (records ?? NONE).filter((x) => x.rating === "needs_you").length;
+  const reading = !!open || bell || vault, tight = !!room && room.limit > 0 && room.used >= room.limit, said = hot && !open ? web.topics[hot.topic] : undefined, name = (id: string) => topics.find((t) => t.id === id)?.name ?? id;
+  const about = (n: Node) => { const e = byId.get(n.id); return e?.short_title || e?.title || "An entry"; }, tone = (topic: number) => ({ color: `rgb(${web.topics[topic].hue.map((v) => Math.floor(v * 200 + 55)).join(" ")})` }), at = open?.entry ? nodeOf.get(open.entry) : undefined;
+  useEffect(() => { if (!needs || reading) return; const key = (e: KeyboardEvent) => { if (e.key === "Escape" && !e.defaultPrevented) setNeeds(false); }; window.addEventListener("keydown", key); return () => window.removeEventListener("keydown", key); }, [needs, reading]);
+  // One word for what he does, as the lamp of the talk button has it.
+  const word = mood !== "Ready" ? (busy && mood === "Thinking" ? "Working" : mood) : !manner ? "" : manner.muted ? "Muted" : manner.warm && !manner.warm.ready ? "Warming up" : manner.locked || manner.game ? "Not listening" : "Ready";
   return (
-    <main className={css.page} data-ready="true" data-reading={!!open || bell || vault}>
+    <main className={css.page} data-ready="true" data-reading={reading} data-side={at && web.nodes[at.at].p[0] > 0 ? "left" : at ? "right" : undefined}>
       <h1 className={css.unseen}>M.E.R.L.I.N., light mode</h1>
-      <Inside web={web} hot={open ? -1 : hot} found={hits} reading={!!open || bell || vault} still={still} busy={busy || !!grok.busy} ripple={ripple} onHot={setHot} onPick={onEntry} />
-      {e && at && <p className={css.label} role="tooltip" style={{ left: at[0], top: at[1] }} data-side={at[0] > innerWidth * 0.62 ? "left" : "right"}><b>{e.short_title || e.title}</b><small>{topics.find((t) => t.id === e.domain)?.name ?? e.domain}, {nameIn(agents, e.source_agent)}, {ago(e.created_at)}{e.rating === "needs_you" && <em>, needs you</em>}</small></p>}
-      <ul className={css.unseen} aria-label="Entries">{web.spots.map((s, i) => { const x = byId.get(s.id); return <li key={s.id}><button type="button" onFocus={(f) => f.currentTarget.matches(":focus-visible") && setHot(i)} onBlur={() => setHot(-1)} onClick={() => onEntry(s.id)}>{x?.short_title || x?.title}{s.needs && ", needs you"}</button></li>; })}</ul>
+      <Inside web={web} lit={lit} hot={open ? null : hot} rest={reading || needs} aside={needs} still={still} go={!!records || failed} busy={busy || !!grok.busy} label={label} onHot={setHot} onPick={(n) => (n ? onEntry(n.id) : setNeeds(false))} onMood={setMood} onBlind={() => setBlind(true)} />
+      {hot && said && <p ref={label} className={css.label} role="tooltip">{hot.node ? about(hot.node) : name(said.id)}<small style={tone(hot.topic)}>{hot.node ? `${name(said.id)}${hot.node.needs ? ", needs you" : ""}` : `${said.count} ${said.count === 1 ? "entry" : "entries"}`}</small></p>}
+      <ul className={css.unseen} aria-label="Entries">{web.nodes.map((n) => <li key={n.id}><button type="button" onFocus={(f) => f.currentTarget.matches(":focus-visible") && setHot({ node: n, topic: n.topic })} onBlur={() => setHot(null)} onClick={() => onEntry(n.id)}>{about(n)}{n.needs && ", needs you"}</button></li>)}</ul>
       <nav className={css.does} aria-label="In light mode">
-        <button type="button" onClick={() => show({ board: "needs", entry: null })}>Needs you{waiting > 0 && <b>{waiting}</b>}</button>
+        <button type="button" aria-expanded={needs} onClick={() => setNeeds(!needs)}>Needs you{waiting.length > 0 && <b>{waiting.length}</b>}</button>
         <button type="button" onClick={() => show({ board: "needs", entry: null, brief: true })}>Brief</button>
         <button type="button" onClick={() => setVault(true)}>Vault</button>
         <button type="button" onClick={() => (speaking ? stop() : setBell(true))}>{speaking ? "Stop Merlin" : "Your day"}</button>
         <button type="button" onClick={back}>{tight ? "Full hall anyway" : "Full hall"}</button>
       </nav>
+      {needs && !reading && <section className={css.card} aria-labelledby="needs-title"><h2 id="needs-title">Needs you</h2>
+        {waiting.length ? <ul>{waiting.map((n) => <li key={n.id}><button type="button" onClick={() => onEntry(n.id)} onPointerEnter={() => setHot({ node: n, topic: n.topic })} onPointerLeave={() => setHot(null)}>{about(n)}<small><i style={tone(n.topic)}>{name(web.topics[n.topic].id)}</i>{byId.get(n.id)?.asks && `. ${byId.get(n.id)!.asks}`}</small></button></li>)}</ul> : <p>Nothing needs you just now.</p>}
+        <button type="button" className={css.shut} onClick={() => setNeeds(false)}>Close</button></section>}
       <form className={css.ask} onSubmit={(f) => { f.preventDefault(); const t = text.trim(); if (t.length < 2 || !typed.current) return; typed.current(t); setText(""); }}>
-        <input aria-label="Ask Merlin, or find an entry" placeholder="Ask Merlin, or find an entry" value={text} maxLength={600} autoComplete="off" onChange={(f) => setText(f.target.value)} onKeyDown={(f) => { if (f.key === "Escape") { f.stopPropagation(); setText(""); f.currentTarget.blur(); } }} />
-        <button type="submit" disabled={text.trim().length < 2}>Ask</button>
+        <input aria-label="Ask Merlin, or find an entry" placeholder="Ask Merlin, or find an entry" value={text} maxLength={600} autoComplete="off" onChange={(f) => setText(f.target.value)} onKeyDown={(f) => { if (f.key === "Escape") { f.preventDefault(); f.stopPropagation(); setText(""); f.currentTarget.blur(); } }} />
+        {text.trim().length > 1 ? <button type="submit">Ask</button> : <span aria-hidden>{word}</span>}
       </form>
-      <p className={css.line} role="status">{!online || failed ? "The hub isn’t answering. Trying again." : cut ? "Connector offline: other apps can’t reach the hub. Start M.E.R.L.I.N. from its icon again." : line || (hits ? `${hits.size} found` : records && !records.length ? "No entries yet." : auto && room ? `The 3D hall closed because memory was nearly full. ${room.freeGB} GB is free now.` : "")}</p>
+      <p className={css.line} role="status">{!online || failed ? "The hub isn’t answering. Trying again." : blind ? "The orb can’t be drawn on this computer just now. Everything else works." : cut ? "Connector offline: other apps can’t reach the hub. Start M.E.R.L.I.N. from its icon again." : line || (hits ? (hits.length ? `${hits.length} found` : "Nothing found. Press Enter to ask Merlin.") : records && !records.length ? "No entries yet." : auto && room ? `The 3D hall closed because memory was nearly full. ${room.freeGB} GB is free now.` : "")}</p>
       {open && <BoardView open={open} there records={records ?? NONE} all={all} agents={agents} topics={topics} still={still} onOpen={show} onClose={shut} onRate={rate} onChanged={changed} onAway={away} />}
       {vault && <Board name="The vault" onLeave={() => setVault(false)}><Vault onLeave={() => setVault(false)} /></Board>}
       {bell && <Board name="Merlin" onLeave={() => setBell(false)}><Bell onLeave={() => setBell(false)} /></Board>}
