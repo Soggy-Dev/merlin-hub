@@ -48,7 +48,7 @@ def merlin(cfg: Dict[str, Any], read) -> List[Item]:
     out = []
     for e in read.json(f"{cfg['hub']}/api/submissions", {"limit": 500, "include_test": "false"}):
         steps = [*e.get("next_steps", []), *(e.get("details") or {}).get("next_steps", [])] if e["audit_status"] in ("VERIFIED", "UNVERIFIED", "DISCREPANCY_FOUND", "MISMATCH_DETECTED") else (e.get("details") or {}).get("next_steps", [])
-        text = " ".join([e.get("preview", ""), e["summary"], *(f"{m['label']}: {m['value']} {m.get('unit') or ''}." for m in e["metrics"]), *(f"Problem: {d}" for d in e["discrepancies"]), *(f"Next: {s}" for s in steps)])
+        text = " ".join([e.get("preview", ""), e["summary"], *(f"{m['label']}: {m['value']} {m.get('unit') or ''}." for m in e["metrics"]), *(f"Problem: {d}" for d in e["discrepancies"]), *(f"Next: {s}" for s in steps), *(f"It assumes: {a}" for a in (e.get("details") or {}).get("assumptions") or [] if isinstance(a, str))])
         if e.get("rating") != "noise":
             out.append({"id": e["id"], "title": plain(e.get("short_title") or e["title"], 200), "text": plain(text, 4000), "at": when(e["created_at"]), "extra": {"rating": e.get("rating"), "asks": plain(e.get("asks"), 300), "agent": e["source_agent"], "status": e["audit_status"], "entry": e["id"]}})
     return out

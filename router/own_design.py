@@ -68,10 +68,10 @@ def _own(e: Any) -> bool:
     return e.get("source_agent") != "GROK" and (e.get("domain") in ("ENGINEERING", "SOFTWARE") or e.get("audit_route") in ("drone", "private") or bool(e.get("export_state")))
 
 
-def why_not(question: str, read: Callable[[], List[Any]] = entries, least: int = 3) -> str:
-    """Why this question may not leave, in plain words, or "" when it may. Never says what matched where. `least`: words it must have."""
-    if len(_words(question)) < least or len(question) > LONGEST:
-        return f"Ask one short question, between {least} words and {LONGEST} letters"
+def why_not(question: str, read: Callable[[], List[Any]] = entries, least: int = 3, most: int = LONGEST) -> str:
+    """Why this question may not leave, in plain words, or "" when it may. Never says what matched where. `least`: words it must have. `most`: letters it may have."""
+    if len(_words(question)) < least or len(question) > most:
+        return f"Ask one short question, between {least} words and {most} letters"
     if WHERE.search(question):
         return "It holds an address or the path of a file, so it stays here"
     if any(re.search(rf"(?<!\w){re.escape(w.strip())}(?!\w)", question, re.I) for w in config.secret("MERLIN_DRONE_WORDS").split(",") if w.strip()):

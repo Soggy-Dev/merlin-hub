@@ -1,5 +1,6 @@
 """Questions that aren't about the owner's own things: films, history, science, how things work, news, advice, a chat. Here is decided what such a question is, who answers it, and
-what leaves this computer for it: the question alone, never an entry, a figure or what was said before.
+what leaves this computer for it: the question, never an entry or a figure. Only when the owner wants to hear more ("go deeper"), the general answers they have already heard on that topic go along, so
+that nothing is told twice; the router checks them like the question.
 
   easy    the model on this computer: advice, a joke, a chat, and the well-known facts of known.py, which code checks
   facts   Gemini's fast model on the free key, heard from its first sentence on, and the owner's own plan when that can't: exact names, dates and numbers, which a small model makes up
@@ -14,12 +15,12 @@ import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 from urllib.parse import urlsplit
 
 from router.config import from_hub
 
-from . import article, config, known, manner
+from . import article, config, further, known, manner
 from . import brain as brains
 
 WORLD = from_hub("world")  # what counts as a how-to question is decided in one place
@@ -42,7 +43,8 @@ PERSON = r"\b(?:he|she|him|her|his|hers)\b"
 LOST = (r"\b(?:don['’]t|do not|not sure (?:what|who)|didn['’]t|unclear|can['’]t tell|cannot tell)\b[^.?!]{0,30}\b(?:what|who|whom|which)\b[^.?!]{0,30}\b(?:you(?:['’]re| are)? (?:mean|refer\w*|talking|asking)|you mean|is meant|referring)\b|\b(?:could|can|would) you (?:please )?(?:clarify|specify|provide more|give me more|tell me (?:who|what|which))\b"
         r"|\b(?:question|request) (?:is|seems|appears) (?:unclear|incomplete|garbled)\b|\bwithout (?:more|further) (?:context|details)\b|\bneed more context\b|\b(?:do not|don['’]t|did not|didn['’]t|cannot|can['’]t) (?:quite )?(?:understand|follow|make sense of) (?:the meaning of |what )?(?:your|the|you|this) ?(?:question|request|words|mean|are asking|said)?|\brephrase\b")  # an answer that is none
 HIM = r"\b(?:he|she|him|her|his|they|them|their|it|its)\b(?!.*\b(?:today|this (?:week|month|year)|last (?:week|month))\b)"
-DEEPER = r"^(?:go |dig |a (?:bit|little) )?deeper(?: (?:please|on (?:it|that|this)|into (?:it|that|this)))?$|^(?:give me |tell me |i want )?(?:the |a )?(?:longer|long|full|detailed) (?:version|answer|story)\b|^(?:in |with |give me )?more details?\b|^(?:elaborate|expand)(?: on (?:it|that|this))?$|^(?:explain|tell me more about|more about) (?:it|that|this)(?: more| further)?$"
+DEEPER = r"^(?:go |dig |a (?:bit|little) )?(?:even |much |still |a (?:bit|little) )?(?:deeper|further)(?: (?:please|still|again|on (?:it|that|this)|into (?:it|that|this)))*$|^(?:keep going|go on|carry on|continue|tell me (?:some )?more|(?:some )?more)(?: (?:please|with (?:it|that|this)|about (?:it|that|this|him|her|them)|on (?:it|that|this)))*$|^(?:give me |tell me |i want )?(?:the |a )?(?:longer|long|full|detailed) (?:version|answer|story)\b|^(?:in |with |give me )?more details?\b|^(?:elaborate|expand)(?: (?:a (?:bit|little)|more|further|please|on (?:it|that|this)))*$|^(?:explain|tell me more about|more about) (?:it|that|this)(?: more| further)?$"
+HIDDEN = "(It can't be shown.)"  # stands for what was said on a topic when none of it may leave
 YES = r"^(?:yes|yeah|yep|yup|sure|please|please do|do|do it|do so|do that|go for it|absolutely|of course|by all means|look it up|look that up)(?: (?:please|do|go deeper|look it up|go ahead))*$"
 NO = r"^(?:no|nope|nah|no thanks?|no thank you|not now|that's all|that's fine|that is all)(?: (?:thanks|thank you))?$"
 
@@ -157,9 +159,9 @@ def alone(brain: Any, text: str, before: List[Tuple[str, str]]) -> str:
     return f"{text.rstrip()} (This goes on with: {before[-1][0]})"[:LONGEST]  # whoever answers sees what "him" is about
 
 
-def think(brain: Any, who: str, question: str, before: List[Tuple[str, str]], long: bool = False) -> str:
-    """The answer of the model on this computer, or "" when it isn't sure. A number that it brings up itself counts as unsure: that is where small models make things up."""
-    asked = (f"What was said before:\n{talk_before(before)}\n\n" if before else "") + f"Question: {question}"
+def think(brain: Any, who: str, question: str, before: List[Tuple[str, str]], long: bool = False, heard: Sequence[str] = ()) -> str:
+    """The answer of the model on this computer, or "" when it isn't sure. A number that it brings up itself counts as unsure: that is where small models make things up. `heard`: what the owner already knows and wants to hear more on."""
+    asked = (f"What was said before:\n{talk_before(before)}\n\n" if before else "") + (f"The owner has already heard this, so tell only what is new beside it, and why or how it came about:\n{' '.join(heard)[-2500:]}\n\n" if heard else "") + f"Question: {question}"
     said = brain.ask(f"{TALKS[who]} {RULES.format(day=f'Today is {datetime.now():%A, %B %d, %Y}.', long=LONG if long else SHORT)}", asked, most=300 if long else 130, stay=brains.STAY)
     said = " ".join(re.sub(r"[*_`#]+", "", said).split())
     if not said or re.search(r"\bLOOK ?UP\b", said):
@@ -180,11 +182,13 @@ def recall(brain: Any, who: str, question: str, f: known.Fact) -> str:
 class Answer:
     """An answer of the free key while it is still being written. The router compares the question with the owner's own designs and runs DLP before it sends it; without a router nothing leaves."""
 
-    def __init__(self, question: str, long: bool, who: str, test: bool = False):
+    def __init__(self, question: str, long: bool, who: str, test: bool = False, heard: Sequence[str] = (), depth: int = 1, along: Optional[Sequence[str]] = None):
+        """`heard`: what was already said on this topic, when the owner wants more; `along`: as much of it as may leave. A sentence that mostly repeats it is dropped as it comes in, so he begins with the first new one."""
         self.said: List[str] = []
+        self.heard = list(heard)
         self.end: Dict[str, Any] = {}
         self.news = threading.Condition()
-        threading.Thread(target=self._read, args=({"question": question[:LONGEST], "long": long, "who": who, **({"test": True} if test else {})},), daemon=True).start()
+        threading.Thread(target=self._read, args=({"question": question[:LONGEST], "long": long, "who": who, **({"test": True} if test else {}), **({"heard": list(along or [HIDDEN]), "depth": depth} if heard else {})},), daemon=True).start()
 
     def _read(self, body: Dict[str, Any]) -> None:
         end = {"ok": False, "why": "the router didn't answer"}
@@ -196,6 +200,8 @@ class Answer:
                     if row.get("end"):
                         end = row
                         break
+                    if self.heard and further.same(str(row["say"]), [body["question"], *self.heard, *self.said]):
+                        continue
                     with self.news:
                         self.said.append(str(row["say"]))
                         self.news.notify_all()
@@ -205,10 +211,10 @@ class Answer:
             self.end = end
             self.news.notify_all()
 
-    def first(self, seconds: float = 8) -> str:
+    def first(self, seconds: float = 0) -> str:
         """Its first sentence, as soon as it is there. "" when there is none: `end` says why."""
         with self.news:
-            self.news.wait_for(lambda: self.said or self.end, seconds)
+            self.news.wait_for(lambda: self.said or self.end, seconds or (12 if self.heard else 8))  # for going deeper it thinks longer
             return self.said[0] if self.said else ""
 
     def rest(self, seconds: float = 15) -> List[str]:
@@ -216,6 +222,11 @@ class Answer:
         with self.news:
             self.news.wait_for(lambda: self.end, seconds)
             return self.said[1:]
+
+
+def ahead(question: str, who: str, test: bool, heard: Sequence[str], depth: int, along: Sequence[str]) -> Answer:
+    """The next level, asked for while he is still telling this one."""
+    return Answer(question, True, who, test, heard, depth, along)
 
 
 def _post(url: str, body: Dict[str, Any], secret: str, seconds: float) -> Tuple[int, Dict[str, Any]]:
@@ -239,16 +250,19 @@ def router() -> Tuple[str, str]:
         raise ValueError("no router") from e
 
 
-def look(question: str, live: bool, long: bool, who: str, test: bool = False) -> Dict[str, Any]:
-    """{ok, said, word, links, model, private, limits} from the owner's plans. The router compares the question with the owner's own designs and runs DLP first, so without a router nothing leaves at all."""
+def look(question: str, live: bool, long: bool, who: str, test: bool = False, heard: Sequence[str] = (), depth: int = 1, along: Optional[Sequence[str]] = None) -> Dict[str, Any]:
+    """{ok, said, word, links, model, private, limits, angle} from the owner's plans. The router compares the question with the owner's own designs and runs DLP first, so without a router nothing leaves at all."""
 
-    nothing = {"ok": False, "said": "", "word": "", "links": [], "model": "", "private": False, "limits": []}
+    nothing = {"ok": False, "said": "", "word": "", "links": [], "model": "", "private": False, "limits": [], "angle": ""}
     try:
         url, secret = router()
     except ValueError:
         return nothing
-    code, a = _post(f"{url}/cli/general", {"question": question[:LONGEST], "long": long, "who": who, "live": live, **({"test": True} if test else {})}, secret, 140)
-    return {**nothing, **a} if code == 200 else nothing
+    code, a = _post(f"{url}/cli/general", {"question": question[:LONGEST], "long": long, "who": who, "live": live, **({"test": True} if test else {}), **({"heard": list(along or [HIDDEN]), "depth": depth} if heard else {})}, secret, 140)
+    a = {**nothing, **a} if code == 200 else nothing
+    if heard and a["said"] and not (new := further.fresh(a["said"], [question, *heard])):
+        return {**a, "said": "", "word": "DONE"}  # all of it was heard before
+    return {**a, "said": new} if heard and a["said"] else a
 
 
 def pages(links: List[str], seconds: float = 3) -> List[Dict[str, Any]]:

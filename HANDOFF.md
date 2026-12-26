@@ -3,15 +3,20 @@
 Updated 2026-12-25, evening. This file is public, like the whole repo. On the owner's computer, read `local/HANDOFF-private.md` next: private notes, open security findings and the history. How everything works is in `README.md`.
 
 - **Branch**: `phase0`, pushed, not merged, no pull request. `main` is older. Merge only when the owner asks.
-- **State**: everything below runs on the owner's computer; **except the last job**: the hall was open, so router, briefing and the hall's page still run the code from before it. See "Left", 0.
+- **State**: everything below runs on the owner's computer; **except the last job ("Go deeper")**: router and briefing still run the code from before it. See "Left", 0.
 
 ## Done
 - **Router** (`router/`, port 8790): checks everything before it leaves this computer, keeps count of each plan, and gives the graphics card to games first.
 - **Plans** (`router/ask.py`): Claude, Codex, Gemini (`agy`) and Grok through their official programs. Everyday audits go to Gemini's plan first, then the free key. Second opinions only when a button is pressed. Grok does live research and never gets own designs, code, money or keys.
 - **Voice**: the hall listens for a name while it is open, and he can be interrupted.
 - **General questions**: `briefing/general.py` sorts them, `backend/world.py` holds the instructions, `router/quick.py` asks the free key, `Asker.spoken` and `Asker.general` in `router/ask.py` check and send.
-  - Own data first. Advice, jokes, chat, capitals and famous dates: Gemma on this computer; code checks her capitals and dates against `briefing/known.py`. All other facts: `gemini-3.5-flash-lite` on the free key, streamed, spoken from the first full sentence on. "Go deeper" the same way. Backup: Gemini's plan, then Gemma, and he says whose limit is in the way and until when. Recent things: a live search by Gemini, and Grok only when Gemini can't answer. Never Claude, ChatGPT or the paid key.
-  - Only the question leaves, and only after the comparison with own designs and the DLP check have both finished. They run side by side, and meanwhile the line to Google is opened with nothing sent on it.
+  - Own data first. Advice, jokes, chat, capitals and famous dates: Gemma on this computer; code checks her capitals and dates against `briefing/known.py`. All other facts: `gemini-3.5-flash-lite` on the free key, streamed, spoken from the first full sentence on. Backup: Gemini's plan, then Gemma, and he says whose limit is in the way and until when. Recent things: a live search by Gemini, and Grok only when Gemini can't answer. Never Claude, ChatGPT or the paid key.
+  - **"Go deeper" goes on instead of answering again** (also "tell me more", "keep going", "expand on that"). Before, it asked the same question for a longer answer and never said what had been told.
+    - Every turn keeps `heard` (all he said on the topic) and `depth`. `WORLD.FURTHER` and `WORLD.LEVELS` ask for the why or how, then the backstory, then a little-known detail, and for `DONE: <related subject>` when nothing solid is left. He then says that in one sentence and offers it; "yes" takes it up.
+    - `briefing/further.py` compares each sentence with what was heard, by its words, and drops it before it is spoken. No model, so no wait. It catches the same words, not the same thought in quite other words: that is left to the instructions.
+    - More thought than ordinary answers (`[deeper]`), because without it the fast models got details wrong. The first "Go deeper" starts after 3 to 7 s; the next level is fetched meanwhile (`Talk.fetch_ahead`) and started after 0.1 s. That costs at most one unused request per topic.
+    - Own entries and articles: `article.deeper` gives the model only the sentences not told yet; for an entry then older ones on the same subject. Entries only ever go to the model on this computer.
+  - Only the question leaves, with "go deeper" also the general answers already heard on the topic (each checked like a question, and left out if it fails), and only after the comparison with own designs and the DLP check have both finished. They run side by side, and meanwhile the line to Google is opened with nothing sent on it.
   - The hub's own way for general questions (`/api/general`, `MERLIN_GENERAL_PER_DAY`) is gone.
   - Last full run of `tools/twenty_questions.py`, all new answers: 19 of 20 answered, the answer itself after 1.2 to 4.3 s, no wrong fact found. Before: up to 29.4 s. The live question was refused by the tests' own limit: Gemini's plan was above 80%, and one search by Grok can take more than half of its 5 hours. Asked by the owner it would go to Grok.
 
@@ -79,7 +84,7 @@ The recorder's own test after the change: 0 of 92. His voice alone, given to the
 - **Not proven**: the exact sound of 4:08 PM is gone, because nothing was kept then, so "to explain items" itself was never reproduced, only sentences spoilt in the same way.
 
 ## Left
-0. **Stop and start M.E.R.L.I.N. with its icons**: that starts router and briefing anew and builds the hall. Then talk to him in the open hall, also while he speaks, and look at http://localhost:3100/hall/heard: it has the sound, the text and the model of the last ten.
+0. **Stop and start M.E.R.L.I.N. with its icons**: "Go deeper" needs the new router and the new briefing together. Then try it by voice; it was tested with real answers, but typed. Last run of `tools/go_deeper.py`, three levels each on Iron Man, jet engines, the Berlin Wall and one own entry: no sentence said twice. A few loose claims are still possible from the fast models. The last change to the instructions (no false "because") was only tried on Iron Man, because the tests had then used their half of the day.
 1. **Grok for real**: the short prompt and the 4 steps have not been tried with him. Watch the first answer after his week has started again: if he often stops without one, raise `max_steps` by one.
 2. **A live answer takes about 15 s.** 13 of them are Gemini's program searching and thinking.
 3. **Codex** as a second opinion has never been tried for real: `.venv\Scripts\python tools\try_cli.py codex`. When: see the private notes.
@@ -90,7 +95,7 @@ The recorder's own test after the change: 0 of 92. His voice alone, given to the
 
 ## Good to know
 - **Testing uses the allowance.** A question that is looked up costs Gemini's plan about 12,000 to 18,000 tokens. The hub doesn't count test runs, but Google does. `[windows]` is only a guess, for Claude and ChatGPT; the real numbers are in `local/settings/merlin.toml`. The free key has a daily limit for each of the two fast models and one in all, also guesses.
-- **Tests leave at least half to the owner** (`[tests]`): `tools/twenty_questions.py` and `tools/try_cli.py` stop at 50% of what the provider itself says, ask no plan while that can't be read, and never ask Grok; answers are kept in `local/test-answers.json` and played again. Changing `[quick]` or the instructions makes them new. `briefing/tests/__init__.py` cuts the unit tests off from the running router; before that, one of them asked Google for real.
+- **Tests leave at least half to the owner** (`[tests]`): `tools/twenty_questions.py`, `tools/go_deeper.py` and `tools/try_cli.py` stop at 50% of what the provider itself says, ask no plan while that can't be read, and never ask Grok; answers are kept in `local/test-answers.json` and played again. Changing `[quick]` or the instructions makes them new. `briefing/tests/__init__.py` cuts the unit tests off from the running router; before that, one of them asked Google for real.
 - **Where the 29 seconds went**: `agy` started in 3 s, wrote for 17 to 19 s with all of it waited for, and closed down for 5 s after its answer was there.
 - **What a spoken answer costs now**: hearing 0.5 s, checks 0.3 s, Google mostly 0.6 to 1 s (now and then 2 to 4), voice about 1 s on the processor. "One moment, Sir" (1.2 s) is only said when there is no answer after 1.1 s: at 0.8 it often held up an answer that had just come.
 - **"Low" thinking is no better than "minimal"** for these short answers and twice as slow (10 questions each, 2 models).
@@ -117,9 +122,9 @@ The desktop icon starts everything. After a change, restart what changed:
 
 | Tests | Command | Last result |
 |---|---|---|
-| Router | `.venv\Scripts\python -m pytest -q tests` | 236 passed |
+| Router | `.venv\Scripts\python -m pytest -q tests` | 243 passed |
 | Hub | `bash local/dev/hubtests.sh v2`, then `v1` | 220 each, 26 skipped |
-| Briefing and voice | `bash local/dev/brief.sh` | 286 passed |
+| Briefing and voice | `bash local/dev/brief.sh` | 294 passed |
 | Hall | `cd frontend; npm test; npx tsc --noEmit` | 58 passed, no type errors |
 
 `bash local/dev/all.sh` runs all four side by side in half a minute, and `bash local/dev/commit.sh "<message>"` runs Betterleaks, commits and pushes. `tools/load.py` measures what each part asks of the computer.

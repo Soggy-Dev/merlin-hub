@@ -99,10 +99,11 @@ class Free:
         except (OSError, http.client.HTTPException):
             return None
 
-    def stream(self, prompt: str, long: bool, line: Any = None) -> Iterator[Tuple[str, str]]:
-        """(model, piece of its answer). Raises Nothing when none begins in time. The second model is asked when the first is silent or refused; the first to begin is heard and the other let go."""
+    def stream(self, prompt: str, long: bool, line: Any = None, deeper: bool = False) -> Iterator[Tuple[str, str]]:
+        """`deeper`: with more thought, and so with more patience. (model, piece of its answer). Raises Nothing when none begins in time. The second model is asked when the first is silent or refused; the first to begin is heard and the other let go."""
         key, came, stop = self.key(), queue.Queue(), {m: threading.Event() for m in self.own["models"]}
-        body = {"contents": [{"role": "user", "parts": [{"text": prompt}]}], "generationConfig": {"thinkingConfig": {"thinkingLevel": self.own["thinking"]}, "maxOutputTokens": 900 if long else 400}}
+        how = self.cfg["deeper"] if deeper else self.own
+        body = {"contents": [{"role": "user", "parts": [{"text": prompt}]}], "generationConfig": {"thinkingConfig": {"thinkingLevel": how["thinking"]}, "maxOutputTokens": 3000 if deeper else 900 if long else 400}}  # its thoughts count too
         todo: List[str] = [m for m in self.own["models"] if self.rests.get(m, self.clock()) <= self.clock()]
         asked: List[str] = []
         why = "the free key is resting after a refusal" if not todo else "the free key's requests for today are used up"
@@ -131,14 +132,14 @@ class Free:
             if not next_one():
                 raise Nothing(why)
             while True:
-                left = began + self.own["first_word_sec"] - time.monotonic()
-                wait = SILENCE if talks else min(left, max(0.01, began + self.own["second_after_sec"] - time.monotonic())) if todo else left
+                left = began + how["first_word_sec"] - time.monotonic()
+                wait = SILENCE if talks else min(left, max(0.01, began + how["second_after_sec"] - time.monotonic())) if todo else left
                 try:
                     model, piece, wrong = came.get(timeout=max(0.01, wait))
                 except queue.Empty:
                     if talks:
                         raise Nothing("the answer broke off") from None
-                    if time.monotonic() - began >= self.own["first_word_sec"]:
+                    if time.monotonic() - began >= how["first_word_sec"]:
                         raise Nothing("Google's fast models didn't answer in time") from None
                     next_one()
                     continue

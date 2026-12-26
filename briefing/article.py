@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Tuple
 from urllib.parse import urljoin, urlsplit
 
-from . import brain as brains
+from . import brain as brains, further
 from . import manner, sums
 from .write import clean
 
@@ -80,7 +80,9 @@ ASK = ("Explain the article in the notes to the owner. Use only what the article
        "Reply with JSON only, without 'Sir' in it: {\"what\": \"...\", \"why\": \"...\", \"unclear\": \"...\"}. what: what happened, at most 32 words. why: why it matters according to the article, at most 26 words; empty if the article doesn't say. "
        "unclear: one thing the article leaves open or doesn't say, at most 18 words; empty if nothing stands out.")
 MORE = "Answer the owner's question from the article in the notes, in at most 70 words of plain text. Use only what the article says. Copy numbers and names exactly. If the article doesn't answer it, say that the article doesn't say."
-ON = "Tell the owner two or three further facts from the article in the notes that have not been said yet, in at most 70 words of plain text. Use only what the article says. Copy numbers and names exactly."
+ON = ("The owner has heard a part of this and asks you to go deeper. The notes hold only what they have not heard yet. Tell the two to four most telling things from them, in connected sentences and at most 75 words of plain text: {level}. "
+      "Begin at once with the first new fact, without an introduction, a summary or words like 'the article says'. Use only what stands in the notes, and copy numbers and names exactly. If they hold nothing worth telling, reply with the single word DONE.")
+LEVELS = ("first of all why it is so and how it was done", "first of all what came before it and which problem was behind it", "first of all the details that are easily missed, and what is still open")
 COMMON = set("i the a an it its he she they we you this that these those there then but and so or if when while what why how who where in on at of to for from by with as no not yes one two three also still even now today yesterday tomorrow according article report sir january february march april may june july august september october november december monday tuesday wednesday thursday friday saturday sunday".split())
 
 
@@ -116,11 +118,28 @@ def explain(brain, who: str, got: Dict[str, Any]) -> str:
     return " ".join([end(what), f"Why it matters: {end(why)}" if why else "The article doesn’t say why it matters.", *([f"What’s unclear: {end(unclear)}"] if unclear else [])])
 
 
+def unheard(text: str, heard: List[str]) -> List[str]:
+    """The sentences that weren't told yet, not even in other words."""
+    return [s for s in (x.strip() for x in re.split(r"(?<=[.!?])\s+|\n+", text)) if len(s.split()) > 2 and not further.same(s, heard)]
+
+
+def deeper(brain, who: str, title: str, text: str, heard: List[str], depth: int, most: int = 5000) -> str:
+    """The next things from an article or an entry, or "" when there is nothing left. The model gets only what wasn't told yet, so it can't tell it again, and what it says is checked against the text."""
+    left = unheard(text, [title, *heard])
+    if not left:
+        return ""
+    given = " ".join(left)[:most]
+    said = brain.ask(f"{manner.STYLE[who]} {manner.EAR}\n{ON.format(level=LEVELS[min(max(depth, 1), len(LEVELS)) - 1])}", f"The subject: {title}\n{brains.notes(given)}", most=240, stay=brains.STAY)
+    said = re.sub(r"</?notes>", " ", said)
+    if re.match(r"\W*DONE\b", said):
+        return ""
+    return further.fresh(checked(said, f"{title} {text}"), [title, *heard]) or " ".join(left[:2])[:400]  # its own words, when nothing of the model's held up
+
+
 def ask(brain, who: str, got: Dict[str, Any], question: str, before: List[str]) -> str:
-    """A question about the article that was just read, or more of it."""
+    """A question about the article that was just read."""
     whole = f"{got['title']} {got['site']} {got['text']}"
-    task = f"{MORE}" if question else ON
     told = "" if not before else "\n\nAlready said: " + " ".join(before)[-1200:].replace("<notes>", "").replace("</notes>", "")
-    said = brain.ask(f"{manner.STYLE[who]} {manner.EAR}\n{task}", f"{_notes(got)}{told}" + (f"\n\nQuestion: {question}" if question else ""), most=240, stay=brains.STAY)
+    said = brain.ask(f"{manner.STYLE[who]} {manner.EAR}\n{MORE}", f"{_notes(got)}{told}\n\nQuestion: {question}", most=240, stay=brains.STAY)
     said = re.sub(r"</?notes>", " ", said)  # a small model sometimes puts its answer in the same marks, or repeats what it was given: from the headline on, that is no answer
     return checked(said.split(got["title"])[0], whole)

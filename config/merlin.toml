@@ -59,6 +59,11 @@ second_after_sec = 1.0                                    # no word by then: the
 first_word_sec = 5                                        # no word at all by then: Gemini's plan is asked
 per_day = 20                                              # requests to each model. An example, low on purpose: Google shows the real limit only in AI Studio
 
+[deeper]                                                  # "go deeper" on the same models: with more thought, because without it they repeat themselves and get details wrong. It costs about two seconds
+thinking = "medium"
+second_after_sec = 3.5
+first_word_sec = 9
+
 [free_key]                                                # the free Gemini key as a whole: spoken questions, the second model beside them, "think harder" and the audits
 per_day = 40                                              # requests a day, of all its models together. An example, low on purpose
 kept_for_spoken = 20                                      # once only so many are left, audits wait for the next day and the rest is for your spoken questions

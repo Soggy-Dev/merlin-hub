@@ -330,6 +330,16 @@ def test_the_service_takes_only_a_question(cfg, make):
             s.ways["/cli/general"]({"question": "Why is the sky blue?", **more})
 
 
+def test_the_plans_get_what_was_heard_too_and_grok_only_a_little(make, cfg):
+    a, start, _ = make()
+    assert a.general("Why is the sky blue?", long=True, heard=["Small bits of light scatter more."], depth=2)["ok"]
+    assert "<heard>\nSmall bits of light scatter more.\n</heard>" in start.calls[0][1] or "Small bits of light scatter more." in str(start.calls[0])
+    a, start, _ = make(out=GROK)  # Gemini gives nothing usable, so he is asked
+    assert a.general("Who won the demo cup today?", live=True, long=True, heard=["A demo team led at half time. " * 40])["said"]
+    grok = str(next(c for c in start.calls if "--no-memory" in c[0]))
+    assert "Tell only what is new beside this" in grok and grok.count("A demo team led") < 10
+
+
 def test_the_service_passes_it_on(cfg, make):
     a, start, b = make(out=CLAUDE)
     s = service.Service(cfg, b.db, dlp_gate.Gate(cfg), b.router.lease, a)

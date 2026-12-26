@@ -182,6 +182,37 @@ def test_a_test_is_played_again_and_leaves_half_to_the_owner(make, cfg):
     assert list(a.spoken("Why is the sky blue?"))[-1]["ok"] and list(a.spoken(Q))[-1]["ok"] and len(g.calls) == 4  # the owner's own are always asked anew
 
 
+HEARD = ["The Berlin Wall fell on November 9, 1989.", "A spokesman had read out the new travel rules too early."]
+
+
+def test_going_deeper_gives_along_what_was_heard(make, cfg):
+    cfg["deeper"].update(second_after_sec=2, first_word_sec=3)
+    a, g, _ = make(first=["Guards at one bridge ", "opened first. "])
+    assert [r.get("say") for r in a.spoken(Q, True, heard=HEARD, depth=2)][0] == "Guards at one bridge opened first."
+    sent, body = g.calls[0][2]["contents"][0]["parts"][0]["text"], g.calls[0][2]["generationConfig"]
+    assert "\n".join(HEARD) in sent and ask.WORLD.LEVELS[1] in sent and "never reply SEARCH" in sent and "reply with the single word SEARCH" not in sent
+    assert body["thinkingConfig"]["thinkingLevel"] == cfg["deeper"]["thinking"] != cfg["quick"]["thinking"]
+    assert ask.WORLD.LEVELS[0] in ask.WORLD.prompt(Q, "", heard=HEARD) and ask.WORLD.LEVELS[2] in ask.WORLD.prompt(Q, "", heard=HEARD, depth=9)
+    assert "<heard>" not in ask.WORLD.prompt(Q, "")
+
+
+def test_what_was_heard_is_checked_like_the_question(make):
+    a, g, _ = make()
+    rows = list(a.spoken(Q, True, heard=[HEARD[0], "V999 stalls early.", "The chord is 318 mm.", HEARD[1]]))
+    sent = g.calls[0][2]["contents"][0]["parts"][0]["text"]
+    assert rows[-1]["ok"] and "\n".join(HEARD) in sent and not any(x in sent for x in ("V999", "318"))
+    list(a.spoken(Q, True, heard=["V999 stalls early."]))
+    assert "V999" not in str(g.calls) and "<heard>\n(It can't be shown.)" in str(g.calls[-1][2]["contents"][0]["parts"][0]["text"])  # it still knows that it is a continuation
+    assert len(a._heard(["word " * 700] * 9, dlp_gate.FREE)) == 1  # never more than fits
+
+
+@pytest.mark.parametrize("text, angle", [("DONE: how the guards decided", "how the guards decided"), ("**DONE** - I could tell you about the first crossing that opened.", "the first crossing that opened"), ("DONE", ""), ("DONE: see https://evil.example", "")])
+def test_nothing_left_and_what_it_could_tell_instead(make, text, angle):
+    a, _, _ = make(first=[text])
+    rows = list(a.spoken(Q, True, heard=HEARD))
+    assert len(rows) == 1 and (rows[0]["ok"], rows[0]["word"], rows[0]["angle"]) == (True, "DONE", angle)
+
+
 def test_a_test_never_takes_more_than_half_of_a_plan_or_goes_on_blind(make, cfg):
     a, _, b = make()
     start = a.clis["gemini_cli"].start
@@ -196,7 +227,7 @@ def test_a_test_never_takes_more_than_half_of_a_plan_or_goes_on_blind(make, cfg)
 
 
 def test_settings_that_would_open_too_much(cfg):
-    for part, name, value in (("free_key", "kept_for_spoken", 9999), ("quick", "url", "https://evil.example/{model}"), ("quick", "models", []), ("tests", "most_pct", 80)):
+    for part, name, value in (("free_key", "kept_for_spoken", 9999), ("quick", "url", "https://evil.example/{model}"), ("quick", "models", []), ("deeper", "first_word_sec", 60), ("tests", "most_pct", 80)):
         before, cfg[part][name] = cfg[part][name], value
         with pytest.raises(config.Wrong):
             config.check(cfg)
@@ -216,7 +247,7 @@ def test_the_service_sends_it_line_by_line(cfg, make):
         assert [x.get("say") for x in rows] == ["It fell in 1989.", "People cheered.", None] and times[1] - times[0] > 0.2
     finally:
         http.shutdown()
-    for more in ({"notes": "x"}, {"live": True}, {"who": "somebody"}):
+    for more in ({"notes": "x"}, {"live": True}, {"who": "somebody"}, {"heard": "x"}, {"heard": [{"a": 1}]}, {"heard": ["x" * 5000]}, {"depth": "2"}):
         with pytest.raises(ValueError):
             s.ways["/quick"]({"question": Q, **more})
 

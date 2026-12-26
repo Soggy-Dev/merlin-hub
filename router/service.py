@@ -9,7 +9,7 @@ import threading
 import time
 from datetime import timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any, Callable, Dict, Iterator, Optional
+from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
 from . import ask, config, db, dlp_gate, gpu, meter, spend, throttle
 
@@ -78,16 +78,23 @@ class Service:
         return self.asker.research(str(b["question"]))
 
     def general(self, b: Dict[str, Any]) -> Dict[str, Any]:
-        """A general question to Merlin on the owner's plans. There is no field for anything but the question and how it is to be answered."""
-        if set(b) - {"question", "live", "long", "who", "test"} or b.get("who", "merlin") not in ask.WORLD.STYLE:
-            raise ValueError("a question, live, long, who and test")
-        return self.asker.general(str(b["question"]), bool(b.get("live")), bool(b.get("long")), str(b.get("who") or "merlin"), b.get("test") is True)
+        """A general question to Merlin on the owner's plans. There is no field for anything but the question, how it is to be answered, and what was already told on it."""
+        if set(b) - {"question", "live", "long", "who", "test", "heard", "depth"} or b.get("who", "merlin") not in ask.WORLD.STYLE:
+            raise ValueError("a question, live, long, who, test, heard and depth")
+        return self.asker.general(str(b["question"]), bool(b.get("live")), bool(b.get("long")), str(b.get("who") or "merlin"), b.get("test") is True, *self.told(b))
+
+    @staticmethod
+    def told(b: Dict[str, Any]) -> Tuple[List[str], int]:
+        heard, depth = b.get("heard") or [], b.get("depth", 1)
+        if not isinstance(heard, list) or len(heard) > 50 or not all(isinstance(h, str) and len(h) <= 4000 for h in heard) or not isinstance(depth, int):
+            raise ValueError("heard is a list of short answers, depth a number")
+        return heard, depth
 
     def quick(self, b: Dict[str, Any]) -> Iterator[Dict[str, Any]]:
         """The same on the free key, line by line while it is being written."""
-        if set(b) - {"question", "long", "who", "test"} or b.get("who", "merlin") not in ask.WORLD.STYLE:
-            raise ValueError("a question, long, who and test")
-        return self.asker.spoken(str(b["question"]), bool(b.get("long")), str(b.get("who") or "merlin"), b.get("test") is True)
+        if set(b) - {"question", "long", "who", "test", "heard", "depth"} or b.get("who", "merlin") not in ask.WORLD.STYLE:
+            raise ValueError("a question, long, who, test, heard and depth")
+        return self.asker.spoken(str(b["question"]), bool(b.get("long")), str(b.get("who") or "merlin"), b.get("test") is True, *self.told(b))
 
     def spend(self, b: Dict[str, Any]) -> Dict[str, Any]:
         self.ledger.before(int(b.get("before") or 0), int(b.get("estimated") or 0))

@@ -50,6 +50,8 @@ def check(cfg: Dict[str, Any]) -> None:
         raise Wrong("a general question to Merlin goes to Gemini's plan or Grok's, never to Claude or ChatGPT")
     if not cfg["quick"]["url"].startswith("https://generativelanguage.googleapis.com/") or not cfg["quick"]["models"]:
         raise Wrong("quick: the free key is only ever sent to Google, and at least one model must be named")
+    if not 0 < cfg["deeper"]["second_after_sec"] <= cfg["deeper"]["first_word_sec"] <= 15:
+        raise Wrong("deeper: the second model is asked before the first is given up, and nobody waits longer than 15 seconds")
     if not 0 <= cfg["free_key"]["kept_for_spoken"] <= cfg["free_key"]["per_day"]:
         raise Wrong("free_key: what is kept for spoken questions can't be more than the day has")
     if not 0 <= cfg["tests"]["most_pct"] <= 50:

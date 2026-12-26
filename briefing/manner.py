@@ -63,6 +63,10 @@ LINES: Dict[str, Dict[str, List[str]]] = {
     "opens_with": {"merlin": ["It begins like this, word for word: {text}"], "banker": ["It begins as follows, word for word: {text}"]},
     "no_sum": {"merlin": ["I read it, Sir, but my summary didn’t survive the checking, so I won’t offer it. The link is up."], "banker": ["I have read it, Sir, but my summary did not hold up to checking. The link is there for you."]},
     "that_is_all": {"merlin": ["That’s all there is on that one, Sir."], "banker": ["That is the whole of it, Sir."]},
+    "no_more": {"merlin": ["That is all I can say on it with certainty, Sir, but I could tell you about {angle}."], "banker": ["That is all that I can say on the matter with certainty, Sir, though I could tell you about {angle}."]},
+    "no_more_entry": {"merlin": ["That is everything I have on it, Sir, but there is a related entry I could go into: {angle}"], "banker": ["That is everything that I hold on it, Sir, though there is a related entry that I could go into: {angle}"]},
+    "no_more_article": {"merlin": ["That is all the article gives, Sir, but ask me about the subject itself and I’ll tell you what I know."], "banker": ["That is all that the article gives, Sir, but ask me about the subject itself and I shall tell you what I know."]},
+    "earlier": {"merlin": ["There is an earlier entry behind that, Sir, from {day}."], "banker": ["An earlier entry lies behind that, Sir, from {day}."]},
     "gemini": {w: ["Sending this article and your question to Gemini."] for w in WHO},  # the same for both: it says exactly what leaves the computer
     "gemini_only_articles": {"merlin": ["That works for public articles only, Sir. Pick one first."], "banker": ["That is reserved for public articles, Sir. Kindly choose one first."]},
     "gemini_private": {"merlin": ["There’s something private in that, Sir, so it stays on this computer."], "banker": ["That touches on private matters, Sir, and shall not leave this house."]},

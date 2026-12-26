@@ -9,7 +9,7 @@ from datetime import date, datetime, timedelta
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo
 
-from . import article, general, known, machine, manner, names, spoken, stocks, sums, write
+from . import article, further, general, known, machine, manner, names, spoken, stocks, sums, write
 from . import brain as brains
 from .sources import link
 
@@ -17,6 +17,8 @@ KEEP = 600  # seconds of the conversation that are remembered
 OWN_ANSWERS = {"brief", "entry", "simulation", "needs", "weather", "calendar", "stocks", "spending", "worth", "bills", "debt", "news", "expand", "question"}  # what he told of the owner's own things; opening a board or asking back is no answer
 NO_NAME = lambda text: re.sub(r"^\W*(?:(?:hey|ok|okay|hi),? )?(?:merlin|merlyn|marlin|(?:the )?banker)\b[\s,.!:]*", "", text, flags=re.I) or text  # noqa: E731
 NAMED = {"gemini": "Gemini", "grok": "Grok"}
+NEW: Dict[str, Any] = {"heard": [], "depth": 0, "more": False}  # a question on which nothing was said yet
+AFTER = "what came of it afterwards"  # offered when nothing is left on a topic and whoever answers names nothing related
 LATER = 60  # articles on the reading list, at most
 DAY = 86_400
 WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
@@ -118,7 +120,7 @@ class Talk:
 
     def topic(self) -> Optional[Dict[str, Any]]:
         """The last turn with a real answer, whoever gave it and however it was asked. One that failed, wasn't understood or only opened something is passed over, so it wipes nothing."""
-        return next((x for x in reversed(self.recent()) if x.get("answer") or x["act"] in OWN_ANSWERS and x["said"]), None)
+        return next((x for x in reversed(self.recent()) if x.get("answer") or x["act"] in OWN_ANSWERS and (x["said"] or x.get("heard"))), None)
 
     def was_told(self, items: List[Dict[str, Any]]) -> None:
         """The briefing named these, so "that article" can mean them."""
@@ -361,13 +363,17 @@ class Talk:
             if last["offer"] == "look" and re.search(general.YES, raw):
                 return self.moment(lambda: self.looked(last["q"], "live"))
         topic = self.topic()
-        deeper = re.search(general.DEEPER, t) or act == "more" and not re.search(r"\b(?:article|story)\b", t) and not extra
+        deeper = re.search(general.DEEPER, t.rstrip("? ")) or act == "more" and not re.search(r"\b(?:article|story)\b", t) and not extra
+        if last and last["offer"] == "angle" and (deeper or re.search(general.YES, raw)):  # what he offered when nothing solid was left on the last one
+            return self.general(f"Tell me about {last['angle']}. (This goes on with: {last['q'].split(' (This goes on')[0]})", long=True, level="live" if last["level"] == "live" else "facts", whole=True, more={**last, "depth": 0})
+        if self.turns and self.turns[-1].get("offer") == "entry" and re.search(general.YES, raw):
+            return self.do_more(t, screen)
         if deeper or last and last["offer"] == "deeper" and re.search(general.YES, raw):
             if not topic:
                 return {"said": self.say("no_topic")} if not any(x["about"] or x.get("read") for x in self.turns) else self.do_more(t, screen)
             if not topic.get("answer"):  # something of the owner's own, or an article
                 return self.do_more(t, screen)
-            return {"said": self.say("that_is_all")} if topic["long"] else self.general(topic["q"], long=True, level=topic["level"], whole=True)
+            return self.general(topic["q"], long=True, level=topic["level"], whole=True, more=topic)
         if not act and not topic and general.nobody(raw_text):
             return {"said": self.say("no_topic")}
         if topic and not re.search(general.POSSESS, t) and not general.own(t, self.own_names()):
@@ -385,12 +391,15 @@ class Talk:
             return self.general(text)
         return None
 
-    def general(self, text: str, follows: bool = False, long: bool = False, level: str = "", whole: bool = False) -> Dict[str, Any]:
-        """Easy ones are answered here at once, facts as soon as the first sentence is there. What a program looks up takes longer, and he says "one moment" first. `whole`: the question already stands on its own."""
+    def general(self, text: str, follows: bool = False, long: bool = False, level: str = "", whole: bool = False, more: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        """Easy ones are answered here at once, facts as soon as the first sentence is there. What a program looks up takes longer, and he says "one moment" first. `whole`: the question already stands on its own.
+        `more`: the turn that the owner wants to go deeper into. Then whoever answers gets everything that was said on this topic."""
         before, brain = self.before(), brains.quick(self.cfg, self.brain)
         ready, q = general.warm(brain) and brains.here(brain), " ".join(text.split())[:general.LONGEST] if whole else NO_NAME(text)
+        on: Dict[str, Any] = {"heard": more["heard"], "depth": more["depth"] + 1, "more": True, "angle": more.get("angle", ""), "ahead": more.get("ahead")} if more else {"heard": [], "depth": 0, "more": False}
         if not whole and before and (follows or general.refers(q)):
             q = general.alone(brain if ready else None, q, before)
+            on["heard"] = next(x["heard"] for x in reversed(self.turns) if x["act"] == "general" and x.get("answer"))  # still the same topic
         low = q.lower().replace("’", "'")
         level = level or general.level(q, low)
         if follows and level == "easy" and (self.topic() or {}).get("level") != "easy":
@@ -398,55 +407,85 @@ class Talk:
         if level == "facts" and ready and not long and (f := known.fact(q)):
             try:
                 if said := general.recall(brain, self.who, q, f):
-                    return self.told(q, said, level, long, brain.cfg.get("model", ""))
+                    return self.told(q, said, level, long, brain.cfg.get("model", ""), on=on)
             except brains.Unavailable:
                 pass
         if level == "easy" and ready and not long:
             try:
                 if (said := general.think(brain, self.who, q, before if follows else [])) and not general.lost(said):
-                    return self.told(q, said, level, long, brain.cfg.get("model", ""))
+                    return self.told(q, said, level, long, brain.cfg.get("model", ""), on=on)
             except brains.Unavailable:
                 pass
         self.limit = {}
-        if level != "live" and (a := self.quickly(q, level, long)):
+        if level != "live" and (a := self.quickly(q, level, long, on)):
             return a
         limit = self.limit
-        return self.moment(lambda: self.looked(q, level, long, limit))
+        return self.moment(lambda: self.looked(q, level, long, limit, on))
 
-    def quickly(self, q: str, level: str, long: bool = False) -> Optional[Dict[str, Any]]:
-        """The free key's answer from its first sentence on; the rest follows while that is said. None when it can't, and then the plan is asked. Only `q` leaves, and not when something private is in it."""
+    def onward(self, on: Dict[str, Any]) -> tuple:
+        """What going deeper gives along: all that was heard, how deep it is by now, and as much of it as may leave. A sentence that sounds like something of the owner's own stays here."""
+        if not on["more"]:
+            return ()
+        along = on["heard"]
+        if self.private.secret_in(" ".join(along)):
+            along = [k for h in along if (k := " ".join(s for s in re.split(r"(?<=[.!?])\s+", h) if not self.private.secret_in(s)))]
+        return on["heard"], on["depth"], along
+
+    def fetch_ahead(self, turn: Dict[str, Any], on: Dict[str, Any]) -> None:
+        """Who has asked to go deeper once often does so again, and thinking takes seconds. So the next level is fetched while he tells this one. Never after an ordinary answer: that would double what every question costs."""
+        if on["more"]:
+            turn["ahead"] = (self.who, general.ahead(turn["q"], self.who, self.test, *self.onward({"more": True, "heard": turn["heard"], "depth": turn["depth"] + 1})))
+
+    def nothing_more(self, q: str, level: str, on: Dict[str, Any], angle: str, by: str) -> Dict[str, Any]:
+        """Nothing solid is left on it, so he says that, and what he could tell instead. "Yes" or "go deeper" then means that."""
+        angle = angle or ("" if on.get("angle") == AFTER else AFTER)
+        self.remember("general", q=q, level=level, long=True, offer="angle" if angle else "", angle=angle or on.get("angle", ""), answer=on["heard"][-1], heard=on["heard"], depth=on["depth"])
+        return {"said": self.say("no_more", angle=angle) if angle else self.say("that_is_all"), "by": by}
+
+    def quickly(self, q: str, level: str, long: bool = False, on: Dict[str, Any] = NEW) -> Optional[Dict[str, Any]]:
+        """The free key's answer from its first sentence on; the rest follows while that is said. None when it can't, and then the plan is asked. Only `q` leaves, and for going deeper what was already said on it, and not when something private is in it."""
         if self.private.secret_in(q):
             return None
-        a = general.Answer(q, long, self.who, self.test)
+        who, a = on.get("ahead") or ("", None)
+        if a is None or who != self.who or a.end and not a.end.get("ok"):
+            a = general.Answer(q, long, self.who, self.test, *self.onward(on))
         first = a.first()
+        if on["more"] and (general.lost(first) if first else a.end.get("ok") and a.end.get("word") != "SEARCH"):  # it has nothing more, or only said again what was heard
+            return self.nothing_more(q, level, on, a.end.get("angle") or "", a.end.get("model", ""))
         if first and general.lost(first) or not first and a.end.get("word") == "UNCLEAR":
             return {"said": self.say("unclear"), "by": a.end.get("model", "")}  # nothing is remembered of it: what was talked about before still counts
         if not first:
             self.limit = a.end.get("limit") or {}
             if a.end.get("word") == "SEARCH" and not general.WORLD.steady(q):
-                return self.moment(lambda: self.looked(q, "live", long))
+                return self.moment(lambda: self.looked(q, "live", long, on=on))
             return None  # it can't, or doesn't know: the plan is asked next
         if a.end:
-            return self.told(q, " ".join(a.said), level, long, a.end.get("model", ""))
-        self.remember("general", q=q, level=level, long=long, offer="" if long else "deeper", answer=first)
+            out = self.told(q, " ".join(a.said), level, long, a.end.get("model", ""), on=on)
+            self.fetch_ahead(self.turns[-1], on)
+            return out
+        self.remember("general", q=q, level=level, long=long, offer="deeper", answer=first, heard=[*on["heard"], first], depth=on["depth"])
         turn = self.turns[-1]
 
         def rest() -> Dict[str, Any]:
             more = a.rest()
             turn["answer"] = " ".join([first, *more])
-            return {"said": " ".join([*more, *([] if long else [self.say("deeper")])]), "by": a.end.get("model", ""), "goes_on": True}
+            turn["heard"] = [*on["heard"], turn["answer"]]
+            self.fetch_ahead(turn, on)
+            return {"said": " ".join([*more, *([] if long and more else [self.say("deeper")])]), "by": a.end.get("model", ""), "goes_on": True}
         return {**self.soon(manner.sir(first), rest), "goes_on": True}
 
-    def looked(self, q: str, level: str, long: bool = False, limit: Dict[str, Any] = {}) -> Dict[str, Any]:
-        """The answer from outside. Only `q` leaves, and not even that when something private is in it. Where that can't be, the model here does what it is sure of.
+    def looked(self, q: str, level: str, long: bool = False, limit: Dict[str, Any] = {}, on: Dict[str, Any] = NEW) -> Dict[str, Any]:
+        """The answer from outside. Only `q` leaves, and for going deeper what was already said on it, and not even that when something private is in it. Where that can't be, the model here does what it is sure of.
         `limit`: what kept the free key from it. Whatever limit was in the way, he says which one, until when, and where the answer comes from instead."""
         live, private = level == "live", self.private.secret_in(q)
-        got = {} if private else general.look(q, live, long, self.who, self.test)
+        got = {} if private else general.look(q, live, long, self.who, self.test, *self.onward(on))
         met = manner.limits([x for x in (limit, *(got.get("limits") or [])) if x])
+        if on["more"] and not got.get("said") and got.get("word"):
+            return self.nothing_more(q, level, on, got.get("angle") or "", got["model"])
         if got.get("word") == "UNCLEAR" or general.lost(got.get("said") or ""):
             return {"said": self.say("unclear"), "by": got["model"]}
         if got.get("said"):
-            return self.told(q, got["said"], level, long, got["model"], general.pages(got["links"]), self.say("from_grok" if got["model"].startswith("grok") else "from_plan", limits=met) if met else "")
+            return self.told(q, got["said"], level, long, got["model"], general.pages(got["links"]), self.say("from_grok" if got["model"].startswith("grok") else "from_plan", limits=met) if met else "", on)
         if got.get("word"):  # it was asked, and didn't know
             self.remember("general", q=q, level=level, long=long, offer="" if live else "look")
             return {"said": self.say("not_found" if live else "unsure") + (f" {met}." if met and live else ""), "by": got["model"]}
@@ -454,16 +493,17 @@ class Talk:
         brain = brains.quick(self.cfg, self.brain)
         if (level == "easy" or met and not live and not private and not re.search(general.SERIOUS, q.lower())) and brain is not None and brains.here(brain):
             try:
-                if said := general.think(brain, self.who, q, [], long):
-                    return self.told(q, said, level, long, brain.cfg.get("model", ""), notice=self.say("from_here", limits=met) if met else "")
+                said = general.think(brain, self.who, q, [], long, on["heard"] if on["more"] else ())
+                if said and (said := further.fresh(said, [q, *on["heard"]]) if on["more"] else said):
+                    return self.told(q, said, level, long, brain.cfg.get("model", ""), notice=self.say("from_here", limits=met) if met else "", on=on)
             except brains.Unavailable:
                 pass
         self.remember("general", q=q, level=level, long=long, offer="")
         return {"said": self.say("stays_here") if private else self.say("used_up", limits=met) if met else self.say("cant_look")}
 
-    def told(self, q: str, said: str, level: str, long: bool, by: str, pages: List[Dict[str, Any]] = [], notice: str = "") -> Dict[str, Any]:
+    def told(self, q: str, said: str, level: str, long: bool, by: str, pages: List[Dict[str, Any]] = [], notice: str = "", on: Dict[str, Any] = NEW) -> Dict[str, Any]:
         more = not long and len(re.findall(r"[.!?](?:\s|$)", said)) > 1 and not re.search(r"\b(?:joke|riddle|poem|hello)\b", q.lower())
-        self.remember("general", q=q, level=level, long=long, offer="deeper" if more else "", answer=said)
+        self.remember("general", q=q, level=level, long=long, offer="deeper" if more or on["more"] else "", answer=said, heard=[*on["heard"], said], depth=on["depth"])
         return {"said": (f"{notice} {said}" if notice else manner.sir(said)) + (f" {self.say('deeper')}" if more else ""), "by": by, "sources": [{**p, "by": NAMED.get(by.split("-")[0], "")} for p in pages]}
 
     # ---------------------------------------------------------------- which one
@@ -612,7 +652,7 @@ class Talk:
         e = self.entry(t, screen)
         if not e:
             return {"said": self.say("no_entry")}
-        self.remember("entry", [e])
+        self.remember("entry", [e], heard=[self.text_of(e["id"], read=True)])  # the hall reads it out, see `aloud` there
         return {"do": {"read": e["id"]}}
 
     def do_simulation(self, t, screen):
@@ -924,16 +964,21 @@ class Talk:
         return {"said": lead + said, "sources": cards}
 
     def do_more(self, t, screen, question=""):
-        last = next((x for x in reversed(self.turns) if x.get("read")), None)
+        last = next((x for x in reversed(self.turns) if x.get("read")), None) if question else None
+        last = last or next((x for x in reversed(self.turns) if x.get("read") or x["about"] and (not question or x["about"][0]["kind"] == "article")), None)
         if not last:
-            told = next((x for x in reversed(self.turns) if x["about"]), None)
-            if told and told["about"][0]["kind"] == "article":
-                return self.do_expand("that", screen)
-            if told and told["act"] == "needs" and len(told["about"]) > 1:
-                rest = told["about"][1:5]
-                return {"said": f"Then there’s this, Sir: {'; '.join(short(e['title'], 14) for e in rest)}.", "sources": [self.card(e) for e in rest]}
-            return {"said": self.say("unheard")}
-        return self.soon(self.say("thinking"), lambda: self.further(last, question))
+            return {"said": self.say("that_is_all" if self.topic() else "unheard")}
+        if last.get("read"):
+            return self.soon(self.say("thinking"), lambda: self.further(last, question))
+        if last["about"][0]["kind"] == "article":
+            return self.do_expand("that", screen)
+        if last["act"] == "needs" and len(last["about"]) > 1:
+            rest = last["about"][1:5]
+            self.remember("entry", last["about"], heard=[last["said"]])  # asked once more, he goes into the first one
+            return {"said": f"Then there’s this, Sir: {'; '.join(short(e['title'], 14) for e in rest)}.", "sources": [self.card(e) for e in rest]}
+        if last["about"][0]["kind"] != "entry":
+            return {"said": self.say("that_is_all")}
+        return self.at_once(lambda: self.entry_further(last))
 
     def further(self, last: Dict[str, Any], question: str) -> Dict[str, Any]:
         got, a = last["read"], last["about"][0]
@@ -942,13 +987,44 @@ class Talk:
         try:
             if brain is None or not brains.here(brain) and a["source"] not in PUBLIC:
                 raise brains.Unavailable("")
-            said = article.ask(brain, self.who, got, question, last["told"])
+            last["depth"] = last.get("depth", 0) + (not question)
+            said = article.ask(brain, self.who, got, question, last["told"]) if question else article.deeper(brain, self.who, got["title"], got["text"], last["told"], last["depth"])
         except brains.Unavailable as e:
             return {"said": self.say(getattr(e, "line", "no_brain")), "sources": cards}
         if said:
             last["told"].append(said)
             last["at"] = time.time()
-        return {"said": said or (self.say("no_sum") if question else self.say("that_is_all")), "sources": cards}
+        return {"said": said or (self.say("no_sum") if question else self.say("no_more_article")), "sources": cards}
+
+    def text_of(self, id_: str, read: bool = False) -> str:
+        """What is kept here of an entry. `read`: only what the hall reads out, so neither its figures one by one nor what it assumes."""
+        text = next((x["text"] for x in self.store.items("merlin", most=500) if x["id"] == id_), "")
+        return " ".join(s for s in re.split(r"(?<=[.!?])\s+", text) if not re.match(r"(?:Next|It assumes): |[^.:]{2,60}: -?[\d.,]+ ?\S{0,12}\.$", s)) if read else text
+
+    def entry_further(self, last: Dict[str, Any]) -> Dict[str, Any]:
+        """The next level of one of the owner's entries: first what it holds that wasn't told, then the earlier ones on the same subject. All of it stays on this computer."""
+        rows, offered = {e["id"]: e for e in self.entries()}, last.get("offer") == "entry"
+        first, heard, depth = last["about"][0], list(last.get("heard") or [last["said"]]), last.get("depth", 0) + 1
+        gone = [*last.get("gone", []), first["id"]]  # the entries he has been through
+        near = [rows[i["id"]] for i in self.store.find(first["title"], 8, ("merlin",)) if i["id"] in rows and i["id"] != first["id"]]
+        older = [e for e in near if e["id"] not in gone and (e["at"] or 0) <= (rows.get(first["id"], first).get("at") or 0)][:2] if not offered else []
+        brain = brains.smart(self.cfg, self.brain)
+        try:
+            if brain is None or not brains.may_see(self.cfg, brain, True):
+                raise brains.Unavailable("")
+            for e in [first, *older]:
+                if said := article.deeper(brain, self.who, e["title"], self.text_of(e["id"]), heard, depth, 1800):
+                    self.remember("entry", last["about"], heard=[*heard, said], depth=depth, gone=last.get("gone", []))
+                    lead = self.say("earlier", day=spoken.named(datetime.fromtimestamp(e["at"]).date(), date.today())) + " " if e is not first and e["at"] else ""
+                    return {"said": lead + said, "sources": [self.card(e)]}
+        except brains.Unavailable as e:
+            return {"said": self.say(getattr(e, "line", "no_brain")), "sources": [self.card(first)]}
+        gone += [e["id"] for e in older]
+        other = next((e for e in near if e["id"] not in gone), None)
+        if not other:
+            return {"said": self.say("that_is_all"), "sources": [self.card(first)]}
+        self.remember("entry", [other], heard=heard, offer="entry", gone=gone)
+        return {"said": self.say("no_more_entry", angle=spoken.whole(other["title"])), "sources": [self.card(other)]}
 
     def do_expert(self, t, screen, item=None):
         """The only thing here that leaves this computer: the address of one public article and the words of this question."""

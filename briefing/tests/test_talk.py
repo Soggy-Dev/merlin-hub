@@ -16,7 +16,7 @@ try:
 except ImportError:
     raise unittest.SkipTest("cryptography is not installed")
 
-from briefing import always, article, brain, ears, general, heard, known, machine, manner, spoken, stocks, talk, voice, wording
+from briefing import always, article, brain, ears, further, general, heard, known, machine, manner, spoken, stocks, talk, voice, wording
 from briefing.private import Refusal
 from briefing.tests import test_near, test_stocks
 
@@ -229,16 +229,18 @@ class World(Case):
 
     def setUp(self):
         super().setUp()
+        self.along = []
         self.out, self.reply = [], {"ok": True, "said": "It is a film from 2008. Demo Actor plays the lead.", "word": "", "links": [], "model": "gemini-helium-low", "private": False}
         self.plan, self.halfway, self.limit, case = None, False, None, self  # `plan`: what the owner's plan says, if not the same. `halfway`: the first sentence comes before the rest is there
 
         class Answer:
             """Stands in for the free key. {ok: False} in `reply`: it can't answer."""
-            def __init__(self, q, long, who, test=False):
+            def __init__(self, q, long, who, test=False, heard=(), depth=1, along=None):
                 case.out.append((q, False, long))
+                case.along.append((list(heard), depth, along))
                 r = case.reply
-                self.said = re.split(r"(?<=[.!?]) ", r["said"]) if r["said"] else []
-                self.whole = {"end": True, "ok": bool(self.said), "word": r["word"], "model": "gemini-quick", "private": r["private"], "limit": case.limit}
+                self.said = [s for s in re.split(r"(?<=[.!?]) ", r["said"]) if not heard or not further.same(s, [q, *heard])] if r["said"] else []
+                self.whole = {"end": True, "ok": bool(r["said"] or r["word"]), "word": r["word"], "model": "gemini-quick", "private": r["private"], "limit": case.limit, "angle": r.get("angle", "")}
                 self.end = {} if case.halfway else self.whole
 
             def first(self, seconds=0):
@@ -249,10 +251,11 @@ class World(Case):
                 self.end = self.whole
                 return self.said[1:]
 
-        def look(q, live, long, who, test=False):
+        def look(q, live, long, who, test=False, heard=(), depth=1, along=None):
             self.out.append((q, live, long, "plan"))
+            self.along.append((list(heard), depth, along))
             return dict(self.plan or self.reply)
-        for what, new in (("look", look), ("Answer", Answer), ("pages", lambda links: [{"title": u, "url": u, "from": "Demo", "at": None, "entry": ""} for u in links])):
+        for what, new in (("look", look), ("Answer", Answer), ("ahead", lambda *a: None), ("pages", lambda links: [{"title": u, "url": u, "from": "Demo", "at": None, "entry": ""} for u in links])):
             p = mock.patch.object(general, what, new)
             p.start()
             self.addCleanup(p.stop)
@@ -266,9 +269,75 @@ class World(Case):
         self.whole("Who plays him?")
         self.assertEqual(self.out[-1], ("Who plays Iron Man in the first movie?", False, False))
         self.assertNotIn("alpha", str(self.model.asked))  # only the talk about the film went into that
-        self.assertEqual(self.say("Go deeper")["by"], "gemini-quick")  # the free key, as for any other general question
+        self.reply["said"] = "Demo Actor plays the lead in the film. The studio first refused him because of old scandals. The director insisted on a screen test."
+        a = self.say("Go deeper")
+        self.assertEqual((a["by"], a["said"]), ("gemini-quick", "The studio first refused him because of old scandals, Sir. The director insisted on a screen test."))  # the free key, and the sentence that he had already said is skipped
         self.assertEqual(self.out[-1], ("Who plays Iron Man in the first movie?", False, True))
-        self.assertIn(self.whole("go deeper")["said"], manner.LINES["that_is_all"]["merlin"])
+        self.assertEqual(self.along[-1][:2], (["It is a film from 2008. Demo Actor plays the lead."] * 2, 1))  # what he said about the film too, for "him" is still the same topic
+
+    def test_each_go_deeper_goes_a_level_further_and_never_repeats(self):
+        self.whole("Explain Iron Man, the first movie.")
+        news = ("The studio first refused him because of old scandals.", "Early comics from 1963 showed a weapons maker in Vietnam.", "Most dialogue was improvised, since no finished script existed.")
+        for n, (word, new) in enumerate(zip(("Go deeper.", "Tell me more", "Keep going"), news), 1):
+            self.reply["said"] = f"Demo Actor plays the lead in the 2008 film. {new}"
+            a = self.whole(word)
+            self.assertEqual(a["said"], f"{new[:-1]}, Sir.", word)
+            heard, depth, along = self.along[-1]
+            self.assertEqual((depth, heard, along), (n, ["It is a film from 2008. Demo Actor plays the lead.", *news[:n - 1]], heard))
+        self.assertEqual({x[0] for x in self.out}, {"Explain Iron Man, the first movie."})
+
+    def test_the_next_level_is_fetched_while_he_tells_this_one(self):
+        asked = []
+        def ahead(q, who, test, heard, depth, along):
+            asked.append((q, list(heard), depth))
+            return general.Answer(q, True, who, test, heard, depth, along)
+        with mock.patch.object(general, "ahead", ahead):
+            self.whole("Explain Iron Man, the first movie.")
+            self.assertEqual(asked, [])  # an ordinary answer fetches nothing ahead
+            self.reply["said"] = "The studio first refused him because of old scandals."
+            self.whole("Go deeper")
+            self.assertEqual(asked, [("Explain Iron Man, the first movie.", ["It is a film from 2008. Demo Actor plays the lead.", "The studio first refused him because of old scandals."], 2)])
+            n = len(self.out)
+            self.t.turns[-1]["ahead"][1].said[:] = ["Early comics from 1963 showed a weapons maker in Vietnam."]
+            self.t.turns[-1]["ahead"][1].whole["ok"] = True
+            self.assertIn("Early comics from 1963", self.whole("Go deeper")["said"])
+            self.assertEqual(len(self.out), n + 1)  # only the one for the level after that
+            self.t.turns[-1]["ahead"][1].end = {"end": True, "ok": False}  # that one failed, so it is asked again
+            self.reply["said"] = "Most dialogue was improvised, since no finished script existed."
+            self.assertIn("improvised", self.whole("Go deeper")["said"])
+
+    def test_the_words_for_going_deeper(self):
+        for word in ("Go deeper", "tell me more", "Keep going.", "Expand on that", "expand on that a little", "Can you go deeper?", "Merlin, go even deeper please", "Tell me more about him", "Go further", "Elaborate"):
+            self.t.forget()
+            self.reply["said"] = "It is a film from 2008. Demo Actor plays the lead."
+            self.whole("Explain Iron Man, the first movie.")
+            self.reply["said"] = "The studio first refused him because of old scandals."
+            self.assertTrue(self.whole(word)["said"].startswith("The studio first refused him"), word)
+            self.assertEqual(self.along[-1][1], 1, word)
+
+    def test_nothing_solid_left(self):
+        self.whole("Explain Iron Man, the first movie.")
+        self.reply.update(said="", word="DONE", angle="how the comic hero was invented")
+        a = self.whole("Go deeper")["said"]
+        self.assertEqual(a, manner.LINES["no_more"]["merlin"][0].format(angle="how the comic hero was invented"))
+        self.assertEqual(a.count("."), 1)  # one sentence
+        self.reply.update(said="Two writers wanted a hero whom students would dislike at first.", word="")
+        self.assertIn("Two writers wanted", self.whole("Yes, please.")["said"])  # what he offered
+        self.assertEqual((self.out[-1][0], self.along[-1][0]), ("Tell me about how the comic hero was invented. (This goes on with: Explain Iron Man, the first movie.)", ["It is a film from 2008. Demo Actor plays the lead."]))
+
+    def test_an_answer_that_only_repeats_is_not_said(self):
+        self.whole("Explain Iron Man, the first movie.")
+        a = self.whole("Go deeper")["said"]  # the same answer once more
+        self.assertEqual(a, manner.LINES["no_more"]["merlin"][0].format(angle=talk.AFTER))
+        self.whole("yes")
+        self.assertIn(self.whole("go deeper")["said"], manner.LINES["that_is_all"]["merlin"])  # and he doesn't offer the same for ever
+
+    def test_what_sounds_private_does_not_go_along(self):
+        self.reply["said"] = "It is a film from 2008. It earned $585 million at the box office."
+        self.whole("Explain Iron Man, the first movie.")
+        self.reply["said"] = "It earned $585 million at the box office. The studio first refused him because of old scandals."
+        self.assertTrue(self.whole("Go deeper")["said"].startswith("The studio first refused him"))  # but it still isn't said twice
+        self.assertEqual(self.along[-1][2], ["It is a film from 2008."])
 
     def test_a_failed_or_other_turn_does_not_wipe_the_topic(self):
         """As the owner's evening went: something in between, a misheard one, and still "him" is Iron Man."""
@@ -393,9 +462,9 @@ class World(Case):
         self.assertIn("The plan knows it", self.whole("Explain Iron Man, the first movie.")["said"])
         self.assertEqual([x[3:] for x in self.out], [(), ("plan",)])
         self.out.clear()
-        self.plan["said"] = "A long story."
+        self.plan["said"] = "Two writers wanted a hero whom students would dislike."
         a = self.whole("go deeper")
-        self.assertIn("A long story", a["said"])
+        self.assertIn("Two writers wanted", a["said"])
         self.assertNotIn("used up", a["said"])  # the key only failed this once
         self.assertEqual(self.out, [("Explain Iron Man, the first movie.", False, True), ("Explain Iron Man, the first movie.", False, True, "plan")])
 
@@ -407,6 +476,11 @@ class World(Case):
         why = f"The hub’s safety limit is reached for the free Gemini key until {at}, Sir, "
         self.plan = {"ok": True, "said": "The plan knows it.", "word": "", "links": [], "model": "gemini-helium-medium", "private": False}
         for ask in ("Explain Iron Man, the first movie.", "go deeper"):
+            if ask == "go deeper":
+                self.plan["said"] = "Two writers wanted a hero whom students would dislike."
+                why2 = why + "so I asked your Google plan. Two writers wanted"
+                self.assertTrue(self.whole(ask)["said"].startswith(why2))
+                continue
             a = self.whole(ask)
             self.assertTrue(a["said"].startswith(why + "so I asked your Google plan. The plan knows it."), a)
             self.assertEqual(a["said"].count("Sir"), 1)
@@ -659,7 +733,36 @@ class Explaining(Case):
         self.whole("explain the story about the drone")
         self.assertIn("March", self.whole("when does it start?")["said"])
         self.assertIn("12 pounds", self.whole("go on")["said"])
-        self.assertIn("The drone flew 48 miles", self.model.asked[2][1])  # he is told what was said already
+        self.assertNotIn("flew 48 miles", self.model.asked[2][1])  # he only gets what wasn't said yet, so he can't say it again
+        self.assertNotIn("regular flights in March", self.model.asked[2][1])
+        self.assertIn("three hours", self.model.asked[2][1])
+
+    def test_deeper_into_an_article_until_nothing_is_left(self):
+        self.page()
+        self.model.says = [json.dumps({"what": "The drone flew 48 miles.", "why": "", "unclear": ""}), "The drone flew 48 miles. Strong wind kept the aircraft on the ground twice. It cost 900 dollars.", "DONE"]
+        self.whole("explain the story about the drone")
+        self.assertIn("Strong wind kept the aircraft on the ground twice", a := self.whole("go deeper")["said"])
+        self.assertFalse("48 miles" in a or "900" in a)  # neither what he said nor what the article doesn't say
+        self.assertEqual(self.whole("go deeper")["said"], manner.LINES["no_more_article"]["merlin"][0])
+
+    def test_deeper_into_an_own_entry(self):
+        """First what the entry holds that wasn't read out, then an older one on the same subject, then he offers another. Only the model here sees any of it."""
+        put = lambda n, title, text, ago: {"id": n, "title": title, "text": text, "at": NOW - ago, "extra": {"rating": "result", "agent": "CLAUDE", "status": "VERIFIED"}}  # noqa: E731
+        self.store.put("merlin", [put("k1", "Demo kite tail test", "The tail lost 3 percent drag. Tail length: 4 m. Next: try a shorter ribbon. It assumes: steady wind from the west.", 10),
+                                  put("k2", "Demo kite tail sketch", "Two ribbons were compared on paper before anything was sewn.", 9 * 86400), put("k3", "Demo kite tail photos", "Six pictures from the beach.", 1)], True)
+        with mock.patch.object(general, "Answer", side_effect=AssertionError("it must not leave")), mock.patch.object(general, "look", side_effect=AssertionError("it must not leave")):
+            self.assertEqual(self.say("read the entry about the kite tail test")["do"], {"read": "k1"})
+            self.model.asked.clear()
+            self.model.says = ["The tail lost 3 percent drag. It assumes steady wind from the west.", "DONE", "Two ribbons were compared on paper before anything was sewn."]
+            a = self.whole("go deeper")["said"]
+            self.assertTrue("steady wind" in a and "3 percent" not in a, a)
+            self.assertNotIn("lost 3 percent", self.model.asked[-1][1])
+            b = self.whole("go deeper")["said"]
+            self.assertTrue("earlier entry" in b and "Two ribbons" in b, b)
+            self.model.says = ["DONE"] * 6
+            self.assertIn("Demo kite tail photos", self.whole("go deeper")["said"])
+            self.model.says = ["Six pictures from the beach."]
+            self.assertIn("Six pictures", self.whole("yes")["said"])
 
     def test_beside_a_simulation_he_reads_instead_of_thinking(self):
         self.page()
