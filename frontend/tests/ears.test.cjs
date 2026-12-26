@@ -50,11 +50,11 @@ test("the microphone that is picked is the one that is opened; another one is re
   const ears = require("../components/hall/ears.ts"), asked = []; let plugged = true, liar = false;
   const list = () => [{ kind: "audioinput", deviceId: "default", label: "Default - Demo laptop mic" }, { kind: "audioinput", deviceId: "communications", label: "Communications - Demo laptop mic" }, { kind: "audioinput", deviceId: "a1", label: "Demo laptop mic" }, ...(plugged ? [{ kind: "audioinput", deviceId: "b2", label: "Demo headset (1a2b:3c4d)" }] : [])];
   Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { addEventListener() {}, enumerateDevices: async () => list(), getUserMedia: async ({ audio }) => { asked.push(audio); const id = liar ? "a1" : audio.deviceId.exact, t = { stop() {}, label: list().find((d) => d.deviceId === id).label, getSettings: () => ({ deviceId: id, sampleRate: 48000 }) }; return { getTracks: () => [t], getAudioTracks: () => [t] }; } } });
-  await ears.look(); ears.change({ mic: { id: "b2", label: "Demo headset" }, clean: false });
-  const one = await ears.open(() => {}, () => {}); assert.equal(asked.at(-1).deviceId.exact, "b2"); assert.equal(asked.at(-1).noiseSuppression, false); assert.equal(asked.at(-1).echoCancellation, false); assert.equal(one.name, "Demo headset"); assert.equal(one.fell, ""); one.close();
+  await ears.look(); ears.change({ mic: { id: "b2", label: "Demo headset" } });
+  const one = await ears.open(() => {}, () => {}); assert.equal(asked.at(-1).deviceId.exact, "b2"); assert.equal(asked.at(-1).noiseSuppression, false); assert.equal(asked.at(-1).autoGainControl, false); assert.equal(asked.at(-1).echoCancellation, false); assert.equal(one.name, "Demo headset"); assert.equal(one.fell, ""); one.close();
   liar = true; await assert.rejects(ears.open(() => {}, () => {}), /instead of Demo headset/); liar = false;
   plugged = false; await ears.look(); const two = await ears.open(() => {}, () => {}); assert.equal(asked.at(-1).deviceId.exact, "default"); assert.equal(two.name, "Demo laptop mic"); assert.equal(two.fell, "Demo headset"); two.close();
-  ears.change({ mic: null, clean: true });
+  ears.change({ mic: null });
 });
 test("silence, a whisper and a shout are told apart", () => {
   const { weigh, verdict } = require("../components/hall/ears.ts"), at = (l) => weigh(Array.from({ length: 40 }, () => frame(l)));
@@ -66,7 +66,7 @@ test("while he is heard the frames come from the microphone without his echo, an
   const got = [], open = [], ear = await ears.open((f, his) => got.push([f[0], his]), () => {}), send = () => node.port.onmessage({ data: [performance.now() / 1000, new Float32Array(FRAME).fill(0.25), new Float32Array(FRAME).fill(0.5)] });
   send(); assert.deepEqual(open, [false]); ears.heard(true); await null; await null; await null; assert.deepEqual(open, [false, true], "the second one only while he speaks"); send(); ears.heard(false); send(); await new Promise((r) => setTimeout(r, 400)); send(); assert.deepEqual(open, [false]);
   ears.brace(); ears.heard(false); ears.brace(); await new Promise((r) => setTimeout(r, 400)); assert.deepEqual(open, [false, true], "the end of one sentence does not close it for the next"); ear.close(); assert.deepEqual(open, []);
-  assert.deepEqual(got, [[0.25, false], [0.5, true], [0.5, true], [0.25, false]]);
+  assert.deepEqual(got, [[0.25, 0], [0.5, 1], [0.5, 1], [0.25, 0]]);
 });
 test("what he heard last is shown with its sound, and one button deletes it", async () => {
   const { act } = React, { Lately } = require("../components/hall/Lately.tsx"), sent = []; document.body.innerHTML = "<div id='r'></div>";

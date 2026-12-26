@@ -7,8 +7,8 @@ const WORKLET = `registerProcessor("merlin-ear", class extends AudioWorkletProce
 
 export interface Device { id: string; label: string }
 /** What is chosen for this browser. Devices have other ids in every browser, so this stays here and not with the rest of the settings. */
-export interface Hearing { mic: Device | null; out: Device | null; sense: number; clean: boolean; key: { code: string; name: string } }
-const FIRST: Hearing = { mic: null, out: null, sense: 50, clean: true, key: { code: "Space", name: "Space bar" } }, KEPT = "merlin-hearing";
+export interface Hearing { mic: Device | null; out: Device | null; sense: number; key: { code: string; name: string } }
+const FIRST: Hearing = { mic: null, out: null, sense: 50, key: { code: "Space", name: "Space bar" } }, KEPT = "merlin-hearing";
 interface Known { hearing: Hearing; mics: Device[]; outs: Device[]; usual: string; usualOut: string }
 let known: Known = { hearing: FIRST, mics: [], outs: [], usual: "", usualOut: "" }, watching = false;
 const listeners = new Set<() => void>(), put = (k: Partial<Known>) => { known = { ...known, ...k }; listeners.forEach((l) => l()); };
@@ -37,8 +37,8 @@ const subscribe = (l: () => void) => {
   return () => { listeners.delete(l); };
 }, none = known;
 export const useHearing = () => useSyncExternalStore(subscribe, () => known, () => none);
-/** Changes whenever another microphone, or the same one in another way, has to be opened. */
-export const which = (k: Known) => `${found(k.hearing.mic, k.mics)?.id ?? `usual ${k.usual}`}|${k.hearing.clean}`;
+/** Changes whenever another microphone has to be opened. */
+export const which = (k: Known) => `${found(k.hearing.mic, k.mics)?.id ?? `usual ${k.usual}`}`;
 
 export interface Ear { close: () => void; name: string; fell: string; rate: number }
 export class Deaf extends Error {}
@@ -50,24 +50,30 @@ const why = (e: unknown, name: string) => {
 let table: Promise<AudioContext> | null = null, using = 0, opened = 0;
 /** The table where sound is cut into frames. It plays nothing, so it has no loudspeaker: with one it follows the loudspeaker's clock, and whenever that stutters on a busy computer, what the microphone heard meanwhile is lost (5% was, measured). */
 const warm = () => (table ??= (async () => { const c = new AudioContext({ sampleRate: RATE, sinkId: { type: "none" } } as AudioContextOptions), url = URL.createObjectURL(new Blob([WORKLET], { type: "text/javascript" })); try { await c.audioWorklet.addModule(url); } finally { URL.revokeObjectURL(url); } return c; })());
-const AFTER = 150; // ms that the room still holds his voice once he is silent; longer costs the first words of whoever interrupts him
-/** From when to when Merlin was heard last, told by voice.ts. */
-const his = { from: Infinity, until: -Infinity }, calmers = new Set<(on: boolean) => void>(); let wanted = 0;
-/** He is about to speak: the microphone without his echo is opened, which takes a moment. */
-export const brace = () => { wanted++; calmers.forEach((f) => f(true)); };
+const AFTER = 150; // ms that the room still holds a sound once the loudspeaker is silent; longer costs the first words of whoever interrupts him
+/** What the loudspeaker gave while a frame was recorded: nothing, his voice, or only one of the hall's short effects. */
+export type Beside = 0 | 1 | 2;
+type Source = "voice" | "effect";
+/** From when to when each of them was heard last, told by voice.ts and sound.ts. */
+const spans = { voice: { from: Infinity, until: -Infinity }, effect: { from: Infinity, until: -Infinity } }, needs = new Set<Source>(), calmers = new Set<(on: boolean) => void>(); let wanted = 0;
+const during = (who: Source, t: number) => t >= spans[who].from && t < spans[who].until + AFTER;
+/** One of them is about to sound: the microphone with the echo canceller is opened, which takes a moment. */
+export const brace = (who: Source = "voice") => { needs.add(who); wanted++; calmers.forEach((f) => f(true)); };
 /** `late`: ms until the loudspeaker is silent, too, which takes longest without a cable. */
-export const heard = (on: boolean, late = 0) => {
-  const now = performance.now(); if (on) { brace(); if (now > his.until + AFTER) his.from = now; his.until = Infinity; return; }
-  his.until = Math.min(his.until, now + late); const mine = wanted; setTimeout(() => { if (mine === wanted) calmers.forEach((f) => f(false)); }, AFTER + late);
+export const heard = (on: boolean, late = 0, who: Source = "voice") => {
+  const now = performance.now(), s = spans[who]; if (on) { brace(who); if (now > s.until + AFTER) s.from = now; s.until = Infinity; return; }
+  needs.delete(who); s.until = Math.min(s.until, now + late); const mine = wanted; setTimeout(() => { if (mine === wanted && !needs.size) calmers.forEach((f) => f(false)); }, AFTER + late);
 };
+/** What the browser does to the sound, all of it: nothing while the loudspeaker is silent. */
+const PLAIN = { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 }, CALM = { ...PLAIN, echoCancellation: true, noiseSuppression: true, autoGainControl: true };
 /** Opens the chosen microphone, or the one Windows uses: the one way in, for the hall, the button, the settings and the recorder.
- *  It is opened as it is. While Merlin speaks it is opened a second time with the browser's echo canceller, or he would hear himself, and frames from then on come from that one. Only then: the hall's fire gives the
- *  canceller something to do all the time, and it cut whole words of the owner's out, also from the plain one beside it (the first sentence after opening was lost in every run, see HANDOFF.md).
- *  The second thing `onFrame` gets is whether he was heard, the third is the plain frame in any case. */
-export async function open(onFrame: (f: Float32Array, his: boolean, plain: Float32Array) => void, onLost: () => void): Promise<Ear> {
+ *  It is opened as it is, and what it hears goes on untouched. Only while Merlin speaks or an effect sounds it is opened a second time with the browser's echo canceller, which can cut whole words of the owner's out (see HANDOFF.md).
+ *  `f` is the sound to read: without his echo while he speaks, or he would hear himself; as it is at any other time, also during an effect, which is too soft to hide a word. `other` is the other version, or `f` again when there is none:
+ *  during an effect it tells whether anybody spoke. */
+export async function open(onFrame: (f: Float32Array, beside: Beside, other: Float32Array) => void, onLost: () => void): Promise<Ear> {
   void warm().catch(() => {}); if (!known.mics.length) await look(); const h = known.hearing, chosen = found(h.mic, known.mics);
-  const how = { echoCancellation: false, noiseSuppression: h.clean, autoGainControl: true, channelCount: 1 }, id = chosen?.id ?? (known.usual ? "default" : "");
-  const get = (more = {}) => navigator.mediaDevices.getUserMedia({ audio: { ...how, ...more, ...(id ? { deviceId: { exact: id } } : {}) } });
+  const id = chosen?.id ?? (known.usual ? "default" : "");
+  const get = (how = PLAIN) => navigator.mediaDevices.getUserMedia({ audio: { ...how, ...(id ? { deviceId: { exact: id } } : {}) } });
   let mic: MediaStream;
   try { mic = await get(); } catch (e) { throw new Deaf(why(e, chosen?.label ?? known.usual)); }
   const track = mic.getAudioTracks()[0], real = track.getSettings();
@@ -79,16 +85,16 @@ export async function open(onFrame: (f: Float32Array, his: boolean, plain: Float
   const ear = new AudioWorkletNode(ctx, "merlin-ear", { numberOfInputs: 2, numberOfOutputs: 0 });
   ear.port.onmessage = (e) => {
     if (shut) return; const [at, plain_, calm_] = e.data as [number, Float32Array, Float32Array?], now = performance.now(); late = Math.min(late, now - at * 1000);
-    const t = at * 1000 + late, mine = t >= his.from && t < his.until + AFTER, f = (mine && calm_) || plain_, k = gain(); if (k !== 1) for (const x of new Set([f, plain_])) for (let i = 0; i < x.length; i++) x[i] = Math.max(-1, Math.min(1, x[i] * k)); onFrame(f, mine, plain_);
+    const t = at * 1000 + late, beside: Beside = during("voice", t) ? 1 : during("effect", t) ? 2 : 0, calm = (beside && calm_) || plain_, f = beside === 1 ? calm : plain_, other = beside === 2 ? calm : plain_, k = gain(); if (k !== 1) for (const x of new Set([f, other])) for (let i = 0; i < x.length; i++) x[i] = Math.max(-1, Math.min(1, x[i] * k)); onFrame(f, beside, other);
   };
   const into = (m: MediaStream, i: number) => { const src = ctx.createMediaStreamSource(m); src.connect(ear, 0, i); parts.push(src); return src; };
   into(mic, 0); parts.push(ear);
   let asked = 0, calm: MediaStream | null = null, src: AudioNode | undefined;
   still = (on) => {
-    if (on && !asked && !shut) { const n = asked = ++opened; get({ echoCancellation: true }).then((m) => { if (shut || asked !== n) return end(m); calm = m; mics.push(m); src = into(m, 1); }, () => { if (asked === n) asked = 0; }); } // without it he may hear himself, which the briefing notices by his words
+    if (on && !asked && !shut) { const n = asked = ++opened; get(CALM).then((m) => { if (shut || asked !== n) return end(m); calm = m; mics.push(m); src = into(m, 1); }, () => { if (asked === n) asked = 0; }); } // without it he may hear himself, which the briefing notices by his words
     if (!on) { asked = 0; if (calm) { end(calm); mics.splice(mics.indexOf(calm), 1); calm = null; src!.disconnect(); parts.splice(parts.indexOf(src!), 1); } }
   };
-  calmers.add(still); if (his.until === Infinity) still(true);
+  calmers.add(still); if (needs.size) still(true);
   track.onended = () => { close(); void look().then(onLost); }; // unplugged, or taken back in the browser
   return { close, name: plain(track.label) || "The microphone", fell: h.mic && !chosen ? h.mic.label : "", rate: real.sampleRate ?? 0 };
 }

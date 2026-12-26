@@ -6,7 +6,7 @@ from typing import Iterator, Tuple
 
 RATE, STEP, WINDOW = 48_000, 1_600, 4_096  # 30 readings a second
 BANDS = ((35, 150), (200, 2_000), (3_000, 10_000))
-FLOOR, SOFT = 0.004, 0.04  # quieter than the first is silence; quieter than the second stays small, so the hall's own fire does not move the orb
+FLOOR, SOFT = 0.004, 0.04  # quieter than the first is silence; quieter than the second stays small, so a hum or one of the hall's soft effects does not move the orb
 
 
 def here() -> bool:

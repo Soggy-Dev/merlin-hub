@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import { alone, hearing, look, open, pcm, useHearing, weigh, which, type Ear } from "./ears";
+import { alone, hearing, look, open, pcm, useHearing, weigh, which, type Beside, type Ear } from "./ears";
+import { talking } from "./sound";
 import Gear from "./Gear";
 import { onScreen, SCREEN } from "./screen";
 import { duck, early, readManner, speak, stop, tune, useVoice, type Who } from "./voice";
@@ -130,20 +131,20 @@ export default function Mic({ away, onDo, onEntry, typed }: { away: boolean; onD
   });
   useEffect(() => {
     if (!listens) return;
-    let gone = false, busy = false, out: [Float32Array, boolean, Float32Array][] = []; const one = Math.random().toString(36).slice(2);
+    let gone = false, busy = false, out: [Float32Array, Beside, Float32Array][] = []; const one = Math.random().toString(36).slice(2);
     const send = async () => {
       if (busy || gone || out.length < SEND) return;
       busy = true; const part = out, open_ = telling.current || Date.now() < next.current; out = [];
-      try { const a = await tell<Heard>(`private/listen?id=${one}&his=${part.map((x) => +x[1]).join("")}&open=${+open_}`, pcm([...part.map((x) => x[0]), ...part.filter((x) => x[1]).map((x) => x[2])]), true); if (!gone) { if (a.off) void readManner(); else void heard(a); } } catch { out = [...part, ...out].slice(-MOST); await new Promise((r) => setTimeout(r, 1000)); } // nothing is lost while the briefing is away for a moment
+      try { const a = await tell<Heard>(`private/listen?id=${one}&his=${part.map((x) => x[1]).join("")}&open=${+open_}`, pcm([...part.map((x) => x[0]), ...part.filter((x) => x[1]).map((x) => x[2])]), true); if (!gone) { talking("speech", !!a.speech); if (a.off) void readManner(); else void heard(a); } } catch { talking("speech", false); out = [...part, ...out].slice(-MOST); await new Promise((r) => setTimeout(r, 1000)); } // nothing is lost while the briefing is away for a moment
       busy = false; void send();
     };
-    const frame = (f: Float32Array, his: boolean, plain: Float32Array) => {
+    const frame = (f: Float32Array, beside: Beside, other: Float32Array) => {
       lately.current.push(f); if (lately.current.length > PRE) lately.current.shift();
       if (held.current) { out = []; if (kept.current.length < 1700) kept.current.push(f); return; }
-      out.push([f, his, plain]); if (out.length > MOST) out.shift(); void send();
+      out.push([f, beside, other]); if (out.length > MOST) out.shift(); void send();
     };
     const back = alone(() => void open(frame, () => { steady.current = null; setWaiting(false); setAgain((n) => n + 1); }).then((e) => { if (gone) return e.close(); steady.current = e; setWaiting(true); }, (e: Error) => { if (!gone) setShown({ ...NOTHING, note: `I can’t listen for my name. ${e.message}` }); }));
-    return () => { gone = true; back(); steady.current?.close(); steady.current = null; lately.current = []; setWaiting(false); duck(false); };
+    return () => { gone = true; back(); steady.current?.close(); steady.current = null; lately.current = []; setWaiting(false); duck(false); talking("speech", false); };
   }, [listens, heard, mic, again]);
 
   const ready = !!m?.warm?.ready;
@@ -153,6 +154,7 @@ export default function Mic({ away, onDo, onEntry, typed }: { away: boolean; onD
   const box = useRef<HTMLElement>(null);
   useEffect(() => { if (!shown || speaking || state !== "idle" || mending !== null) return; const t = setInterval(() => { if (!box.current?.matches(":hover, :focus-within")) setShown(null); }, shown.sources.length || shown.ask ? 25_000 : 11_000); return () => clearInterval(t); }, [shown, speaking, state, mending]);
   const shut = useCallback(() => { turn.current++; asked.current = ""; setMending(null); stop(); setShown(null); setState("idle"); }, []);
+  const holds = state === "opening" || state === "listening"; useEffect(() => { talking("held", holds); return () => talking("held", false); }, [holds]); // no effect sounds while the button is held
   const deaf = !!m && !m.hears; if (!place || away || (deaf && !typed)) return null;
   const plain = !!m?.captions || ink, silent = !!(shown?.said && trouble), full = !!shown && (plain || silent || !!shown.note || mending !== null || (!!shown.ask && !waiting)); // the words only with captions, or if they can't be heard
   const lamp = state === "opening" ? "opening" : state === "listening" ? "listening" : speaking ? "speaking" : state === "working" ? "thinking" : waiting ? "listening" : "off";

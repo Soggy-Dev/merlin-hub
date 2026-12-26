@@ -1309,6 +1309,18 @@ class Listening(unittest.TestCase):
         self.assertTrue(any(a.get("cut") for a in out))
         self.assertEqual([a["text"] for a in out + feed(bytes(always.FRAME * 2), False, 16) if a.get("text")], ["Who won the last race?"])
 
+    def test_an_effect_of_the_hall_is_nobodys_voice_and_costs_no_word(self):
+        said, faint, quiet, sound = b"\1\4" * always.FRAME, b"\1\0" * always.FRAME, bytes(always.FRAME * 2), []
+        self.ear.hear = lambda s: sound.append(s) or "What time is it?"
+        def feed(plain, calm, n, kind="2"):  # noqa: E306
+            return [self.ear.feed(plain * 4 + (calm * 4 if kind != "0" else b""), "m", kind * 4, True, []) for _ in range(n)]
+        for calm in (quiet, said, faint):  # taken out, not taken out yet because the canceller is still being opened, and nearly
+            self.assertFalse(any(a.get("cut") or a.get("text") for a in feed(said, calm, 7) + feed(quiet, quiet, 14, "0")))
+        sound.clear()
+        out = feed(said, said, 2) + feed(said, b"\1\3" * always.FRAME, 3) + feed(said, b"", 6, "0") + feed(quiet, b"", 14, "0")  # somebody begins during an effect
+        self.assertEqual([a["text"] for a in out if a.get("text")], ["What time is it?"])
+        self.assertEqual(sound[-1].count(said), 11 * 4)  # from the first word on, as the microphone gave it
+
     def test_only_what_was_meant_for_him_is_kept(self):
         kept = []
         self.ear.keep = lambda sound, text, what: kept.append((len(sound) > 0, text, what["text"]))

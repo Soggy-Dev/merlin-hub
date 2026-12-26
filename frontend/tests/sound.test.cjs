@@ -1,0 +1,29 @@
+// The hall's sounds: short effects only, none while the owner talks, and the microphone knows of each. Run with: npm test
+require("./load.cjs"); const { test } = require("node:test"), assert = require("node:assert"), fs = require("fs"), path = require("path"), React = require("react"), { createRoot } = require("react-dom/client");
+const root = path.join(__dirname, ".."), files = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((f) => (f.isDirectory() ? files(path.join(d, f.name)) : [path.join(d, f.name)]));
+
+test("nothing plays in the background: no loop, no sound file, and no sound from the banker's own work", () => {
+  for (const f of [...files(path.join(root, "app")), ...files(path.join(root, "components"))].filter((f) => /\.tsx?$/.test(f))) { const t = fs.readFileSync(f, "utf8"); assert.doesNotMatch(t, /\.loop\s*=\s*true|<audio[^>]*\b(?:loop|autoPlay)\b|new Audio\(/, f); }
+  assert.deepEqual(files(path.join(root, "public")).filter((f) => /\.(mp3|ogg|wav|m4a|opus|flac|aac)$/i.test(f)), []);
+  assert.match(fs.readFileSync(path.join(root, "components/hall/vault/room/banker.ts"), "utf8"), /asked = !!this\.deed/);
+});
+
+test("an effect is short, stops when the owner talks, and leaves the sound card and the microphone as they were", async () => {
+  const { act } = React, ears = require("../components/hall/ears.ts"), S = require("../components/hall/sound.ts"), begun = [], t0 = performance.now(); let state = "suspended", made = 0, sleeps = 0;
+  const now = () => (performance.now() - t0) / 1000, param = () => ({ value: 1, setValueAtTime() {}, exponentialRampToValueAtTime() {}, setTargetAtTime() {}, cancelScheduledValues() {} }), part = (more) => ({ connect: (x) => x, disconnect() {}, gain: param(), frequency: param(), Q: param(), ...more });
+  const source = () => { const s = part({ start(at, _o, long) { begun.push(s); s.at = at; if (long) s.end = at + long; }, stop(at) { s.end = at; } }); return s; };
+  globalThis.AudioBuffer = class { constructor(o) { this.o = o; made += o.length; } getChannelData() { return new Float32Array(this.o.length); } };
+  globalThis.AudioContext = class { constructor() { Object.defineProperty(this, "currentTime", { get: now }); } destination = {}; outputLatency = 0; get state() { return state; } async resume() { state = "running"; } async suspend() { state = "suspended"; sleeps++; } async close() {} createGain() { return part(); } createBiquadFilter() { return part(); } createOscillator() { return source(); } createBufferSource() { return source(); } };
+  window.matchMedia = globalThis.matchMedia = () => ({ matches: false }); const open = []; let node; globalThis.AudioWorkletNode = class { constructor() { node = this; } port = {}; disconnect() {} };
+  const Room = () => { S.useSound(); return null; }, wait = (ms) => new Promise((r) => setTimeout(r, ms)); document.body.innerHTML = "<div id='r'></div>"; const r = createRoot(document.getElementById("r")); await act(async () => r.render(React.createElement(Room)));
+  S.chime(); assert.equal(begun.length, 0, "not before the first click"); await act(async () => window.dispatchEvent(new window.Event("pointerdown"))); await wait(20); assert.equal(begun.length, 0, "a click starts nothing by itself"); assert.equal(made, 0, "and no sound is made beforehand"); assert.equal(state, "suspended", "the sound card sleeps");
+  for (const [name, args] of [["slam", []], ["thump", []], ["slap", [1]], ["blaze", [2.1]], ["clink", []], ["shimmer", []], ["ping", [1]], ["jingle", []], ["tick", []], ["beep", [660]], ["chime", []], ["whoosh", [1.6]]]) { const from = begun.length, t = now(); S[name](...args); assert.ok(begun.length > from, name); for (const s of begun.slice(from)) assert.ok(s.end - t < 0.95, `${name} lasts ${s.end - t} s`); }
+  const heard = []; Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { addEventListener() {}, enumerateDevices: async () => [], getUserMedia: async ({ audio }) => { open.push(audio); const t = { stop() { open.splice(open.indexOf(audio), 1); }, label: "Demo microphone", getSettings: () => ({}) }; return { getTracks: () => [t], getAudioTracks: () => [t] }; } } });
+  globalThis.AudioContext.prototype.audioWorklet = { addModule: async () => {} }; globalThis.AudioContext.prototype.createMediaStreamSource = () => part(); globalThis.URL.createObjectURL = () => "blob:x"; globalThis.URL.revokeObjectURL = () => {};
+  S.talking("speech", true); const count = begun.length; assert.ok(begun.every((s) => s.end < now() + 0.1), "what sounded has stopped"); S.chime(); S.whoosh(1); assert.equal(begun.length, count, "and nothing starts while he talks"); S.talking("speech", false); await wait(400);
+  const ear = await ears.open((f, beside, other) => heard.push([f[0], beside, other[0]]), () => {}), send = () => node.port.onmessage({ data: [performance.now() / 1000, new Float32Array(ears.FRAME).fill(0.25), new Float32Array(ears.FRAME).fill(0.5)] });
+  assert.deepEqual(open, [{ echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 }], "in the quiet the browser does nothing to his voice"); send();
+  S.thump(); await wait(10); assert.deepEqual(open.map((a) => a.echoCancellation), [false, true], "the canceller works while an effect sounds"); send(); await wait(700); send(); assert.deepEqual(open.map((a) => a.echoCancellation), [false], "and not a moment longer"); assert.equal(state, "suspended");
+  assert.deepEqual(heard, [[0.25, 0, 0.25], [0.25, 2, 0.5], [0.25, 0, 0.25]], "his words are read as the microphone gave them, also during an effect");
+  ears.brace(); S.tick(); await wait(500); assert.deepEqual(open.map((a) => a.echoCancellation), [false, true], "the end of an effect does not close it for Merlin, who is about to speak"); ears.heard(false); await wait(250); assert.equal(open.length, 1); ear.close(); assert.equal(open.length, 0); assert.ok(sleeps > 2); await act(async () => r.unmount());
+});

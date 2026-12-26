@@ -1,109 +1,82 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { heard } from "./ears";
 
-/** Everything the hall sounds like, made here from noise and sine waves: no files. Browsers allow sound only after the first click or key press. */
+/** The hall's short effects, made here from noise and sine waves: no files, and nothing that goes on in the background. Browsers allow sound only after the first click or key press.
+ *  All of them go through `begin`: none starts while the owner talks, one that sounds stops as soon as he begins, and the microphone is told of each (see ears.ts), so that it never counts as his voice. */
 const KEY = "merlin-muted";
-let ctx: AudioContext | null = null, out: GainNode | null = null, noise: AudioBuffer | null = null, muted = false;
-
-/** Twelve seconds of a low fire: a soft rumble, and crackles at uneven moments. Its end runs into its start. Made in small steps, because all at once it holds up the picture for a fifth of a second. */
-function* fireBuffer(): Generator<undefined, AudioBuffer> {
-  const rate = 48000, n = rate * 12, over = rate, b = new AudioBuffer({ numberOfChannels: 2, length: n, sampleRate: rate }), pause = (i: number) => i % 24000 === 23999;
-  for (let ch = 0; ch < 2; ch++) {
-    const d = b.getChannelData(ch), raw = new Float32Array(n + over);
-    let low = 0;
-    for (let i = 0; i < raw.length; i++) { low = low * 0.985 + (Math.random() * 2 - 1) * 0.015; raw[i] = low * 1.5 * (0.8 + 0.2 * Math.sin((i / n) * Math.PI * 6 + ch)); if (pause(i)) yield; }
-    for (let i = 0; i < n; i++) { d[i] = i < over ? raw[i] * (i / over) + raw[n + i] * (1 - i / over) : raw[i]; if (pause(i)) yield; }
-    for (let k = 0; k < 74; k++) {
-      const at = Math.floor(Math.random() * (n - 4000)), len = 60 + Math.random() ** 2 * 900, loud = 0.05 + 0.5 * Math.random() ** 4;
-      let prev = 0;
-      for (let i = 0; i < len * 4; i++) { const w = Math.random() * 2 - 1, hp = w - prev * 0.6; prev = w; d[at + i] += hp * loud * Math.exp(-i / len); }
-      if (k % 8 === 7) yield;
-    }
-  }
-  return b;
-}
+const SOFT = 0.5, LONGEST = 0.9; // how loud all of them are, and the most seconds that one may last
+let ctx: AudioContext | null = null, out: GainNode | null = null, noise: AudioBuffer | null = null, muted = false, allowed = false;
+let ends = 0, check: ReturnType<typeof setTimeout> | undefined; // when the last one is over, by the clock of the sound card
+const playing = new Set<AudioScheduledSourceNode>(), talkers = new Set<string>();
 
 /** Whether the hall's own sound is off. */
 export const hushed = () => muted;
+/** Somebody talks to him, by the button (`held`) or in the open hall (`speech`): what sounds stops, and nothing starts until it is over. */
+export function talking(how: "held" | "speech", on: boolean) { if (on) { talkers.add(how); quiet(); } else talkers.delete(how); }
 
-let making = false;
-/** Prepares the fire while the hall opens; it starts to burn as soon as it is ready and sound is allowed. */
-function kindle() {
-  if (noise || making) return;
-  making = true;
-  const steps = fireBuffer(), step = () => { const s = steps.next(); if (!s.done) { setTimeout(step, 6); return; } noise = s.value; making = false; burn(); };
-  setTimeout(step, 300);
+/** All of it is over: the microphone is as it was, and the sound card may sleep. */
+function rest() { clearTimeout(check); check = undefined; playing.clear(); heard(false, 1000 * (ctx?.outputLatency || 0), "effect"); void ctx?.suspend().catch(() => {}); }
+function watch(late = 0) { check = setTimeout(() => { const left = ctx ? ends - ctx.currentTime : 0; if (left > 0 && late < 40) watch(late + 1); else rest(); }, ctx ? Math.max(50, (ends - ctx.currentTime) * 1000 + 40) : 0); } // `late`: a sound card that never starts isn't waited for
+/** Fades out what sounds, in a twentieth of a second. */
+function quiet() {
+  if (!ctx || !out || !check) return;
+  out.gain.setTargetAtTime(0, ctx.currentTime, 0.012); ends = ctx.currentTime + 0.05; for (const s of playing) s.stop(ends);
+  clearTimeout(check); watch();
 }
-let burning = false;
-function burn() {
-  if (!ctx || !out || !noise || burning) return;
-  burning = true;
-  const fire = ctx.createBufferSource(), level = ctx.createGain(), soften = ctx.createBiquadFilter();
-  fire.buffer = noise; fire.loop = true;
-  soften.type = "lowpass"; soften.frequency.value = 5200;
-  level.gain.setValueAtTime(0, ctx.currentTime);
-  level.gain.linearRampToValueAtTime(0.2, ctx.currentTime + 3);
-  fire.connect(soften).connect(level).connect(out);
-  fire.start();
-}
-
 function wake() {
-  if (!ctx) {
-    ctx = new AudioContext();
-    out = ctx.createGain();
-    out.gain.value = muted ? 0 : 1;
-    out.connect(ctx.destination);
-    burn();
-  }
-  if (!document.hidden) void ctx.resume();
+  if (allowed) return;
+  if (!ctx) { ctx = new AudioContext(); out = ctx.createGain(); out.gain.value = SOFT; out.connect(ctx.destination); }
+  const mine = ctx; void mine.resume().then(() => { if (mine === ctx && !allowed) { allowed = true; if (!check) void mine.suspend().catch(() => {}); } }, () => {});
 }
-
-const ready = () => (ctx && out && noise && ctx.state === "running" ? { c: ctx, o: out, t: ctx.currentTime } : null);
+/** The one way to a sound: null when there may be none now. */
+function begin(seconds: number) {
+  if (!ctx || !out || !allowed || muted || talkers.size || document.hidden) return null;
+  const t = ctx.currentTime; if (!check) { heard(true, 0, "effect"); out.gain.cancelScheduledValues(0); out.gain.value = SOFT; ends = 0; void ctx.resume().catch(() => {}); }
+  ends = Math.max(ends, t + seconds); clearTimeout(check); watch();
+  return { c: ctx, o: out, t };
+}
+const keep = <S extends AudioScheduledSourceNode>(s: S) => { playing.add(s); s.onended = () => playing.delete(s); return s; };
 function tone(from: number, to: number, peak: number, seconds: number, delay = 0, attack = 0.004) {
-  const r = ready();
+  const long = Math.min(seconds, LONGEST - delay), r = long > 0 ? begin(delay + long) : null;
   if (!r) return;
-  const osc = r.c.createOscillator(), v = r.c.createGain(), t = r.t + delay;
+  const osc = keep(r.c.createOscillator()), v = r.c.createGain(), t = r.t + delay;
   osc.frequency.setValueAtTime(from, t);
-  osc.frequency.exponentialRampToValueAtTime(to, t + Math.min(0.08, seconds));
+  osc.frequency.exponentialRampToValueAtTime(to, t + Math.min(0.08, long));
   v.gain.setValueAtTime(0.0001, t);
   v.gain.exponentialRampToValueAtTime(peak, t + attack);
-  v.gain.exponentialRampToValueAtTime(0.0001, t + seconds);
+  v.gain.exponentialRampToValueAtTime(0.0001, t + long);
   osc.connect(v).connect(r.o);
   osc.start(t);
-  osc.stop(t + seconds + 0.02);
+  osc.stop(t + long);
 }
-function hiss(seconds: number, pitch: number, peak: number) {
-  const r = ready();
-  if (!r || !noise) return;
-  const s = r.c.createBufferSource(), f = r.c.createBiquadFilter(), v = r.c.createGain();
-  s.buffer = noise; s.playbackRate.value = 3; f.type = "bandpass"; f.frequency.value = pitch; f.Q.value = 0.7;
-  v.gain.setValueAtTime(peak * 2.4, r.t); v.gain.exponentialRampToValueAtTime(0.0001, r.t + seconds);
-  s.connect(f).connect(v).connect(r.o); s.start(r.t, Math.random() * 8, seconds * 4);
+/** Noise through one filter, for whatever rushes, rustles or burns. `pitch` and `loud`: [value, at which part of the time] */
+function rush(seconds: number, type: BiquadFilterType, q: number, pitch: [number, number][], loud: [number, number][]) {
+  const long = Math.min(seconds, LONGEST), r = begin(long);
+  if (!r) return;
+  if (!noise) { noise = new AudioBuffer({ length: 48000, sampleRate: 48000 }); const d = noise.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; } // one second of it, made for the first effect that needs it
+  const s = keep(r.c.createBufferSource()), f = r.c.createBiquadFilter(), v = r.c.createGain();
+  s.buffer = noise; f.type = type; f.Q.value = q;
+  pitch.forEach(([x, k], i) => (i ? f.frequency.exponentialRampToValueAtTime(x, r.t + k * long) : f.frequency.setValueAtTime(x, r.t)));
+  loud.forEach(([x, k], i) => (i ? v.gain.exponentialRampToValueAtTime(x, r.t + k * long) : v.gain.setValueAtTime(x, r.t)));
+  s.connect(f).connect(v).connect(r.o); s.start(r.t, Math.random() * (1 - long), long);
 }
-/** Three knuckles on oak. */
-export const knock = (at: number[]) => at.forEach((k) => [[96, 0.26, 0.16], [173, 0.14, 0.09], [410, 0.04, 0.03]].forEach(([f, g, d]) => tone(f * 1.25, f, g, d, k)));
+const hiss = (seconds: number, pitch: number, peak: number) => rush(seconds, "bandpass", 0.7, [[pitch, 0]], [[peak, 0], [0.0001, 1]]);
 /** The door slammed: a deep blow, the boards, and the iron on them. */
-export const slam = () => { tone(88, 38, 0.5, 0.6); tone(170, 92, 0.2, 0.2); tone(420, 300, 0.05, 0.09); hiss(0.12, 700, 0.5); tone(1240, 1180, 0.012, 0.3, 0.02); };
+export const slam = () => { tone(88, 38, 0.3, 0.5); tone(170, 92, 0.12, 0.2); tone(420, 300, 0.04, 0.09); hiss(0.12, 700, 0.12); tone(1240, 1180, 0.012, 0.3, 0.02); };
 /** Something heavy set down. */
-export const thump = (delay = 0) => { tone(104, 52, 0.24, 0.3, delay); tone(230, 150, 0.05, 0.09, delay); };
+export const thump = (delay = 0) => { tone(104, 52, 0.2, 0.3, delay); tone(230, 150, 0.05, 0.09, delay); };
 /** Paper on stone. */
-export const slap = (hard: number) => { hiss(0.07, 2600, 0.5 * hard); tone(210, 120, 0.05 * hard, 0.07); };
+export const slap = (hard: number) => { hiss(0.07, 2600, 0.14 * hard); tone(210, 120, 0.05 * hard, 0.07); };
 /** Parchment catching fire. */
-export function blaze(seconds: number) {
-  const r = ready();
-  if (!r || !noise) return;
-  const s = r.c.createBufferSource(), f = r.c.createBiquadFilter(), v = r.c.createGain();
-  s.buffer = noise; s.playbackRate.value = 1.7; f.type = "lowpass"; f.frequency.setValueAtTime(300, r.t); f.frequency.exponentialRampToValueAtTime(3200, r.t + 0.22); f.frequency.exponentialRampToValueAtTime(700, r.t + seconds);
-  v.gain.setValueAtTime(0.0001, r.t); v.gain.exponentialRampToValueAtTime(1.5, r.t + 0.12); v.gain.exponentialRampToValueAtTime(0.0001, r.t + seconds);
-  s.connect(f).connect(v).connect(r.o); s.start(r.t, Math.random() * 6, seconds * 2);
-}
+export const blaze = (seconds: number) => rush(seconds, "lowpass", 0.7, [[300, 0], [2600, 0.2], [600, 1]], [[0.0001, 0], [0.1, 0.15], [0.0001, 1]]);
 /** Hammer on iron. */
-export const clink = (delay = 0) => [[2140, 0.05, 0.5], [3370, 0.028, 0.36], [5120, 0.012, 0.2]].forEach(([f, g, d]) => tone(f, f, g, d, delay, 0.002));
+export const clink = (delay = 0) => [[2140, 0.05, 0.4], [3370, 0.028, 0.3], [5120, 0.012, 0.2]].forEach(([f, g, d]) => tone(f, f, g, d, delay, 0.002));
 /** Light gathering. */
-export const shimmer = () => [523, 659, 784, 1047, 1319].forEach((f, i) => tone(f, f * 1.004, 0.022, 1.1, i * 0.09, 0.05));
+export const shimmer = () => [523, 659, 784, 1047, 1319].forEach((f, i) => tone(f, f * 1.004, 0.024, 0.55, i * 0.07, 0.04));
 /** A coin struck by a thumb, or set down on others. */
-export const ping = (loud = 1) => [[2640, 0.05, 0.9], [4120, 0.026, 0.6], [6350, 0.012, 0.35]].forEach(([f, g, d]) => tone(f, f * 0.998, g * loud, d * (0.35 + 0.65 * loud), 0, 0.002));
+export const ping = (loud = 1) => [[2640, 0.05, 0.6], [4120, 0.026, 0.4], [6350, 0.012, 0.25]].forEach(([f, g, d]) => tone(f, f * 0.998, g * loud, d * (0.35 + 0.65 * loud), 0, 0.002));
 /** A ring of keys, shaken. */
 export const jingle = () => [0, 0.07, 0.13, 0.24, 0.31, 0.42].forEach((d, i) => { const f = [3150, 4200, 3620, 4750, 3300, 3900][i]; tone(f, f * 0.996, 0.016, 0.22, d, 0.002); tone(f * 1.51, f * 1.5, 0.007, 0.14, d + 0.01, 0.002); });
 /** Keys. */
@@ -111,33 +84,20 @@ export const tick = (delay = 0) => tone(1500, 900, 0.022, 0.03, delay, 0.001);
 /** Two short notes, as an old radio gives between messages. */
 export const beep = (hz: number) => { tone(hz, hz, 0.03, 0.09, 0, 0.006); tone(hz * 1.5, hz * 1.5, 0.024, 0.12, 0.11, 0.006); };
 /** The orb taking the letter in: a low bell with a few high partials. */
-export const chime = () => [[196, 0.13, 2.4], [392, 0.07, 1.9], [587, 0.045, 1.6], [988, 0.02, 1.1]].forEach(([f, g, d], i) => tone(f, f, g, d, i * 0.03, 0.012));
+export const chime = () => [[196, 0.12, 0.9], [392, 0.07, 0.8], [587, 0.045, 0.7], [988, 0.02, 0.5]].forEach(([f, g, d], i) => tone(f, f, g, d, i * 0.03, 0.012));
 /** Air rushing past, rising and then falling. */
-export function whoosh(seconds: number) {
-  const r = ready();
-  if (!r || !noise) return;
-  const s = r.c.createBufferSource(), f = r.c.createBiquadFilter(), v = r.c.createGain();
-  s.buffer = noise; s.playbackRate.value = 2.4;
-  f.type = "bandpass"; f.Q.value = 0.9;
-  f.frequency.setValueAtTime(260, r.t);
-  f.frequency.exponentialRampToValueAtTime(1500, r.t + seconds * 0.45);
-  f.frequency.exponentialRampToValueAtTime(420, r.t + seconds);
-  v.gain.setValueAtTime(0.0001, r.t);
-  v.gain.exponentialRampToValueAtTime(0.75, r.t + seconds * 0.3);
-  v.gain.exponentialRampToValueAtTime(0.0001, r.t + seconds);
-  s.connect(f).connect(v).connect(r.o);
-  s.start(r.t, 2, seconds * 3);
-}
+export const whoosh = (seconds: number) => rush(Math.min(seconds, 0.7), "bandpass", 0.9, [[260, 0], [1500, 0.45], [420, 1]], [[0.0001, 0], [0.09, 0.3], [0.0001, 1]]);
 
-/** Starts the fire at the first click or key press, pauses it in a hidden tab, and remembers whether it was muted. */
+if (process.env.NEXT_PUBLIC_EFFECTS && typeof window !== "undefined") Object.assign(window, { __effects: { wake, slam, chime, whoosh, clink, blaze, thump, shimmer, jingle, tick, beep, slap, ping } }); // only in the build for tools/hall_ears.py, which plays them at certain moments
+
+/** Allows sound at the first click or key press, and remembers whether it was turned off. */
 export function useSound() {
   const [off, setOff] = useState(false);
   useEffect(() => {
     try { muted = localStorage.getItem(KEY) === "1"; } catch { /* storage is blocked: start with sound */ }
     setOff(muted);
-    kindle();
     if (matchMedia("(display-mode: standalone)").matches) wake(); // the desktop window may play from the start
-    const hidden = () => { if (ctx) void (document.hidden ? ctx.suspend() : ctx.resume()); };
+    const hidden = () => { if (document.hidden) quiet(); };
     window.addEventListener("pointerdown", wake);
     window.addEventListener("keydown", wake);
     document.addEventListener("visibilitychange", hidden);
@@ -145,14 +105,15 @@ export function useSound() {
       window.removeEventListener("pointerdown", wake);
       window.removeEventListener("keydown", wake);
       document.removeEventListener("visibilitychange", hidden);
-      void ctx?.close();
-      ctx = out = null; burning = false;
+      if (check) rest();
+      void ctx?.close().catch(() => {});
+      ctx = out = null; allowed = false;
     };
   }, []);
   const toggle = useCallback(() => {
     muted = !muted;
     setOff(muted);
-    if (ctx && out) out.gain.setTargetAtTime(muted ? 0 : 1, ctx.currentTime, 0.12);
+    if (muted) quiet();
     try { localStorage.setItem(KEY, muted ? "1" : "0"); } catch { /* not remembered, still works */ }
   }, []);
   return { off, toggle };

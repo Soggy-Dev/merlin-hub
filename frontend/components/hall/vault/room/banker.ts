@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { arc, chance, PARTS, spring, type Mats, type Rig } from "../../acts";
 import { clothe } from "../../HallCharacters";
-import { jingle, ping, slap, thump, tick as tap, whoosh } from "../../sound";
+import * as sound from "../../sound";
 import { dayName, type Money } from "../api";
 import { ROOM } from "../safe";
 import { AT, COIN, Desk, HELD, KNOB, LEAN, paper, PEN, TOP } from "./desk";
@@ -9,6 +9,10 @@ import { Figure, pose, turned, type Grip, type Pose, type Side, type V3 } from "
 import { bump, glide, Track, type Key } from "./moves";
 import { onWall } from "./wall3d";
 import type { Piece } from "./pieces";
+
+/** He can be heard only while he does what he was asked for. His own work goes on all the time, so it is silent. */
+let asked = false;
+const only = <A extends unknown[]>(f: (...a: A) => void) => (...a: A) => { if (asked) f(...a); }, jingle = only(sound.jingle), ping = only(sound.ping), slap = only(sound.slap), thump = only(sound.thump), tap = only(sound.tick), whoosh = only(sound.whoosh);
 
 /** Where he stands: behind the middle of the counter, a step forward, looking at the viewer. */
 export const POST = new THREE.Vector3(14.18, 0, ROOM.z);
@@ -232,7 +236,7 @@ export class Banker {
   private direct(dt: number) {
     if (this.deed) this.deed.t += dt;
     if (!this.run) { const n = this.waiting.shift(); if (n) this.start(n.name, n.to); else if ((this.pause -= dt) < 0) { this.calm(); const half = this.has(this.desk.quill) || this.page.todo < 5 && this.page.todo > 0 ? "ledger" : this.count("pan") || this.count("hand") ? "scales" : this.jobs++ % 2 ? "scales" : "ledger"; this.run = this[half](); } }
-    if (this.run?.next().done) { this.run = null; this.pause = this.deed ? 0.9 : 3.4 + 1.6 * chance(this.jobs); if (this.deed || !this.has(this.desk.quill)) this.eyes = null; this.deed = null; }
+    asked = !!this.deed; if (this.run?.next().done) { this.run = null; this.pause = this.deed ? 0.9 : 3.4 + 1.6 * chance(this.jobs); if (this.deed || !this.has(this.desk.quill)) this.eyes = null; this.deed = null; }
   }
 
   tick(time: number, delta: number, eye: THREE.Vector3) {

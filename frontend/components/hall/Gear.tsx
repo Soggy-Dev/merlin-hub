@@ -98,7 +98,6 @@ export default function Gear({ onLeave }: { onLeave: () => void }) {
         {(why || gone) && <p role="alert" className={css.note}>{why || `${gone} isn’t connected, so I’m using the Windows default${known.usual && `: ${known.usual}`}.`}</p>}
         <div className={css.row}><span>Level</span><div className={css.meter}><i ref={bar} /></div><b ref={word} className={css.verdict} /></div>
         <label className={css.row}><span>Sensitivity</span><input type="range" min={0} max={100} step={5} value={h.sense} onChange={(e) => change({ sense: Number(e.target.value) })} /><output>{h.sense}</output></label>
-        <label className={css.tick}><input type="checkbox" checked={h.clean} onChange={(e) => change({ clean: e.target.checked })} />Noise reduction</label>
         <div className={css.does}><button type="button" disabled={test.at !== "no" || !!why} onClick={() => void trial()}>{test.at === "recording" ? `Speak now, ${test.left} s` : test.at === "playing" ? "Playing it back" : "Test my mic"}</button></div>
         <p role="status" className={css.told}>{test.said}</p>
         <details className={css.more}><summary>Read fifteen sentences, so he hears you better</summary><Reading again={mic} record={(on) => { const had = reading.current ?? []; reading.current = on ? [] : null; return had; }} /></details>

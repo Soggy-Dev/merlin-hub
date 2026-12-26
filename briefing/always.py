@@ -131,7 +131,7 @@ class Listener:
         self.lock, self.id = threading.Lock(), ""
         self.due = 0  # until which sample a question is expected, because he was only called
         self.count = self.ended = 0  # samples so far, and up to the last one that was speech
-        self.kept: Any = deque()  # (the frame, whether it is speech, whether he was heard himself, how loud it is, the frame in the other version: as the microphone gave it, or with his echo taken out)
+        self.kept: Any = deque()  # (the frame, whether it is speech, whether he was heard himself, how loud it is, the frame in the other version: as the microphone gave it, or with his echo taken out, whether one of the hall's effects sounded)
         self._reset()
 
     def _reset(self) -> None:
@@ -145,8 +145,8 @@ class Listener:
         self.text, self.had, self.fresh, self.ask = "", "", False, ""
 
     def feed(self, sound: bytes, one: str, his: Union[bool, str], open_: bool, own: List[str]) -> Dict[str, Any]:
-        """{speech, began, cut, text, ask, called, who}. `his`: for each frame "1" if he was heard himself while it was recorded, else "0", or one word for all of them. `one`: which opening of the
-        microphone this is; another one starts anew. After the frames may come those that he was heard in once more, with his echo still in them: taking it out also damages what is said over it. `ask`: what he thinks was said, when he isn't sure of it. `began`: somebody speaks, so he gets softer. `cut`: it is meant for him, so he stops."""
+        """{speech, began, cut, text, ask, called, who}. `his`: for each frame "1" if he was heard himself while it was recorded, "2" if only one of the hall's short effects was, else "0", or one word for all of them. `one`: which opening of the
+        microphone this is; another one starts anew. After the frames may come those with a "1" once more, with his echo still in them: taking it out also damages what is said over it; and those with a "2", with the effect taken out: that tells whether anybody spoke, and the words are read from the frame itself. `ask`: what he thinks was said, when he isn't sure of it. `began`: somebody speaks, so he gets softer. `cut`: it is meant for him, so he stops."""
         import numpy
         with self.lock:
             self.spot, self.second = self.spot or self.make(), self.second or self.make()
@@ -156,22 +156,26 @@ class Listener:
                 self.kept.clear()
                 self._reset()
             frames = numpy.frombuffer(sound, "<i2").reshape(-1, FRAME)
-            marks = [x == "1" for x in his] if isinstance(his, str) and his else [bool(his)] * len(frames)
-            plain = iter(frames[len(marks):] if len(frames) == len(marks) + sum(marks) else [])
-            for frame, mark in zip(frames, marks):
-                bare = next(plain, frame) if mark else frame
+            kinds = his if isinstance(his, str) and his else ("1" if his else "0") * len(frames)
+            again = iter(frames[len(kinds):] if len(frames) == 2 * len(kinds) - kinds.count("0") else [])
+            for frame, kind in zip(frames, kinds):
+                mark, effect = kind == "1", kind == "2"
+                bare = next(again, frame) if kind != "0" else frame
                 if mark and not self.cut:
                     q = self.second(bare.astype("float32") / 32768) >= BEGIN
-                    self.ring.append((bare.tobytes(), q, mark, float(numpy.sqrt(numpy.mean((bare / 32768.0) ** 2))), frame.tobytes()))
+                    self.ring.append((bare.tobytes(), q, mark, float(numpy.sqrt(numpy.mean((bare / 32768.0) ** 2))), frame.tobytes(), False))
                     self.voices, self.gone = self.voices + q, self.gone + 1
-                if self.called:
+                if self.called and not effect:
                     frame, bare = bare, frame
-                p = self.spot(frame.astype("float32") / 32768)
+                calm = bare if effect else frame
+                p = self.spot(calm.astype("float32") / 32768)
+                if effect and not self.on and (bare is frame or numpy.array_equal(bare, frame)):
+                    p = 0.0  # the echo canceller isn't there yet, so this may be the effect itself; whoever speaks goes on, and his first word is kept
                 self.count += FRAME
                 if p >= END:
                     self.ended = self.count
-                loud = float(numpy.sqrt(numpy.mean((frame / 32768.0) ** 2)))
-                self.kept.append((frame.tobytes(), p >= BEGIN, mark, loud, bare.tobytes()))
+                loud = float(numpy.sqrt(numpy.mean((calm / 32768.0) ** 2)))
+                self.kept.append((frame.tobytes(), p >= BEGIN, mark, loud, frame.tobytes() if effect else bare.tobytes(), effect))
                 self.loud = max(self.loud * 0.98, loud)
                 if not self.on:
                     self.run = self.run + 1 if p >= BEGIN else max(0, self.run - 1)
@@ -184,7 +188,7 @@ class Listener:
                     self.still, self.fresh = 0, False
                 else:
                     self.still += 1
-            if any(marks) and self._over_him(own, open_):
+            if "1" in kinds and self._over_him(own, open_):
                 return {"speech": True, "cut": True}
             return self._look(own) if self.on else {"speech": False}
 
@@ -209,7 +213,9 @@ class Listener:
         n, speech = len(self.kept), [k for k in self.kept if k[1]]
         over = sum(k[2] for k in speech)
         free, over, near = len(speech) - over >= FREE, over >= HIS, sum(k[2] and k[3] >= 2 * CLEAR for k in speech) >= NEAR
-        judge = lambda t: heard_him(t, over, self.open or self.called, own, self.clear, free or self.asked, near)  # noqa: E731
+        during = sum(k[5] for k in speech)
+        faint = during > 0 and len(speech) - during < FREE and sum(k[5] and k[3] >= CLEAR for k in speech) < HIS  # next to nothing was said outside an effect, and nothing loud during it: that was the effect
+        judge = lambda t: {"text": "", "spoke": False} if faint else heard_him(t, over, self.open or self.called, own, self.clear, free or self.asked, near)  # noqa: E731
         if not self.fresh and (self.still >= LOOK or n - self.looked >= max(OFTEN if over else EVERY, 2 * self.cost) and n >= BEFORE + 12):
             began, self.had, got = time.monotonic(), self.text, self.hear(b"".join(k[0] for k in self.kept))  # always the whole sentence, from before its first word
             self.text, self.ask, mark = (*got, 0.0)[:3] if isinstance(got, tuple) else (got, "", 0.0)
