@@ -5,6 +5,7 @@ import { FRAME, RATE, change, loudness, missing, open, pcm, useHearing, verdict,
 import { CHOICE, replay, speak, stop, through, tune, useVoice, type Who } from "./voice";
 import { useSteady } from "../steady";
 import { Lately } from "./Lately";
+import Kept from "./Kept";
 import css from "./mic.module.css";
 
 const HERE = process.env.NEXT_PUBLIC_BRIEFING_URL || "http://127.0.0.1:8787";
@@ -40,7 +41,7 @@ export function Reading({ record, again }: { record: (on: boolean) => Float32Arr
 const SECONDS = 5, FULL = Math.round((SECONDS * RATE) / FRAME);
 type Test = { at: "no" | "recording" | "playing"; left: number; said: string };
 
-/** Voice settings: which microphone and loudspeaker, how well he hears, and how loud and fast both of them speak. While it is open the microphone is on, for the level only: nothing of it is sent or kept. */
+/** Settings: what stays on this computer (Kept.tsx), which microphone and loudspeaker, how well he hears, and how loud and fast both of them speak. While it is open the microphone is on, for the level only: nothing of it is sent or kept. */
 export default function Gear({ onLeave }: { onLeave: () => void }) {
   const known = useHearing(), h = known.hearing, { manner: m, speaking, trouble } = useVoice(), box = useRef<HTMLDivElement>(null);
   const bar = useRef<HTMLElement>(null), word = useRef<HTMLElement>(null), take = useRef<Float32Array[] | null>(null), reading = useRef<Float32Array[] | null>(null), done = useRef<(() => void) | null>(null);
@@ -92,7 +93,8 @@ export default function Gear({ onLeave }: { onLeave: () => void }) {
       <button type="button" onClick={() => (speaking === `try-${who}` ? stop() : void speak(`try-${who}`, "", { who, sample: true }))}>{speaking === `try-${who}` ? "Stop" : "Listen"}</button></fieldset>);
   return (
     <div ref={box} role="dialog" aria-labelledby="gear-title" tabIndex={-1} className={`${css.words} ${css.panel}`} onKeyDown={(e) => { if (e.key === "Escape" && !pressing) { e.preventDefault(); e.stopPropagation(); onLeave(); } }}>
-      <h2 id="gear-title">Voice settings</h2><button type="button" className={css.shut} aria-label="Close the voice settings" onClick={onLeave}>×</button>
+      <h2 id="gear-title">Settings</h2><button type="button" className={css.shut} aria-label="Close the settings" onClick={onLeave}>×</button>
+      <Kept />
       <section><h3>Microphone</h3>
         {pick("Microphone", h.mic, known.mics, known.usual, (mic) => change({ mic }))}
         {(why || gone) && <p role="alert" className={css.note}>{why || `${gone} isn’t connected, so I’m using the Windows default${known.usual && `: ${known.usual}`}.`}</p>}

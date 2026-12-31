@@ -124,7 +124,9 @@ The only background sound in the whole app was the hall's fire: a loop of 12 sec
 ### Files between Claude and ChatGPT (2026-12-31)
 Any file one AI sends can be opened by the others. How it works is in `README.md`, "Files between your AIs".
 - **What the two really take** (their documents, and tests others published): Claude reads text and images from an answer and fetches the rest by link in its sandbox. ChatGPT hands files over only through `openai/fileParams`, because its sandbox has no network, so `request_upload` never worked there. That ChatGPT opens a file inside an answer isn't in OpenAI's documents.
-- **Decided on the owner's word**: an entry that only waits for the export question no longer keeps its files from Claude, ChatGPT, Claude Code and Codex. The owner's own switch, on an entry or a topic, still does.
+- **Export control is off, on the owner's word (2026-12-31)**: both topics that were on and all waiting entries. Nobody knows who switched the topics on; the box for a whole topic stood right beside the one for a single entry, so it was probably a wrong click.
+  - The switches for topics are now under Settings, behind the hall's gear (`frontend/components/hall/Kept.tsx`), and no longer on every entry.
+  - Entries that mention ITAR, EAR or the military are no longer held back. That is a switch in Settings too, off (`export_hold` in `backend/db.py`, a row named `*` in `export_topics`). Without it such entries may go to Gemini like any other.
 - **Tested with real files through the public address**: STEP 9.8 MB, .blend 94.7 MB, ZIP 52 MB, PDF, PNG, and a STEP of 71 MB that was already stored. All came back with the same SHA-256. The tool calls went to the hub under each agent's name, the bytes through the tunnel. In the real hall: dropped as a new entry, dropped onto an open one, downloaded.
 - **Uploads can break off on the way** (2 of 4 chunks of the .blend, before they reached the hub). Going on from where it stood worked, as the answer of `request_upload` explains.
 
@@ -180,9 +182,9 @@ The desktop icon starts everything. After a change, restart what changed:
 | Tests | Command | Last result |
 |---|---|---|
 | Router | `.venv\Scripts\python -m pytest -q tests` | 247 passed |
-| Hub | `bash local/dev/hubtests.sh v2`, then `v1` | 232 each, 35 skipped; `dbtests.sh` runs those with a throwaway database, 3 skipped |
+| Hub | `bash local/dev/hubtests.sh v2`, then `v1` | 233 each, 35 skipped; `dbtests.sh` runs those with a throwaway database, 3 skipped |
 | Briefing and voice | `bash local/dev/brief.sh` | 295 passed |
-| Hall | `cd frontend; npm test; npx tsc --noEmit` | 73 passed, no type errors |
+| Hall | `cd frontend; npm test; npx tsc --noEmit` | 74 passed, no type errors |
 
 `bash local/dev/all.sh` runs all four side by side in half a minute, and `bash local/dev/commit.sh "<message>"` runs Betterleaks, commits and pushes. `tools/load.py` measures what each part asks of the computer.
 

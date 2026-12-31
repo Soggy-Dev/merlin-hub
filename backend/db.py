@@ -161,6 +161,8 @@ class ExportTopicRow(Base):
 
 
 _export_topics: set = set()  # the same, read once and kept up to date: there is one backend
+HOLD = "*"  # not a topic: a row with this name means that new entries which mention export control wait for the owner. Off unless they switch it on
+_hold = False
 
 
 def export_of(topic: str, state: Optional[str]) -> str:
@@ -187,11 +189,39 @@ def set_export_topic(topic: str, on: bool) -> List[str]:
     return export_topics()
 
 
-def read_export_topics() -> None:
+def export_hold() -> bool:
+    return _hold
+
+
+def set_export_hold(on: bool) -> bool:
+    global _hold
     db = SessionLocal()
     try:
+        row = db.get(ExportTopicRow, HOLD)
+        if on and not row:
+            db.add(ExportTopicRow(topic=HOLD, since=datetime.now(timezone.utc)))
+        elif row and not on:
+            db.delete(row)
+        db.commit()
+    finally:
+        db.close()
+    _hold = on
+    return on
+
+
+def export_mentions(text: str) -> List[str]:
+    """The words that make an entry wait for the owner. None while they have that switched off."""
+    return routing.mentions_export(text) if _hold else []
+
+
+def read_export_topics() -> None:
+    global _hold
+    db = SessionLocal()
+    try:
+        on = {r.topic for r in db.query(ExportTopicRow).all()}
+        _hold = HOLD in on
         _export_topics.clear()
-        _export_topics.update(r.topic for r in db.query(ExportTopicRow).all())
+        _export_topics.update(on - {HOLD})
     finally:
         db.close()
 
@@ -581,7 +611,7 @@ def save_submission(data: Dict[str, Any]) -> Dict[str, Any]:
         if data.get("artifacts"):  # a re-audit without them must never erase what was stored
             row.artifacts_json = json.dumps(data["artifacts"])
 
-        if new and not row.is_test and (found := routing.mentions_export(row.words())):  # nothing reads it before the owner has answered
+        if new and not row.is_test and (found := export_mentions(row.words())):  # nothing reads it before the owner has answered
             row.export_state, row.export_words = "held", ", ".join(found)
 
         sure = rating.by_rule({"is_test": row.is_test, "audit_status": row.audit_status, "executive_summary": row.executive_summary})

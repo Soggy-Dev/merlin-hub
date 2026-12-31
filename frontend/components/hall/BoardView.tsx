@@ -9,7 +9,7 @@ import { topicName, type Topic } from "../topics";
 import { BOARDS, boardFor, onGreat, slateOn, waits, type BoardId } from "./slates";
 import { AskLine, BriefPage, useBriefing } from "./Briefing";
 import Chart from "./Chart";
-import { ASK_EXPORT, setExport, setExportTopic } from "../guard";
+import { ASK_EXPORT, setExport } from "../guard";
 import { ago, ASKED, canAsk, canAudit, isHeavy, RATINGS, sizeOf, stepsOf, toneOf, type Asked, type Entry, type Rating, type Series, type StoredFile, type WorkedOut } from "./entry";
 import { chartOf, pretty } from "./figure";
 import { Badge } from "./OrbView";
@@ -115,7 +115,7 @@ function AuditMoney({ after }: { after: unknown }) {
   return info && <small className={css.money} data-stopped={info.paid.stopped}>{moneyLine(info)}</small>;
 }
 
-/** Export control: the question about an entry that mentions it, and the switches for this entry and for its whole project. */
+/** Export control: the question about an entry that mentions it, and the switch for this entry. The one for a whole topic is in Settings (Kept.tsx), where it isn't pressed by mistake. */
 function ExportPart({ entry, topic, question, onDone }: { entry: Entry; topic: string; question?: boolean; onDone: () => void }) {
   const [wrong, setWrong] = useState(""), state = entry.export_state;
   const go = async (what: Promise<unknown>) => { try { await what; setWrong(""); onDone(); } catch (e) { setWrong((e as Error).message); } };
@@ -123,8 +123,7 @@ function ExportPart({ entry, topic, question, onDone }: { entry: Entry; topic: s
   return (
     <div className={css.export}>
       <label><input type="checkbox" role="switch" checked={state === "controlled"} disabled={!!entry.export_topic} onChange={(e) => go(setExport(entry.id, e.target.checked ? "controlled" : "cleared"))} />Export controlled</label>
-      <label><input type="checkbox" role="switch" checked={!!entry.export_topic} onChange={(e) => go(setExportTopic(entry.domain, e.target.checked))} />All of {topic}</label>
-      <small>{state === "controlled" ? "It stays on this PC. No cloud model sees it." : "When on, it stays on this PC and no cloud model sees it."}</small>
+      <small>{entry.export_topic ? `All of ${topic} is switched on in Settings.` : state === "controlled" ? "It stays on this PC. No cloud model sees it." : "When on, it stays on this PC and no cloud model sees it."}</small>
       {wrong && <p role="alert">{wrong}</p>}
     </div>
   );

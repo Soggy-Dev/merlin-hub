@@ -44,6 +44,7 @@ from db import (
     change_many,
     create_handoff,
     delete_submission,
+    export_hold,
     export_topics,
     get_handoff,
     get_submission,
@@ -53,6 +54,7 @@ from db import (
     newest_replies,
     past_trash_time,
     set_export,
+    set_export_hold,
     set_export_topic,
     set_flags,
     set_rating,
@@ -343,6 +345,10 @@ class FlagsRequest(BaseModel):
     export: Optional[Literal["cleared", "controlled"]] = None  # the owner's word on export control
 
 
+class ExportHoldRequest(BaseModel):
+    on: bool
+
+
 class ExportTopicRequest(BaseModel):
     topic: str
     on: bool
@@ -577,7 +583,14 @@ def _owner_only(request: Request, what: str) -> None:
 @app.get("/api/export-topics")
 async def api_export_topics():
     """The projects whose work is all export controlled, so that no cloud model sees it."""
-    return {"topics": export_topics()}
+    return {"topics": export_topics(), "hold": export_hold()}
+
+
+@app.post("/api/export-hold")
+async def api_set_export_hold(req: ExportHoldRequest, request: Request):
+    """Whether a new entry that mentions export control or a military use waits for the owner."""
+    _owner_only(request, "change what is export controlled")
+    return {"hold": set_export_hold(req.on)}
 
 
 @app.post("/api/export-topics")

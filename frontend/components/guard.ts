@@ -17,7 +17,11 @@ async function ask<T>(path: string, body?: unknown, method = body ? "POST" : "GE
 }
 export const setExport = (id: string, to: "cleared" | "controlled") => ask(`/api/submissions/${id}`, { export: to }, "PATCH");
 /** A whole project: every entry under this topic, also the ones that are still to come. */
-export const setExportTopic = (topic: string, on: boolean) => ask("/api/export-topics", { topic, on });
+export const setExportTopic = (topic: string, on: boolean) => ask<{ topics: string[] }>("/api/export-topics", { topic, on });
+export interface Kept { topics: string[]; hold: boolean }
+export const readKept = () => ask<Kept>("/api/export-topics");
+/** Whether a new entry that mentions export control or a military use waits for an answer. */
+export const setHold = (on: boolean) => ask<{ hold: boolean }>("/api/export-hold", { on });
 
 export interface Card { free: boolean; why: string; manual: "auto" | "paused"; kind: string; name: string; resumes_at: string | null }
 export const readCard = () => ask<Card>("/api/gpu");

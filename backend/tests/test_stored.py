@@ -185,6 +185,8 @@ class StoredTests(unittest.TestCase):
         self.assertEqual(self.fetch(url).status_code, 404)
 
     def test_the_export_question_stops_no_file_but_the_owners_switch_does(self):
+        self.db.set_export_hold(True)
+        self.addCleanup(self.db.set_export_hold, False)
         self.entry("e1", "Wing for the army", [("wing.step", b"w")], who="CHATGPT")
         self.assertEqual(self.db.get_submission("e1")["export_state"], "held")
         fid = self.found()["files"][0]["file_id"]

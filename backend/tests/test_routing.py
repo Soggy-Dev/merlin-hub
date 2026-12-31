@@ -408,6 +408,9 @@ class Plans(Base):
         self.assertTrue(all(b["engineering"] and b["kind"] == "opinion" for b in self.router.told()))
 
     def test_who_is_never_asked(self):
+        hold = mock.patch("db._hold", True)
+        hold.start()
+        self.addCleanup(hold.stop)
         self.router.plans.update({n: "Fine." for n in ("claude_cli", "codex_cli", "gemini_cli", "grok_cli")})
         shop, drone = self.add("s1", **SHOP), self.add("d1", **DRONE)
         code, bank = self.add("c1", title="Hub page", summary="A new page.", domain="SOFTWARE"), self.add("b1", title="Testbank", summary="My balance at Testbank.", domain="GENERAL")

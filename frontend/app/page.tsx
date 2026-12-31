@@ -22,7 +22,7 @@ import ReplyPanel from "@/components/ReplyPanel";
 import type { Reply } from "@/components/reply";
 import { sizeOf, type LargeFile } from "@/components/hall/entry";
 import { topicName, useTopics } from "@/components/topics";
-import { ASK_EXPORT, cardLine, readCard, setExport, setExportTopic, staysHere, switchCard, type Card, type Guarded } from "@/components/guard";
+import { ASK_EXPORT, cardLine, readCard, setExport, staysHere, switchCard, type Card, type Guarded } from "@/components/guard";
 import CouncilStage from "@/components/CouncilStage";
 import { auditedBy, statusStyle } from "@/components/status";
 import Undo, { type Note } from "@/components/Undo";
@@ -674,9 +674,7 @@ export default function MerlinDashboard() {
                     Export controlled: {active.export_state === "controlled" ? "on" : "off"}
                   </button>
                 )}
-                <button aria-pressed={!!active.export_topic} onClick={() => guard(setExportTopic(active.domain, !active.export_topic))} data-tip={`When on, everything under ${topicName(topics, active.domain)} stays on this PC, also what is still to come.`} className={`px-3 py-1.5 rounded-lg border hover:bg-slate-800 ${active.export_topic ? "border-amber-500/50 text-amber-300" : "border-slate-700"}`}>
-                  All of {topicName(topics, active.domain)} export controlled: {active.export_topic ? "on" : "off"}
-                </button>
+                {active.export_topic && <span className="px-3 py-1.5 text-amber-300">All of {topicName(topics, active.domain)} is export controlled. Switch it off in the hall&rsquo;s Settings.</span>}
                 {active.deleted_at ? (
                   <button onClick={() => changeMany([active.id], "restore")} className="px-3 py-1.5 rounded-lg border border-slate-700 hover:bg-slate-800">
                     Restore from the trash

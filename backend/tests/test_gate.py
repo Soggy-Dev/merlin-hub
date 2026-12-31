@@ -29,6 +29,9 @@ class Gate(Base):
     def setUp(self):
         super().setUp()
         self.addCleanup(db._export_topics.clear)
+        hold = mock.patch.object(db, "_hold", True)
+        hold.start()
+        self.addCleanup(hold.stop)
 
     def audit(self, sub_id="e1", **given):
         item = self.add(sub_id, **given) if given else db.get_submission(sub_id)
@@ -88,6 +91,20 @@ class Gate(Base):
         for n, words in enumerate(("I hear it with one ear, early this year.", "A clear export of the CSV file.", "The armyworm is a pest.", "Wear and tear.")):
             self.assertEqual(self.add(f"c{n}", **{**SHOP, "summary": words})["export_state"], "", words)
         self.nothing_sent()
+
+    def test_nothing_waits_unless_the_owner_wants_it(self):
+        with self.assertRaises(HTTPException):
+            run(main.api_set_export_hold(main.ExportHoldRequest(on=False), ELSEWHERE))
+        run(main.api_set_export_hold(main.ExportHoldRequest(on=False), HERE))
+        self.router.kinds, self.paid.script = ["export"], [GOOD_REPLY]
+        self.assertEqual(self.add(**{**DRONE, "summary": "For a military use. 20 runs of 6 minutes each, so 120 minutes."})["export_state"], "")
+        self.audit()
+        self.assertEqual((len(self.paid.calls), db.get_submission("e1")["export_state"]), (1, ""))
+        run(main.api_set_export_hold(main.ExportHoldRequest(on=True), HERE))
+        db._hold = False
+        db.read_export_topics()  # after a restart
+        self.assertEqual(run(main.api_export_topics()), {"topics": [], "hold": True})
+        self.assertEqual(self.add("e2", **{**SHOP, "summary": "For the army."})["export_state"], "held")
 
     def test_the_owner_answers(self):
         self.add(**{**DRONE, "summary": "For a military use. 20 runs of 6 minutes each, so 120 minutes."})
@@ -207,7 +224,7 @@ class OneLedger(Base):
 class OldRouting(Base):
     def test_v1_asks_the_router_nothing_but_export_control_holds(self):
         self.free.script = [GOOD_REPLY]
-        with mock.patch.object(merlin_router, "V2", False):
+        with mock.patch.object(merlin_router, "V2", False), mock.patch.object(db, "_hold", True):
             run(auditor.audit_stored(self.add(**SHOP)))
             got = run(auditor.audit_stored(self.add("e2", **{**SHOP, "summary": "For the army."})))
         self.assertEqual((len(self.free.calls), self.router.asked, got["export_state"]), (1, [], "held"))

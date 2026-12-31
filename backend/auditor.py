@@ -27,6 +27,8 @@ from db import (
     add_opinion,
     export_of,
     get_submission,
+    export_hold,
+    export_mentions,
     set_export,
     find_duplicate,
     get_context,
@@ -522,7 +524,7 @@ async def process_submission(
 
     # Step 0: export control. The owner's switch and the owner's answer decide, never a model
     export = export_of(domain, now.get("export_state"))
-    if not export and (found := routing.mentions_export(routing.everything(title, summary, unpacked, reported_metrics) + along)):  # from before entries were looked at as they came in
+    if not export and (found := export_mentions(routing.everything(title, summary, unpacked, reported_metrics) + along)):  # from before entries were looked at as they came in
         set_export(sub_id, "held", ", ".join(found))
         export = "held"
     if export == "controlled":
@@ -559,7 +561,7 @@ async def process_submission(
     entry = routing.everything(title, summary, unpacked, reported_metrics, notes) + along
     seen_out = {"ok": True}
     if paid or gemini_client is not None:  # without any key the local model does the audit, and then nothing leaves
-        seen_out = await merlin_router.dlp(f"{payload}\n{entry}", merlin_router.PAID if paid else merlin_router.FREE, engineering=paid, cleared=export == "cleared", ref=sub_id)
+        seen_out = await merlin_router.dlp(f"{payload}\n{entry}", merlin_router.PAID if paid else merlin_router.FREE, engineering=paid, cleared=export == "cleared" or not export_hold(), ref=sub_id)
     if not seen_out["ok"]:
         if "export" in seen_out["kinds"]:  # in what the local model read in a picture, or a marking that only the scanner knows
             set_export(sub_id, "held", "export control in its pictures or files")
@@ -569,7 +571,7 @@ async def process_submission(
     resp = used = None
     if plan_first:
         await _emit(event_cb, sub_id, "MERLIN_GEMINI", domain, "AUDITING", f"M.E.R.L.I.N. is checking '{title}'...")
-        got = await merlin_router.ask_plan(PLAN, checks.AUDIT_SYSTEM, payload, "audit", engineering=paid, cleared=export == "cleared", ref=sub_id)
+        got = await merlin_router.ask_plan(PLAN, checks.AUDIT_SYSTEM, payload, "audit", engineering=paid, cleared=export == "cleared" or not export_hold(), ref=sub_id)
         if got["ok"] and _readable(got["text"]):
             resp, used = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=got["text"]))]), quota.ModelChoice(f"{got['model']} on your plan", vision=False)
         else:
@@ -672,7 +674,7 @@ async def second_opinion(item: Dict[str, Any], by: str) -> Dict[str, Any]:
     unpacked, name = rebuild_unpacked(item), SECOND[by]
     words = routing.everything(item["title"], item["summary"], unpacked, item["metrics"], item["local_visual_notes"])
     export = export_of(item["domain"], item["export_state"])
-    if export in ("held", "controlled") or (not export and routing.mentions_export(words)):
+    if export in ("held", "controlled") or (not export and export_mentions(words)):
         return {"ok": False, "why": "It is export controlled, or may be, so it stays on this PC."}
     route = item["audit_route"] if item["audit_route"] in ("private", "drone") else await choose_route(item["domain"], words, bool(item["images"]) and not item["local_visual_notes"])
     if route == "private":
@@ -682,7 +684,7 @@ async def second_opinion(item: Dict[str, Any], by: str) -> Dict[str, Any]:
     payload = audit_payload(item["source_agent"], item["domain"], item["title"], item["summary"], item["local_visual_notes"], item["metrics"], unpacked)
     if item["audit_status"] in ("VERIFIED", "UNVERIFIED", "DISCREPANCY_FOUND", "MISMATCH_DETECTED"):
         payload["earlier_audit"] = {"summary": item["executive_summary"], "remarks": item["discrepancies"]}
-    got = await merlin_router.ask_plan(name, SECOND_OPINION, json.dumps(payload, indent=1, ensure_ascii=False, default=str), "opinion", engineering=route == "drone", cleared=export == "cleared", ref=item["id"])
+    got = await merlin_router.ask_plan(name, SECOND_OPINION, json.dumps(payload, indent=1, ensure_ascii=False, default=str), "opinion", engineering=route == "drone", cleared=export == "cleared" or not export_hold(), ref=item["id"])
     if not got["ok"]:
         return {"ok": False, "why": got["why"].rstrip(".") + "."}
     add_opinion(item["id"], {"by": by, "model": got["model"], "seconds": got["seconds"], "text": got["text"].strip()[:6000]})
