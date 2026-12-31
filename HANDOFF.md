@@ -1,6 +1,6 @@
 # M.E.R.L.I.N. hand-off
 
-Updated 2026-12-26. This file is public, like the whole repo. On the owner's computer, read `local/HANDOFF-private.md` next: private notes, open security findings and the history. How everything works is in `README.md`.
+Updated 2026-12-31. This file is public, like the whole repo. On the owner's computer, read `local/HANDOFF-private.md` next: private notes, open security findings and the history. How everything works is in `README.md`.
 
 - **Branch**: `phase0`, pushed, not merged, no pull request. `main` is older. Merge only when the owner asks.
 - **State**: everything below runs on the owner's computer; **except the last jobs ("Go deeper", light mode, no background sound)**: router, briefing and hall still run the code from before them. See "Left", 0.
@@ -120,6 +120,15 @@ The only background sound in the whole app was the hall's fire: a loop of 12 sec
   So the hall needs perhaps half a percent less processor, though the runs overlap, and memory is the same within what differs from run to run. In light mode nothing changed, as expected. One graphics reading of the new hall was a broken counter value; the others were the same before and after (about 16 %). The first light-mode round overlapped with tests and was repeated.
 
 - **Still open: the recordings with the large ears.** M.E.R.L.I.N. was running and had the graphics card, and the owner wanted no test with the backup model. `tools/hall_ears.py` now refuses in that case. With M.E.R.L.I.N. stopped: `local/briefenv/Scripts/python tools/hall_ears.py check --loud` plays all 15 in the hall and in light mode, with his name first, while he talks, and with effects (new scene `effects`), in about 15 minutes. Wanted: 0 or 1 of 92 words wrong in each. The tool itself was tried with a stand-in for the speech model (`local/dev/ears_dry.py`): effects sound before and after a sentence, none starts within one, and each of three sentences arrives once.
+
+### The daily backup works again (2026-12-31)
+The scripts are outside the repo, beside the backups. No backup had been finished since 2026-12-22, 22:10; that one was restored completely as a check.
+- **Cause**: on Dec 23 three Python test environments with 119,000 files came into `local/`. The backup took them along and ran past the task's limit of one hour. Windows then ended the hidden console but not the script, and the next progress bar failed with "No process is on the other end of the pipe" (0xE9). Reproduced by itself: with progress bars that error, without them none.
+- **Now**: no progress bars, nothing written to a screen. Python environments under `local/` are left out, and `python-environments.txt` in the backup lists their packages. The task may take 3 hours, and the script gives up by itself after 2.5 and says at which step. Each step is in `backup.log`, the result in `last-run.txt`. The popup for real failures is still there and comes after the private temporary folder is gone.
+- **It may run while M.E.R.L.I.N. works**: the database copy and its checksums come from one snapshot (before, an entry that came in meanwhile made the backup fail). A file deleted meanwhile is left out and named in the log, a busy one is tried five times, and more than 100 gone stop it.
+- **Old large archives** are only removed when no kept daily file needs them (`which-large-archive.csv`). Before, the next good run would have removed one that older backups need.
+- **Proven**: run by the real scheduled task in 24.6 minutes, then restored separately from OneDrive into a temporary folder and a database of its own.
+- **Good to know**: Windows shows result 0 for the task even when the backup failed, because the hidden console doesn't pass the script's result on. Believe `last-run.txt`. Windows PowerShell can't start with no console at all, so it has one without a window.
 
 ## Left
 0. **Stop and start M.E.R.L.I.N. with its icons**: "Go deeper" needs the new router and the new briefing together. Then try it by voice; it was tested with real answers, but typed. Last run of `tools/go_deeper.py`, three levels each on Iron Man, jet engines, the Berlin Wall and one own entry: no sentence said twice. A few loose claims are still possible from the fast models. The last change to the instructions (no false "because") was only tried on Iron Man, because the tests had then used their half of the day.
