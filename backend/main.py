@@ -21,6 +21,7 @@ from starlette.requests import ClientDisconnect
 import agents
 import auditor
 import big_files
+import chatgpt_files
 import details
 import expert
 import light
@@ -31,6 +32,7 @@ import quota
 import research
 import room
 import spend
+import stored
 import topics
 from artifacts import HANDOFF_ROOT, scan_upload_folder
 from auditor import process_submission, sort_later_loop
@@ -208,10 +210,20 @@ async def no_room(request: Request, exc: room.NoRoom):
     return JSONResponse(status_code=507, content={"detail": str(exc)})
 
 
+class KeptFiles(StaticFiles):
+    """Stored files as the pages show them. Any type is stored, so a page or a drawing among them must never run a script here."""
+
+    def file_response(self, *args: Any, **kwargs: Any) -> Response:
+        answer = super().file_response(*args, **kwargs)
+        answer.headers["X-Content-Type-Options"] = "nosniff"
+        answer.headers["Content-Security-Policy"] = "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:"
+        return answer
+
+
 os.makedirs(UPLOAD_ROOT, exist_ok=True)
-app.mount("/uploads", StaticFiles(directory=UPLOAD_ROOT), name="uploads")
+app.mount("/uploads", KeptFiles(directory=UPLOAD_ROOT), name="uploads")
 os.makedirs(HANDOFF_ROOT, exist_ok=True)
-app.mount("/handoffs", StaticFiles(directory=HANDOFF_ROOT), name="handoffs")
+app.mount("/handoffs", KeptFiles(directory=HANDOFF_ROOT), name="handoffs")
 
 
 class InlineFile(BaseModel):
@@ -370,8 +382,8 @@ async def api_light(on: bool = True):
 def _with_replies(items: List[dict]) -> List[dict]:
     """For our own pages only. The entries that agents read never carry another agent's mail."""
     ids = [i["id"] for i in items]
-    found, large = newest_replies(ids), big_files.attached(ids)
-    return [{**i, "reply": found.get(i["id"]), "large_files": large.get(i["id"], [])} for i in items]
+    found, large, kept = newest_replies(ids), big_files.attached(ids), stored.for_pages(ids)
+    return [{**i, "reply": found.get(i["id"]), "large_files": large.get(i["id"], []), "stored": kept.get(i["id"], [])} for i in items]
 
 
 @app.get("/api/submissions")
@@ -398,6 +410,93 @@ async def api_download_large_file(upload_id: str):
     return FileResponse(found["path"], filename=found["name"], media_type="application/octet-stream", headers={"X-Content-Type-Options": "nosniff"})
 
 
+def _saved(f: Dict[str, Any]) -> FileResponse:
+    """A file as it arrived, with its name. Always saved, never shown: a file from an agent is not opened in the browser."""
+    return FileResponse(f["_path"], filename=f["name"], media_type="application/octet-stream", headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store"})
+
+
+@app.get("/api/files/{file_id}/file")
+async def api_download_file(file_id: str):
+    """Any file of any entry, for the owner's own pages."""
+    try:
+        return _saved(await asyncio.to_thread(stored.one, file_id, None))
+    except stored.Missing as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.api_route("/download", methods=["GET", "HEAD"], include_in_schema=False)
+async def download_by_link(x_merlin_download: str = Header(default=""), x_merlin_secret: Optional[str] = Header(default=None)):
+    """The file behind a link from get_file. The gateway takes the note out of the link and puts it in X-Merlin-Download."""
+    _require_secret(x_merlin_secret)
+    try:
+        return _saved(await asyncio.to_thread(stored.behind, x_merlin_download))
+    except stored.Missing as exc:
+        return JSONResponse({"error": str(exc)}, status_code=404)
+
+
+async def _new_entry_for_files(agent: str, title: str, summary: str, is_test: bool = False, **more: Any) -> str:
+    """An entry whose files arrive after it. It is on record when this returns."""
+    sub_id = uuid.uuid4().hex[:8]
+    unpacked = {**await asyncio.to_thread(unpack_submission_files, sub_id, agent, more.get("raw_files") or []), "details": more.get("extra") or {}, "coming": sub_id}
+    await _start_processing(sub_id, agent, title, summary, more.get("domain"), unpacked, more.get("metrics") or [], is_test)
+    for _ in range(100):
+        if await asyncio.to_thread(get_submission, sub_id):
+            return sub_id
+        await asyncio.sleep(0.05)
+    raise HTTPException(status_code=503, detail="The entry could not be stored")
+
+
+async def _tell_about_file(sub_id: str, agent: str, name: str) -> None:
+    message = f"{'You' if agent == 'USER' else agent} attached {name}."
+    await broadcast_event({"submission_id": sub_id, "agent": agent, "domain": "ALL", "stage": "FILE_ATTACHED", "message": message, "payload": {}})
+
+
+@app.post("/api/files", status_code=201)
+async def api_drop_file(request: Request, name: str = Query(..., min_length=1, max_length=400), submission_id: str = Query("", max_length=32), title: str = Query("", max_length=200)):
+    """One file that the owner dropped on the hall, as the raw body. Without a submission_id it gets an entry of its own, whose ID the next files of the same drop are sent with."""
+    _owner_only(request, "add files")
+    length = request.headers.get("content-length", "")
+    try:
+        name = big_files.clean_name(name)
+        if int(length or 0) > big_files.MAX_BYTES:
+            raise big_files.Refused(413, f"{name} is too big: the limit is {room.say(big_files.MAX_BYTES)}.")
+        room.check(int(length or 0))
+        new = "" if submission_id else await _new_entry_for_files("USER", title.strip() or os.path.splitext(name)[0], "Files you dropped onto M.E.R.L.I.N.")
+        try:
+            done = await big_files.take(submission_id or new, "USER", name, request.stream(), int(length or 0))
+        except BaseException:
+            if new:  # nothing arrived, so there is nothing to keep an entry for
+                await asyncio.to_thread(_remove_for_good, new)
+            raise
+    except big_files.Refused as exc:
+        raise HTTPException(status_code=exc.code, detail=str(exc))
+    except ClientDisconnect:
+        return Response(status_code=400)
+    await _tell_about_file(done["submission_id"], "USER", done["file_name"])
+    return done
+
+
+class FileToolRequest(BaseModel):
+    agent: str
+    arguments: Dict[str, Any] = Field(default_factory=dict)
+
+
+@app.post("/api/file-tools/{name}")
+async def api_file_tool(name: str, req: FileToolRequest, x_merlin_secret: Optional[str] = Header(default=None)):
+    """The file tools for the connector on this computer (mcp_server/). It fetches the file itself with the note in `download`."""
+    _require_secret(x_merlin_secret)
+    agent = agents.known(req.agent)
+    try:
+        if name == "get_file":
+            f = await asyncio.to_thread(stored.one, str(req.arguments.get("file_id")), agent)
+            return {**stored.public(f), "download": stored.link(f, agent, "here").split("/")[4]}
+        if name not in mcp_tools.FILE_TOOL_NAMES:
+            raise HTTPException(status_code=404, detail="No such tool")
+        return (await asyncio.to_thread(mcp_tools.call_file_tool, name, req.arguments, agent, ""))["structuredContent"]
+    except (stored.Missing, mcp_tools.ToolError) as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
 @app.api_route("/upload", methods=["GET", "PUT", "POST"], include_in_schema=False)
 async def upload_chunk(request: Request, offset: int = Query(0, ge=0), x_merlin_upload: str = Header(default=""), x_merlin_secret: Optional[str] = Header(default=None)):
     """One chunk of a large file, or with GET how far it is. The gateway takes the token out of the link and puts it in X-Merlin-Upload."""
@@ -412,8 +511,7 @@ async def upload_chunk(request: Request, offset: int = Query(0, ge=0), x_merlin_
         return Response(status_code=400)  # nobody is there to read it
     agent = done.pop("agent", "")
     if done["status"] == "done":
-        message = f"{agent} attached {done['file_name']}."
-        await broadcast_event({"submission_id": done["submission_id"], "agent": agent, "domain": "ALL", "stage": "FILE_ATTACHED", "message": message, "payload": {}})
+        await _tell_about_file(done["submission_id"], agent, done["file_name"])
     return done
 
 
@@ -938,20 +1036,30 @@ def _mcp_agent(request: Request) -> str:
 
 def _submit_tool_for(agent: str) -> dict:
     """An agent whose sources nobody has checked is told to say which claims come from them."""
+    if agent == "CHATGPT":  # the only one that can hand over a file from its chat, see chatgpt_files.py
+        schema = MCP_SUBMIT_TOOL["inputSchema"]
+        return {
+            **MCP_SUBMIT_TOOL,
+            "description": MCP_SUBMIT_TOOL["description"].replace(BIG_FILES, "Put every other file, e.g. STEP, ZIP, PDF or an image, in 'attachments': it arrives whole and unchanged."),
+            "inputSchema": {**schema, "properties": {**schema["properties"], "attachments": chatgpt_files.SCHEMA}},
+            "_meta": {"openai/fileParams": ["attachments"]},
+        }
     if not agents.notice(agent):
         return MCP_SUBMIT_TOOL
     extra = " Start every claim taken from a post on X with 'X (unverified):' and give the post's link. Entries sent here are marked as unverified."
     return {**MCP_SUBMIT_TOOL, "description": MCP_SUBMIT_TOOL["description"] + extra}
 
 
+BIG_FILES = "STEP and other large files do not fit here: submit the entry first, then call request_upload with its ID."
 MCP_SUBMIT_TOOL = {
     "name": "submit_to_merlin",
     "description": (
         "Push a finished engineering or business deliverable to M.E.R.L.I.N. "
         "for mathematical verification, consensus checking, trend tracking, and charting. "
         "Attach the raw scripts behind the work in 'files'; an entry without files stores text only. "
-        "STEP and other large files do not fit here: submit the entry first, then call request_upload with its ID."
+        f"{BIG_FILES} The user's other AIs can open every file stored here."
     ),
+    "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": False},
     "inputSchema": {
         "type": "object",
         "properties": {
@@ -1046,17 +1154,22 @@ async def _mcp_submit(msg_id, args: dict, source_agent: str) -> JSONResponse:
     except ValueError as exc:
         return _mcp_tool_text(msg_id, f"{exc}. This field is optional: correct it or leave it out.", True)
 
+    given: List[dict] = []
+    if source_agent == "CHATGPT" and args.get("attachments"):
+        try:
+            given = chatgpt_files.check(args["attachments"])
+        except big_files.Refused as exc:
+            return _mcp_tool_text(msg_id, f"Nothing was submitted. {exc}", True)
+    topic = _sent_topic(args.get("division"), args.get("domain"), source_agent)
+    arrived: List[dict] = []
     try:
-        sub_id = await trigger_ingest(
-            source_agent=source_agent,
-            title=title,
-            summary=summary,
-            domain=_sent_topic(args.get("division"), args.get("domain"), source_agent),
-            raw_files=raw_files,
-            metrics=metrics,
-            is_test=is_test,
-            extra=extra,
-        )
+        if given:
+            sub_id = await _new_entry_for_files(source_agent, title, summary, is_test, raw_files=raw_files, domain=topic, metrics=metrics, extra=extra)
+            arrived = await _attach(sub_id, source_agent, given)
+        else:
+            sub_id = await trigger_ingest(
+                source_agent=source_agent, title=title, summary=summary, domain=topic, raw_files=raw_files, metrics=metrics, is_test=is_test, extra=extra
+            )
     except Exception as exc:
         return _mcp_tool_text(msg_id, f"Ingest failed: {exc}", True)
     if is_test:
@@ -1065,7 +1178,28 @@ async def _mcp_submit(msg_id, args: dict, source_agent: str) -> JSONResponse:
         note = "Audit is queued."
     else:
         note = "Auto-audit is paused; it is stored and waiting."
-    return _mcp_tool_text(msg_id, f"Submitted to M.E.R.L.I.N. (ID: {sub_id}) from {source_agent} with {len(raw_files)} file(s). {note}")
+    return _mcp_tool_text(msg_id, f"Submitted to M.E.R.L.I.N. (ID: {sub_id}) from {source_agent} with {len(raw_files) + len(given)} file(s). {note}{_said_of(arrived)}")
+
+
+def _said_of(files: List[dict]) -> str:
+    return " Attachments: " + json.dumps(files, ensure_ascii=False) if files else ""
+
+
+async def _attach(sub_id: str, agent: str, given: List[dict]) -> List[dict]:
+    return await chatgpt_files.attach(sub_id, agent, given, lambda done: _tell_about_file(sub_id, agent, done["file_name"]))
+
+
+async def _mcp_attach(msg_id, args: dict, agent: str) -> JSONResponse:
+    """ChatGPT adds files to an entry of its own."""
+    try:
+        given = chatgpt_files.check(args.get("attachments"))
+        item = await asyncio.to_thread(get_submission, str(args.get("submission_id"))[:32])
+        if not item or item["deleted_at"] or item["source_agent"] != agent or not given:
+            raise big_files.Refused(404, "This needs the ID of an entry that you submitted, and at least one file.")
+    except big_files.Refused as exc:
+        return _mcp_tool_text(msg_id, str(exc), True)
+    files = await _attach(item["id"], agent, given)
+    return _mcp_tool_text(msg_id, json.dumps({"submission_id": item["id"], "files": files}, ensure_ascii=False), all(f["status"] == "failed" for f in files))
 
 
 @app.post("/mcp")
@@ -1101,7 +1235,8 @@ async def mcp_endpoint(request: Request, x_merlin_secret: Optional[str] = Header
             {
                 "protocolVersion": requested if requested in MCP_PROTOCOL_VERSIONS else MCP_PROTOCOL_VERSIONS[0],
                 "capabilities": {"tools": {}},
-                "serverInfo": {"name": "merlin", "version": "1.0.0"},
+                "serverInfo": {"name": "merlin", "version": "1.1.0"},
+                "instructions": mcp_tools.INSTRUCTIONS,
             },
         )
     if method == "ping":
@@ -1110,8 +1245,8 @@ async def mcp_endpoint(request: Request, x_merlin_secret: Optional[str] = Header
     may_read, may_submit = agents.may(agent, "read"), agents.may(agent, "submit")
     print(f"[mcp] {agent} {method} {str(params.get('name', ''))[:40]!r}", flush=True)
     if method == "tools/list":
-        tools = ([_submit_tool_for(agent)] if may_submit else []) + (list(mcp_tools.READ_TOOLS) if may_read else [])
-        tools += [mcp_tools.UPLOAD_TOOL] if may_submit else []
+        tools = ([_submit_tool_for(agent)] if may_submit else []) + ([*mcp_tools.FILE_TOOLS, *mcp_tools.READ_TOOLS] if may_read else [])
+        tools += [mcp_tools.ATTACH_TOOL if agent == "CHATGPT" else mcp_tools.UPLOAD_TOOL] if may_submit else []
         tools += list(mcp_tools.REPLY_TOOLS) if may_read or may_submit else []
         return _mcp_result(msg_id, {"tools": tools})
     if method == "tools/call":
@@ -1133,6 +1268,13 @@ async def mcp_endpoint(request: Request, x_merlin_secret: Optional[str] = Header
                 msg_id,
                 {"content": [{"type": "text", "text": json.dumps(data, default=str)}], "structuredContent": data, "isError": False},
             )
+        if name in mcp_tools.FILE_TOOL_NAMES and may_read:
+            try:
+                return _mcp_result(msg_id, await asyncio.to_thread(mcp_tools.call_file_tool, name, args, agent, request.headers.get("x-merlin-public-host", "")))
+            except mcp_tools.ToolError as exc:
+                return _mcp_tool_text(msg_id, str(exc), True)
+        if name == "attach_files" and agent == "CHATGPT" and may_submit:
+            return await _mcp_attach(msg_id, args, agent)
         if name == "submit_to_merlin" and may_submit:
             return await _mcp_submit(msg_id, args, agent)
         return _mcp_error(msg_id, -32602, "Unknown tool or invalid arguments")

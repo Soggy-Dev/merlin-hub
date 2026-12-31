@@ -321,7 +321,7 @@ class UploadRow(Base):
     token_hash = Column(String(64), nullable=False, unique=True)  # the link itself is never stored
     submission_id = Column(String(32), nullable=False, index=True)
     agent = Column(String(32), nullable=False)
-    name = Column(String(128), nullable=False)
+    name = Column(String(255), nullable=False)  # as it was sent; on the disk it has a plainer one
     size_bytes = Column(BigInteger, nullable=False)  # size and hash as announced
     sha256 = Column(String(64), nullable=False)
     received = Column(BigInteger, nullable=False, default=0)  # up to the last good chunk
@@ -370,6 +370,7 @@ def init_db():
         ):
             conn.execute(text(f"ALTER TABLE submissions ADD COLUMN IF NOT EXISTS {column} {kind}"))
         conn.execute(text("ALTER TABLE submissions ADD COLUMN IF NOT EXISTS artifacts_json TEXT DEFAULT '[]'"))
+        conn.execute(text("ALTER TABLE uploads ALTER COLUMN name TYPE VARCHAR(255)"))
         for column, kind in (
             ("revision", "VARCHAR(64)"),
             ("run_id", "VARCHAR(64)"),

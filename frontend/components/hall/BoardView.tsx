@@ -10,7 +10,7 @@ import { BOARDS, boardFor, onGreat, slateOn, waits, type BoardId } from "./slate
 import { AskLine, BriefPage, useBriefing } from "./Briefing";
 import Chart from "./Chart";
 import { ASK_EXPORT, setExport, setExportTopic } from "../guard";
-import { ago, ASKED, canAsk, canAudit, isHeavy, RATINGS, sizeOf, stepsOf, toneOf, type Asked, type Entry, type Rating, type Series, type WorkedOut } from "./entry";
+import { ago, ASKED, canAsk, canAudit, isHeavy, RATINGS, sizeOf, stepsOf, toneOf, type Asked, type Entry, type Rating, type Series, type StoredFile, type WorkedOut } from "./entry";
 import { chartOf, pretty } from "./figure";
 import { Badge } from "./OrbView";
 import { sketchFigure, sketchSeries } from "./sketch";
@@ -145,6 +145,14 @@ function Opinions({ entry, onDone }: { entry: Entry; onDone: () => void }) {
   );
 }
 
+/** Every file of the entry, each with its download. Many of them, as a ZIP brings, fold away. */
+function Files({ entry }: { entry: Entry }) {
+  const all = entry.stored ?? [], unseen = new Set(entry.large_files?.map((f) => f.name));
+  if (!all.length) return null;
+  const rows = (some: StoredFile[]) => <ul className={css.large}>{some.map((f) => <li key={f.id}><span>{f.name}<small>{sizeOf(f.size_bytes)}{unseen.has(f.name) && ", not audited"}{!f.here && ", not on this computer"}</small></span>{f.here && <a className={css.main} href={`${API_URL}/api/files/${f.id}/file`} aria-label={`Download ${f.name}, ${sizeOf(f.size_bytes)}`}>Download</a>}</li>)}</ul>;
+  return <section className={css.whole}><h3>Files</h3>{rows(all.slice(0, 6))}{all.length > 6 && <Fold name={`${all.length - 6} more`}>{rows(all.slice(6))}</Fold>}</section>;
+}
+
 /** One entry in the order it is needed: what it is, what the owner must do, its numbers. The words it came with are folded away underneath. */
 function EntryPage({ entry, who, topic, still, onAudit, onDone, auditing, trouble, reply }: { entry: Entry; who: string; topic: string; onDone: () => void; still: boolean; onAudit: ((wish?: AuditWish) => void) | null; auditing: boolean; trouble: string; reply: React.ReactNode }) {
   const v = toneOf(entry), steps = stepsOf(entry), figure = useMemo(() => chartOf(entry), [entry]), nums = entry.metrics.filter((m) => m.label), big = nums.length <= 6 ? nums : [], sure = entry.details?.confidence, open = entry.unconfirmed ?? [], ask = entry.audit_ask_usd ?? 0, neon = entry.audit_route === "drone", cfd = entry.details?.cfd, wrong = entry.discrepancies.length, mine = waits(entry);
@@ -173,7 +181,7 @@ function EntryPage({ entry, who, topic, still, onAudit, onDone, auditing, troubl
       <Opinions entry={entry} onDone={onDone} />
       {big.length > 0 && <section><h3>Figures</h3><dl className={css.figures}>{big.map((m, i) => <div key={i}><dd>{typeof m.value === "number" ? amount(m.value, m.unit) : `${m.value} ${m.unit ?? ""}`}</dd><dt>{m.label}</dt></div>)}</dl></section>}
       {figure && <section className={css.whole}><h3>{figure.title || "Chart"}</h3><Chart className={css.chart} still={still} label={figure.describe} draw={(pen, box, ink, size) => sketchFigure(pen, figure.panels, box, ink, size)} /></section>}
-      {!!entry.large_files?.length && <section className={css.whole}><h3>Large files</h3><ul className={css.large}>{entry.large_files.map((f) => <li key={f.id}><span>{f.name}<small>{sizeOf(f.size_bytes)}, not audited</small></span><a className={css.main} href={`${API_URL}/api/uploads/${f.id}/file`} aria-label={`Download ${f.name}, ${sizeOf(f.size_bytes)}`}>Download</a></li>)}</ul></section>}
+      <Files entry={entry} />
       <Simulation entry={entry} /><Trends entry={entry} still={still} /><Calculations entry={entry} />
       {!big.length && nums.length > 0 && <section><h3>Figures</h3><dl className={css.rows}>{nums.map((m, i) => <div key={i}><dt>{m.label}</dt><dd>{typeof m.value === "number" ? amount(m.value, m.unit) : `${m.value} ${m.unit ?? ""}`}</dd></div>)}</dl></section>}
       {wrong > 0 && <Fold name={`What the audit remarked (${wrong})`}><ul className={css.wrong}>{entry.discrepancies.map((d, i) => { const q = entry.doubts?.[i]; return <li key={i} data-tone={q?.intentional ? "amber" : "red"}><Badge tone={q?.intentional ? "amber" : "red"} /><div><p>{sentence(d)}</p>{q?.assumption && <p className={css.note}>This assumes: {sentence(q.assumption)}</p>}{q?.intentional && <p className={css.note}>It could be meant this way. Check this.</p>}</div></li>; })}</ul></Fold>}
@@ -182,7 +190,7 @@ function EntryPage({ entry, who, topic, still, onAudit, onDone, auditing, troubl
       {(sure || entry.details?.assumptions?.length) && <Fold name={`How sure ${who} is`}>{sure && <p>{who} gives it {sure} confidence.</p>}{entry.details?.assumptions?.length ? <><p>It assumes:</p><ul>{entry.details.assumptions.map((a, i) => <li key={i}>{sentence(a)}</li>)}</ul></> : null}</Fold>}
       <Fold name={`Everything ${who} wrote`} open={entry.source_agent === "GROK"}>{(entry.summary || "No text came with it.").split(/\n+/).map((p, i) => <p key={i}><Linked text={p} /></p>)}</Fold>
       {entry.trends.length > 0 && <Fold name="Compared with earlier entries"><ul>{entry.trends.map((t, i) => <li key={i}>{sentence(t)}</li>)}</ul></Fold>}
-      {entry.files.length > 0 && <Fold name={`Files (${entry.files.length})`}><ul className={css.files}>{entry.files.map((f) => <li key={f}>{f}</li>)}</ul></Fold>}
+      {entry.files.length > 0 && !entry.stored?.length && <Fold name={`Files (${entry.files.length})`}><ul className={css.files}>{entry.files.map((f) => <li key={f}>{f}</li>)}</ul></Fold>}
     </>
   );
 }

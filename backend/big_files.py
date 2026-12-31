@@ -27,7 +27,11 @@ MAX_BYTES = int(float(os.getenv("MERLIN_UPLOAD_MAX_GB") or 1) * GB)
 SILENCE = timedelta(minutes=float(os.getenv("MERLIN_UPLOAD_LINK_MINUTES") or 30))
 MAX_OPEN = 10  # links of one agent at the same time
 REMEMBER = timedelta(days=7)  # how long a closed link can still say why it is closed
-EXTS = (".step", ".stp", ".stl", ".xlsx", ".csv", ".zip", ".png", ".jpg", ".pdf", ".md", ".txt", ".json", ".py")
+# What the agents are told. Any other type is kept too, as a plain file: nothing here is ever opened or run.
+EXTS = (
+    ".step", ".stp", ".stl", ".iges", ".igs", ".dxf", ".f3d", ".sldprt", ".sldasm", ".3mf", ".obj", ".fbx", ".glb", ".gltf", ".blend", ".zip", ".7z", ".pdf", ".docx", ".pptx",
+    ".xlsx", ".csv", ".png", ".jpg", ".webp", ".svg", ".mp4", ".md", ".txt", ".json", ".py",
+)
 PARTS = os.path.join(UPLOAD_ROOT, ".incoming")
 
 _TOKEN = re.compile(r"^[A-Za-z0-9_-]{43}$")
@@ -45,12 +49,18 @@ class Refused(Exception):
 
 
 def clean_name(name: str) -> str:
-    """The last part of the name, in plain characters: it can only ever be a file inside the entry's own folder."""
-    last = str(name).replace("\\", "/").rsplit("/", 1)[-1]
-    stem, ext = os.path.splitext(re.sub(r"[^A-Za-z0-9._-]+", "_", last).lstrip("."))
-    if not stem or ext.lower() not in EXTS:
-        raise Refused(422, f"This type of file is not accepted. Allowed: {', '.join(EXTS)}")
-    return stem[:100] + ext
+    """The name as it was sent, without folders and without what Windows allows in no file name. It is only shown and given back; see disk_name."""
+    last = re.sub(r'[\x00-\x1f\x7f<>:"|?*]+', "_", str(name).replace("\\", "/").rsplit("/", 1)[-1]).rstrip(". ").lstrip()
+    if not last.strip("._ "):
+        raise Refused(422, "The file needs a name, e.g. 'wing_v4.step'.")
+    stem, ext = os.path.splitext(last)
+    return stem[: 200 - len(ext[:30])] + ext[:30]
+
+
+def disk_name(name: str) -> str:
+    """The same in plain characters, for the hub's own disk: it can only ever be a file inside the entry's own folder."""
+    stem, ext = os.path.splitext(re.sub(r"[^A-Za-z0-9._-]+", "_", name).lstrip("."))
+    return (stem[:100] or "file") + ext[:30]
 
 
 def _now() -> datetime:
@@ -206,7 +216,7 @@ def _finish(up: Dict[str, Any]) -> Dict[str, Any]:
             raise Refused(422, why, status="failed")
         folder = os.path.join(UPLOAD_ROOT, row.submission_id, LARGE)
         os.makedirs(folder, exist_ok=True)
-        dest = os.path.join(folder, f"{uuid.uuid4().hex[:6]}_{row.name}")
+        dest = os.path.join(folder, f"{uuid.uuid4().hex[:6]}_{disk_name(row.name)}")
         os.replace(part, dest)
         row.status, row.received, row.last_at, row.uri = "done", size, _now(), uri_for(dest)
         session.commit()
@@ -278,6 +288,82 @@ async def _receive(up: Dict[str, Any], offset: int, stream: AsyncIterator[bytes]
 
 def _public(up: Dict[str, Any]) -> Dict[str, Any]:
     return {k: v for k, v in up.items() if k not in ("id", "sha256")}
+
+
+async def take(sub_id: str, agent: str, name: str, stream: AsyncIterator[bytes], expected: int = 0) -> Dict[str, Any]:
+    """Attaches one file that arrives in a single piece: what the owner drops on the hall, or what ChatGPT hands over. Straight to disk, and what is
+    on the disk is read again and compared with what came in."""
+    name, row_id = clean_name(name), uuid.uuid4().hex
+    if expected > MAX_BYTES:
+        raise Refused(413, f"The file is too big: {room.say(expected)}. The limit is {room.say(MAX_BYTES)}.")
+    await asyncio.to_thread(_check_room, expected)
+    await asyncio.to_thread(_begin, row_id, sub_id, agent, name, expected)
+    part, sha, got, held, saved, whole = _part(row_id), hashlib.sha256(), 0, bytearray(), 0, False
+    f = await asyncio.to_thread(open, part, "wb")
+    try:
+        async for piece in stream:
+            got += len(piece)
+            if got > MAX_BYTES:
+                raise Refused(413, f"The file is too big. The limit is {room.say(MAX_BYTES)}.")
+            sha.update(piece)
+            held += piece
+            if len(held) >= MB:
+                full, held = held, bytearray()
+                await asyncio.to_thread(f.write, full)
+            if got - saved >= CHUNK_BYTES:
+                saved = got
+                await asyncio.to_thread(_check_room, CHUNK_BYTES)
+                await asyncio.to_thread(_change, row_id, last_at=_now())
+        if not got:
+            raise Refused(422, "The file is empty.")
+        if expected and got != expected:
+            raise Refused(422, f"Only {got} of {expected} bytes arrived. Nothing was kept: send it again.")
+        await asyncio.to_thread(f.write, held)
+        await asyncio.to_thread(_keep, f)
+        whole = True
+    finally:
+        f.close()
+        if not whole:
+            await asyncio.to_thread(_forget, row_id)
+    twin = await asyncio.to_thread(_twin, sub_id, sha.hexdigest())
+    if twin:
+        await asyncio.to_thread(_forget, row_id)
+        return twin
+    await asyncio.to_thread(_change, row_id, size_bytes=got, sha256=sha.hexdigest(), received=got)
+    return await asyncio.to_thread(_finish, {"id": row_id})
+
+
+def _begin(row_id: str, sub_id: str, agent: str, name: str, expected: int) -> None:
+    os.makedirs(PARTS, exist_ok=True)
+    session = db.SessionLocal()
+    try:
+        if not session.query(SubmissionRow.id).filter(SubmissionRow.id == sub_id, SubmissionRow.deleted_at.is_(None)).first():
+            raise Refused(404, f"No entry with ID {sub_id[:32]}.")
+        # Nobody knows this token, so nobody can send on it: the row only keeps the clean-up away while the file arrives.
+        session.add(UploadRow(id=row_id, token_hash=_hash(secrets.token_urlsafe(32)), submission_id=sub_id, agent=agent, name=name, size_bytes=expected, sha256="", received=0, status="open", created_at=_now(), last_at=_now()))
+        session.commit()
+    finally:
+        session.close()
+
+
+def _forget(row_id: str) -> None:
+    _drop(_part(row_id))
+    session = db.SessionLocal()
+    try:
+        session.query(UploadRow).filter(UploadRow.id == row_id, UploadRow.status != "done").delete()
+        session.commit()
+    finally:
+        session.close()
+
+
+def _twin(sub_id: str, sha: str) -> Optional[Dict[str, Any]]:
+    """The same file, if this entry has it already."""
+    session = db.SessionLocal()
+    try:
+        row = session.query(UploadRow).filter(UploadRow.submission_id == sub_id, UploadRow.sha256 == sha, UploadRow.status == "done").first()
+        return {**_view(row), "sha256": sha, "agent": row.agent} if row else None
+    finally:
+        session.close()
 
 
 def status(token: str) -> Dict[str, Any]:

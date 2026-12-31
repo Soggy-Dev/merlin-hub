@@ -10,6 +10,7 @@ import GodsEye from "@/components/hall/GodsEye";
 import BoardView, { aloud, type Open } from "@/components/hall/BoardView";
 import Allowance from "@/components/hall/Allowance";
 import AskGrok, { useGrok } from "@/components/hall/AskGrok";
+import Drop from "@/components/hall/Drop";
 import Mic, { type Deed } from "@/components/hall/Mic";
 import { SCREEN } from "@/components/hall/screen";
 import Undo, { type Note } from "@/components/Undo";
@@ -185,7 +186,7 @@ export default function HallPage() {
   // What Merlin was told to do: open, read or close, and nothing else. What lies behind the vault's door has to wait until it is shut.
   const [next, setNext] = useState<Deed | null>(null), inVault = beyondDoor || flat;
   useEffect(() => { Object.assign(SCREEN, { entry: open?.entry ?? "", board: open?.board ?? "", vault: inVault, list: bell || !!open?.brief }); }, [open, inVault, bell]);
-  const grok = useGrok(useCallback((text: string) => setNote({ key: ++noted.current, text }), []), changed);
+  const say = useCallback((text: string) => setNote({ key: ++noted.current, text }), []), sayOver = useCallback((text: string) => setNote({ key: ++noted.current, text, over: true }), []), grok = useGrok(say, changed), opened = open?.entry ? all?.find((e) => e.id === open.entry) : undefined;
   const onDo = useSteady((d: Deed) => {
     if (d.research) return void grok.ask(d.research);
     if (d.close) return open ? shut() : bell ? unbell() : inVault ? lock() : back();
@@ -316,7 +317,8 @@ export default function HallPage() {
       {flat && <Board name="The vault" onLeave={lock}><Vault onLeave={lock} /></Board>}
       {bell && <Board name="Merlin" onLeave={unbell}><Bell onLeave={unbell} /></Board>}
       {ready && <Mic away={gate !== "shut" || burning || vault === "opening" || vault === "leaving"} onDo={onDo} onEntry={(id) => onDo({ entry: id })} />}
-      {!open && <Undo small note={note} onGone={() => setNote(null)} />}
+      {ready && <Drop entry={opened ? { id: opened.id, name: opened.short_title || opened.title } : null} away={inVault} onSay={sayOver} onDone={changed} />}
+      {(!open || note?.over) && <Undo small note={note} onGone={() => setNote(null)} />}
     </main>
   );
 }

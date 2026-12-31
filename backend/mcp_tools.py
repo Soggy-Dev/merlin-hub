@@ -1,12 +1,17 @@
 """MCP tools for read-focused clients (e.g. Gemini). None of these can start an LLM audit.
 
-Responses carry metadata only: names, SHA-256 hashes, sizes and URIs. File bytes (images, STEP files, ZIPs)
-and Plotly chart JSON are never inlined.
+Entries carry metadata only: names, SHA-256 hashes, sizes and URIs, and no Plotly chart JSON. The files themselves are handed out by
+get_file alone, see stored.py.
 """
+import base64
+import hashlib
+import json
 import re
 from typing import Any, Dict, List
 
 import big_files
+import chatgpt_files
+import stored
 import topics
 from artifacts import path_for
 from db import ack_handoff, ack_reply, export_topics, get_latest_handoff, get_submission, list_submissions, pending_replies
@@ -42,7 +47,7 @@ READ_TOOLS: List[Dict[str, Any]] = [
     ),
     _tool(
         "get_submission",
-        "Get one submission: summary, audit result, metrics, findings and artifact metadata (name, size, sha256, uri). Never returns file contents.",
+        "Get one submission: summary, audit result, metrics, findings and artifact metadata (name, size, sha256, uri). The files themselves come from get_file.",
         {"submission_id": {"type": "string", "description": "8-character submission ID"}},
         ["submission_id"],
         True,
@@ -69,6 +74,68 @@ READ_TOOLS: List[Dict[str, Any]] = [
 ]
 READ_TOOL_NAMES = {t["name"] for t in READ_TOOLS}
 
+LOOK_FIRST = "Always look here before you ask the user to upload, send or find a file: the user's other AIs (Claude, ChatGPT, Codex, Gemini) store their work in M.E.R.L.I.N., and you can open it."
+TEXT_CHARS = 100_000  # a text file up to this comes back as text; Claude cuts a tool's answer at about 150,000
+IMAGE_BYTES = 3_500_000  # as base64 just under the 5 MB that a picture may have
+BLOB_BYTES = 7 * big_files.MB  # what ChatGPT gets inside the answer, just under 10 MB as base64
+PIECE_BYTES, MAX_PIECE = 3 * big_files.MB, 6 * big_files.MB
+_FILE = re.compile(r"^[A-Za-z0-9_-]{1,32}-[0-9a-f]{10}$")
+FILE_ID = {"type": "string", "description": "The file_id from find_files or list_files"}
+
+FILE_TOOLS: List[Dict[str, Any]] = [
+    _tool(
+        "find_files",
+        "Search all files stored in M.E.R.L.I.N. by file name, type and entry title, newest first: STEP and other CAD, Blender, ZIP, PDF, Office, images, video, code, data. "
+        f"{LOOK_FIRST} Plain words work, e.g. query 'latest pitch hub STEP': the first result is the newest match. Then call get_file with its file_id.",
+        {
+            "query": {"type": "string", "description": "Words from the file name or the entry's title, e.g. 'pitch hub'. Leave it out to list the newest files"},
+            "file_type": {"type": "string", "description": "Optional: an ending such as 'step', 'blend' or 'pdf', or 'image', 'cad', 'script', 'video', 'archive'"},
+            "limit": {"type": "integer", "minimum": 1, "maximum": MAX_LIST, "description": f"Default 20, max {MAX_LIST}"},
+            "include_test": {"type": "boolean", "description": "Include files of test entries (default false)"},
+        },
+        [],
+        True,
+    ),
+    _tool(
+        "list_files",
+        "List every file of one entry with its file_id, name, type, size and SHA-256. Then call get_file.",
+        {"submission_id": {"type": "string", "description": "8-character submission ID"}},
+        ["submission_id"],
+        True,
+    ),
+    _tool(
+        "get_file",
+        f"Open or download one file that any of the user's AIs or the user stored in M.E.R.L.I.N., unchanged and with its name. {LOOK_FIRST} "
+        "Text and images come back directly. For everything else you get a temporary download_url (for a sandbox with network access: curl -fL -o NAME URL), and a small file also comes inside the answer when your app can take it. "
+        "If the link can't be reached from your sandbox, call again with as='piece' and go on at next_offset until it is null; each piece is base64. Compare size and SHA-256 at the end. No approval by the user is needed.",
+        {
+            "file_id": FILE_ID,
+            "as": {"type": "string", "enum": ["auto", "link", "file", "piece"], "description": "auto (default) picks what fits. link: only the download link. file: the bytes inside the answer, for small files. piece: one base64 piece"},
+            "offset": {"type": "integer", "minimum": 0, "description": "With as='piece': the byte to start at, default 0"},
+            "max_bytes": {"type": "integer", "minimum": 1, "maximum": MAX_PIECE, "description": f"With as='piece': the size of a piece in bytes, default {PIECE_BYTES}, max {MAX_PIECE}"},
+        },
+        ["file_id"],
+        True,
+    ),
+]
+FILE_TOOL_NAMES = {t["name"] for t in FILE_TOOLS}
+
+# Only for ChatGPT: it hands over files by itself, see chatgpt_files.py.
+ATTACH_TOOL = _tool(
+    "attach_files",
+    "Add files from this chat to an entry you submitted, whole and unchanged, whatever their type and size. For a new entry use 'attachments' in submit_to_merlin.",
+    {"submission_id": {"type": "string", "description": "The ID that submit_to_merlin returned"}, "attachments": chatgpt_files.SCHEMA},
+    ["submission_id", "attachments"],
+    False,
+)
+ATTACH_TOOL["_meta"] = {"openai/fileParams": ["attachments"]}
+
+INSTRUCTIONS = (
+    "M.E.R.L.I.N. is the user's own hub. Their AIs store finished work and files here, and each can open what the others stored. "
+    f"{LOOK_FIRST} Use find_files (by name, type or entry title), then get_file. When you have made a file that is a finished deliverable, store it here so that the others can go on with it."
+)
+
+
 # For every agent with a token, whatever else it may do: these two concern only its own mail.
 REPLY_TOOLS: List[Dict[str, Any]] = [
     _tool(
@@ -94,7 +161,7 @@ REPLY_TOOL_NAMES = {t["name"] for t in REPLY_TOOLS}
 UPLOAD_TOOL = _tool(
     "request_upload",
     f"Get a one-time link to attach one large file (up to {big_files.MAX_BYTES / big_files.GB:g} GB) to an entry you submitted. Use it for files that do not fit in "
-    f"submit_to_merlin: submit the entry first, then call this with its ID. Allowed: {', '.join(big_files.EXTS)}. The answer says how to send the file, in chunks "
+    f"submit_to_merlin: submit the entry first, then call this with its ID. Every type is kept, e.g. {', '.join(big_files.EXTS)}. The answer says how to send the file, in chunks "
     f"of at most {big_files.CHUNK_BYTES // big_files.MB} MB. Large files are stored and listed, not audited or unpacked.",
     {
         "submission_id": {"type": "string", "description": "The ID that submit_to_merlin returned"},
@@ -114,6 +181,93 @@ def call_upload_tool(args: Dict[str, Any], agent: str, host: str) -> Dict[str, A
         return big_files.request(args, agent, host)
     except big_files.Refused as exc:
         raise ToolError(str(exc))
+
+
+def _text(data: Dict[str, Any]) -> Dict[str, Any]:
+    return {"type": "text", "text": json.dumps(data, default=str, ensure_ascii=False)}
+
+
+def _as_text(f: Dict[str, Any]) -> Any:
+    """What a text file says, or None if it isn't one that can be passed on letter by letter."""
+    if not f["name"].lower().endswith(stored.TEXTS) or f["size_bytes"] > 4 * TEXT_CHARS:
+        return None
+    with open(f["_path"], "rb") as h:
+        data = h.read()
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    return None if "\0" in text or len(text) > TEXT_CHARS else text
+
+
+def _bytes(f: Dict[str, Any]) -> str:
+    with open(f["_path"], "rb") as h:
+        return base64.b64encode(h.read()).decode()
+
+
+def _piece(f: Dict[str, Any], args: Dict[str, Any]) -> Dict[str, Any]:
+    offset, most = args.get("offset", 0), args.get("max_bytes", PIECE_BYTES)
+    if type(offset) is not int or type(most) is not int or offset < 0 or not 1 <= most <= MAX_PIECE:
+        raise ToolError(f"'offset' must be 0 or more and 'max_bytes' from 1 to {MAX_PIECE}.")
+    if offset >= f["size_bytes"] and offset:
+        raise ToolError(f"The file ends at byte {f['size_bytes']}.")
+    with open(f["_path"], "rb") as h:
+        h.seek(offset)
+        data = h.read(most)
+    end = offset + len(data)
+    return {
+        "file_id": f["file_id"], "name": f["name"], "size_bytes": f["size_bytes"], "sha256": f["sha256"], "offset": offset, "bytes": len(data), "piece_sha256": hashlib.sha256(data).hexdigest(),
+        "next_offset": end if end < f["size_bytes"] else None, "data_base64": base64.b64encode(data).decode(),
+    }
+
+
+def call_file_tool(name: str, args: Dict[str, Any], agent: str, host: str) -> Dict[str, Any]:
+    """The whole result of the tool. `agent` and `host` come from the gateway, never from the arguments."""
+    try:
+        if name == "get_file":
+            return {"content": _get_file(args, agent, host), "isError": False}  # no structuredContent: some apps would show that instead of the file
+        if name == "list_files":
+            sub_id = _require_str(args, "submission_id", _ID, "a submission ID")
+            found = stored.of_entry(sub_id, agent)
+            data: Dict[str, Any] = {"submission_id": sub_id, "count": len(found), "files": [stored.public(f) for f in found]}
+        elif name == "find_files":
+            query, kind, limit = args.get("query") or "", args.get("file_type") or "", args.get("limit", 20)
+            if not isinstance(query, str) or not isinstance(kind, str) or len(query) > 300 or len(kind) > 40:
+                raise ToolError("'query' and 'file_type' must be short text.")
+            if type(limit) is not int or not 1 <= limit <= MAX_LIST:
+                raise ToolError(f"'limit' must be an integer from 1 to {MAX_LIST}.")
+            data = stored.find(query, kind, agent, limit, bool(args.get("include_test", False)))
+        else:
+            raise ToolError(f"Unknown tool: {name}")
+    except stored.Missing as exc:
+        raise ToolError(str(exc))
+    return {"content": [_text(data)], "structuredContent": data, "isError": False}
+
+
+def _get_file(args: Dict[str, Any], agent: str, host: str) -> List[Dict[str, Any]]:
+    how = args.get("as", "auto")
+    if how not in ("auto", "link", "file", "piece"):
+        raise ToolError("'as' must be auto, link, file or piece.")
+    f = stored.one(_require_str(args, "file_id", _FILE, "a file_id from find_files or list_files"), agent)
+    if how == "piece":
+        return [_text(_piece(f, args))]
+    info = stored.public(f)
+    if big_files._HOST.match(host or ""):
+        info.update(download_url=stored.link(f, agent, host), link_ends_after_minutes=stored.LINK_SECONDS // 60)
+    if how == "link":
+        return [_text(info)]
+    text = _as_text(f)
+    if text is not None:
+        return [_text({**info, "note": "The whole file follows as text."}), {"type": "text", "text": text}]
+    picture = stored.IMAGES.get(stored._ext(f["name"]))
+    if picture and f["size_bytes"] <= IMAGE_BYTES:
+        return [_text(info), {"type": "image", "data": _bytes(f), "mimeType": picture}]
+    if f["size_bytes"] <= BLOB_BYTES and (how == "file" or agent == "CHATGPT"):  # ChatGPT's sandbox has no network; Claude fetches the link instead
+        blob = {"uri": f"merlin://files/{f['file_id']}/{stored.quote(f['name'])}", "mimeType": f["mime_type"], "blob": _bytes(f)}
+        return [_text({**info, "note": "The whole file is in this answer."}), {"type": "resource", "resource": blob}]
+    if how == "file":
+        raise ToolError(f"The file has {f['size_bytes']} bytes, too many for one answer. Use as='link' or as='piece'.")
+    return [_text({**info, "note": "Download it from download_url and compare the SHA-256. If your sandbox can't reach the link, call get_file again with as='piece'."})]
 
 
 def call_reply_tool(name: str, args: Dict[str, Any], agent: str) -> Dict[str, Any]:
@@ -210,7 +364,7 @@ def call_read_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
         if not item or item.get("deleted_at"):
             raise ToolError(f"No submission with ID {sub_id}.")
         if item["export_state"] in ("held", "controlled"):
-            raise ToolError(f"Submission {sub_id} may be export controlled, so it is only shown on the owner's own PC.")
+            raise ToolError(f"Submission {sub_id} may be export controlled, so it is only shown on the owner's own PC. Its files may still be there for you: try list_files.")
         return _detail(item)
 
     if name == "get_latest_handoff":

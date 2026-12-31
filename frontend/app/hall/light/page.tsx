@@ -10,6 +10,7 @@ import Undo, { type Note } from "@/components/Undo";
 import { useGrok } from "@/components/hall/AskGrok";
 import BoardView, { aloud, type Open } from "@/components/hall/BoardView";
 import { useConnectorDown } from "@/components/hall/connector";
+import Drop from "@/components/hall/Drop";
 import type { Entry } from "@/components/hall/entry";
 import { markOpened } from "@/components/hall/fresh";
 import Mic, { type Deed } from "@/components/hall/Mic";
@@ -48,7 +49,7 @@ export default function LightPage() {
   useEffect(() => { if (!ripple) return; setFresh(ripple.id); const t = setTimeout(() => setFresh(""), 2600); return () => clearTimeout(t); }, [ripple]); // a new entry shows itself for a moment
   const onEntry = useSteady((id: string) => { const e = byId.get(id); if (e) show({ board: boardFor(e), entry: id }); });
   const changed = useCallback(() => { void reload(); }, [reload]), [note, setNote] = useState<Note | null>(null), noted = useRef(0), tell = useCallback((said: string, undo?: () => void) => setNote({ key: ++noted.current, text: said, undo }), []);
-  const grok = useGrok(tell, changed);
+  const grok = useGrok(tell, changed), tellOver = useCallback((text: string) => setNote({ key: ++noted.current, text, over: true }), []), opened = open?.entry ? byId.get(open.entry) : undefined;
 
   useEffect(() => { document.title = "M.E.R.L.I.N, light mode"; setAuto(location.search.includes("auto")); const q = matchMedia("(prefers-reduced-motion: reduce)"), f = () => setStill(q.matches); f(); q.addEventListener("change", f); return () => q.removeEventListener("change", f); }, []);
   const asked = useRef(false);
@@ -115,7 +116,8 @@ export default function LightPage() {
       {vault && <Board name="The vault" onLeave={() => setVault(false)}><Vault onLeave={() => setVault(false)} /></Board>}
       {bell && <Board name="Merlin" onLeave={() => setBell(false)}><Bell onLeave={() => setBell(false)} /></Board>}
       <Mic away={false} onDo={onDo} onEntry={(id) => onDo({ entry: id })} typed={typed} />
-      {!open && <Undo small note={note} onGone={() => setNote(null)} />}
+      <Drop entry={opened ? { id: opened.id, name: opened.short_title || opened.title } : null} away={vault} onSay={tellOver} onDone={changed} />
+      {(!open || note?.over) && <Undo small note={note} onGone={() => setNote(null)} />}
     </main>
   );
 }
@@ -135,7 +137,7 @@ function useFeed(onNews: React.Dispatch<React.SetStateAction<number>>) {
           if (e.stage === "INGESTED") say(`New: ${name}`);
           if (e.stage === "SORTED") { say(`Filed “${name}” under ${e.payload?.topic}`); if (e.submission_id) setTimeout(() => setRipple({ id: e.submission_id!, key: ++key }), 900); }
           if (e.stage === "AUDITING") work(true); else if (e.stage.startsWith("AUDIT_")) work(false);
-          if (e.stage === "INGESTED" || e.stage === "SORTED" || e.stage.startsWith("AUDIT_")) onNews((n) => n + 1);
+          if (e.stage === "INGESTED" || e.stage === "SORTED" || e.stage === "FILE_ATTACHED" || e.stage.startsWith("AUDIT_")) onNews((n) => n + 1);
         } catch { /* not one of ours */ }
       };
       ws.onclose = () => { if (gone) return; setOnline(false); retry = setTimeout(connect, nextTry(failed++)); };

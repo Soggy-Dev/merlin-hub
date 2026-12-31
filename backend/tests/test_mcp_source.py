@@ -57,7 +57,7 @@ class SourceTests(unittest.TestCase):
         self.assertEqual(self.added, ["FULLY"])
 
     def test_tools_match_the_access_level(self):
-        read = {t["name"] for t in main.mcp_tools.READ_TOOLS}
+        read = {t["name"] for t in [*main.mcp_tools.READ_TOOLS, *main.mcp_tools.FILE_TOOLS]}
         mail = {t["name"] for t in main.mcp_tools.REPLY_TOOLS}
         sends = {"submit_to_merlin", "request_upload"}
         for agent, expected in (("FULLY", read | mail | sends), ("READER", read | mail), ("SENDER", mail | sends), ("LOCAL", set()), ("SOMEONE", set()), (None, set())):

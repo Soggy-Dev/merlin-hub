@@ -92,7 +92,7 @@ MIT Licensed. See [CONTRIBUTING.md](CONTRIBUTING.md) to help expand parsers, con
 | Your own finances (words such as "net worth", and the names in `MERLIN_PRIVATE_WORDS`) | none | never audited |
 | Export controlled, or waiting for your answer about it | none | never leaves this PC |
 
-- **Export controlled** is a switch on every entry, and one for a whole topic, in the hall and on the dashboard. Both are off at first. While one is on, no cloud model sees the entry, and Claude, ChatGPT and other agents can't read it. A new entry that mentions ITAR, EAR, export control or a military use is held, and Merlin asks you. Older entries are looked at when you audit them.
+- **Export controlled** is a switch on every entry, and one for a whole topic, in the hall and on the dashboard. Both are off at first. While one is on, no cloud model sees the entry, and Claude, ChatGPT and other agents can't read it. A new entry that mentions ITAR, EAR, export control or a military use is held, and Merlin asks you. Until you answer, your own Claude and ChatGPT can still open its files (see **Files between your AIs**), but not its text, and Gemini gets neither. The switch itself closes the files too. Older entries are looked at when you audit them.
 
 - A figure with a unit doesn't make an entry engineering: "the parcel weighs 2 kg" in a shop entry is fine. With a unit in it, though, only the shop, school and everyday life are clear enough for the free key; "the app shows 40 km at 2 kg" stays on the paid one.
 - Neither key stands in for the other. When the models of a key are out, busy or fail, the entry becomes `AUDIT_DEFERRED`; an audit it already had stays. No paid key means drone work waits.
@@ -273,9 +273,29 @@ It is exposed only through the `mcp-gateway` + `tunnel` containers, which forwar
 - To replace tokens: `python tools/agents.py rotate --all` (or name the agents), then recreate the gateway. The old ones stop working at once.
 - `docker compose logs backend` shows which agent called which tool, as `[mcp] GROK tools/call 'submit_to_merlin'`.
 
-None of the tools can start an LLM audit. Responses contain hashes, sizes and URIs only; no file bytes and no chart JSON.
+None of the tools can start an LLM audit. Only `get_file` hands out a file; the other answers contain hashes, sizes and URIs.
 The tunnel is a named Cloudflare tunnel: `docker compose --profile tunnel up -d` (token in `CLOUDFLARE_TUNNEL_TOKEN`; its public hostname must point at `http://mcp-gateway:8080`).
 For a throwaway ngrok URL instead: `ngrok http 8080` (needs the gateway port published), then use `https://<ngrok-host>/mcp/<token>`.
+
+### Files between your AIs
+
+Any file one of them sends can be opened by the others. The sign-in of the connector is all it takes: no approval, no export question, no Windows Hello.
+
+| Tool | Does |
+|---|---|
+| `find_files` | searches file names, types, entry titles and senders, newest first: "the latest pitch hub STEP" is enough |
+| `list_files` | all files of one entry |
+| `get_file` | one file, with its name, size and SHA-256. Text and images come in the answer; anything else as a link that works for 60 minutes (`MERLIN_DOWNLOAD_LINK_MINUTES`). ChatGPT also gets files up to 7 MB inside the answer. `as: "piece"` gives any file in pieces, for a chat that can't open links |
+| `attach_files` | ChatGPT only: hands over files from the chat. `submit_to_merlin` takes them too, as `attachments` |
+
+- Claude Code and Codex have the first three as well. There `get_file` saves to `Downloads/MERLIN/<entry>`, never replaces a file, and keeps nothing whose SHA-256 is wrong.
+- **In the hall**: drag files anywhere onto it. With an entry open they are added to it, otherwise they become a new one. Every file on an entry has a Download button.
+- Every type is taken and keeps its name. Nothing is ever run or shown as a page. A file that changed on the disk since it arrived is refused.
+- A link is signed, holds for one file and stops working when the entry is deleted or switched to export controlled. Who has the link can download the file until it runs out.
+- The hub fetches ChatGPT's files only from OpenAI's own storage.
+- After an update of the tools, refresh the connector in Claude and ChatGPT: they keep the old list until then.
+
+The code is `backend/stored.py`, `backend/chatgpt_files.py` and the file tools in `backend/mcp_tools.py`.
 
 ### Large files
 
@@ -285,7 +305,7 @@ For a throwaway ngrok URL instead: `ngrok http 8080` (needs the gateway port pub
 2. If the connection drops, `GET <link>` says how much arrived; go on from there.
 3. After the last byte the size and the SHA-256 are compared with what was announced. If they match, the file is on the entry. If not, it is deleted and the answer says so.
 
-A link ends after 30 minutes without a chunk, and what had arrived is deleted. An agent can attach only to entries it submitted itself, and may have 10 links open. Allowed: .step, .stp, .stl, .xlsx, .csv, .zip, .png, .jpg, .pdf, .md, .txt, .json and .py. Nothing is unpacked or run, and the files are left out of the audit. The entry shows each with its size and a download button.
+A link ends after 30 minutes without a chunk, and what had arrived is deleted. An agent can attach only to entries it submitted itself, and may have 10 links open. Every type is allowed. Nothing is unpacked or run, and the files are left out of the audit. The entry shows each with its size and a download button.
 
 Settings in `.env`: `MERLIN_UPLOAD_MAX_GB` (1), `MERLIN_UPLOAD_KEEP_FREE_GB` (20; refused if less would stay free), `MERLIN_UPLOAD_TOTAL_GB` (25; all stored files together, the trash and hand-offs too) and `MERLIN_UPLOAD_LINK_MINUTES` (30). The last two limits hold for every file, also those sent along with an entry and what a ZIP unpacks to. The code is `backend/big_files.py` and `backend/room.py`.
 
@@ -323,5 +343,5 @@ outcome to `_status.json`. Minimum `handoff.json`:
 | `GET /api/handoffs/{id}/verify` | re-hash the files and manifest |
 | `PATCH /api/handoffs/{id}` `{"is_active": true}` | go back to an earlier hand-off, or withdraw with `false` (needs `X-Merlin-Secret`) |
 
-ChatGPT cannot send STEP files through its connector (1 MB per request). It can send raw scripts in the `files` field of
-`submit_to_merlin`; STEP files have to be downloaded and published from this PC.
+ChatGPT sends STEP files as `attachments` (see **Files between your AIs**) and raw scripts in the `files` field of `submit_to_merlin`.
+A hand-off itself is still published from this PC.

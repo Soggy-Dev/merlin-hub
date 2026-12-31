@@ -230,6 +230,8 @@ def compute_content_hash(title: str, summary: str, reported_metrics: List[Dict[s
         parts.append(json.dumps(unpacked["details"], sort_keys=True))
     if unpacked.get("artifacts"):  # same text but different files is a new iteration, not a duplicate
         parts.append(json.dumps(sorted(a["sha256"] for a in unpacked["artifacts"])))
+    if unpacked.get("coming"):  # its files follow and nobody knows them yet, so it can't be told from an earlier one
+        parts.append(unpacked["coming"])
     return hashlib.sha256("\x1f".join(parts).encode("utf-8")).hexdigest()
 
 

@@ -17,6 +17,8 @@ export interface WorkedOut {
 }
 /** A file that came in chunks (backend/big_files.py). It is kept with the entry and never audited. */
 export interface LargeFile { id: string; name: string; size_bytes: number }
+/** Any file of an entry, however it came (backend/stored.py). `here`: it is on the hub's disk, so it can be downloaded. */
+export interface StoredFile { id: string; name: string; size_bytes: number; here: boolean }
 export const sizeOf = (bytes: number) => { const [n, unit] = bytes >= 1024 ** 3 ? [bytes / 1024 ** 3, "GB"] : bytes >= 1024 ** 2 ? [bytes / 1024 ** 2, "MB"] : [Math.max(1, bytes / 1024), "KB"]; return `${n < 10 ? Math.round(n * 10) / 10 : Math.round(n)} ${unit}`; };
 export interface Entry extends Guarded {
   rating: Rating | ""; rated_by: string; short_title: string; preview: string; asks: string; why: string; details: Details; worked_out: WorkedOut; on_board: boolean; doubts: { assumption: string; intentional: boolean }[];
@@ -24,7 +26,7 @@ export interface Entry extends Guarded {
   audit_light?: boolean; audit_route?: "" | "private" | "drone" | "general"; audit_note?: string; audit_ask_usd?: number; audit_ask_neon?: boolean; audit_cost_usd?: number; unconfirmed?: string[];
   opinions?: { by: Asked; model: string; seconds: number; text: string; at: string }[];
   metrics: Metric[]; discrepancies: string[]; trends: string[]; next_steps: string[]; python_verification_output: string; plotly_chart: unknown; files: string[];
-  large_files?: LargeFile[]; reply?: Reply | null; triage_warning?: string; source_notice?: string; archived: boolean; is_test: boolean; is_baseline: boolean;
+  large_files?: LargeFile[]; stored?: StoredFile[]; reply?: Reply | null; triage_warning?: string; source_notice?: string; archived: boolean; is_test: boolean; is_baseline: boolean;
 }
 
 export type Tone = "green" | "red" | "amber" | "grey";

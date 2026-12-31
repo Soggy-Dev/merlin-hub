@@ -4,8 +4,10 @@ M.E.R.L.I.N. Local MCP Server (Zero-Dependency Python Stdlib)
 Connects Claude Desktop, Claude Code, and Codex CLI directly to M.E.R.L.I.N..
 
 Exposes `submit_to_merlin`, so finished CFD ZIPs, reports, wing-section updates, and metrics push automatically to http://localhost:8000,
-and `get_pending_replies` and `ack_reply` for what the owner answers.
+`get_pending_replies` and `ack_reply` for what the owner answers, and `find_files`, `list_files` and `get_file` for what any of the
+owner's AIs has stored: get_file saves the file on this computer, under its own name, and checks that it arrived unchanged.
 """
+import hashlib
 import json
 import mimetypes
 import os
@@ -90,17 +92,64 @@ def _reply_tool(name: str, agent: str, args: dict) -> dict:
         return json.loads(resp.read().decode("utf-8"))
 
 
+FOLDER = os.path.join(os.path.expanduser("~"), "Downloads", "MERLIN")
+
+
+def _file_tool(name: str, agent: str, args: dict) -> dict:
+    base = MERLIN_URL.split("/api/")[0]
+    data = json.dumps({"agent": agent, "arguments": {k: v for k, v in args.items() if k != "folder"}}).encode()
+    req = urllib.request.Request(f"{base}/api/file-tools/{name}", data=data, headers={"Content-Type": "application/json", "X-Merlin-Secret": _secret()}, method="POST")
+    with urllib.request.urlopen(req, timeout=120) as resp:
+        found = json.loads(resp.read().decode("utf-8"))
+    if name != "get_file":
+        return found
+    note = found.pop("download")
+    folder = os.path.abspath(os.path.expanduser(args.get("folder") or os.path.join(FOLDER, found["submission_id"])))
+    os.makedirs(folder, exist_ok=True)
+    return {**found, "saved_to": _save(f"{base}/download", note, folder, found), "unchanged": True}
+
+
+def _sha256(path: str) -> str:
+    with open(path, "rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest() if hasattr(hashlib, "file_digest") else hashlib.sha256(f.read()).hexdigest()
+
+
+def _save(url: str, note: str, folder: str, found: dict) -> str:
+    """Saves the file under its own name. A different file of that name is never replaced; the same one isn't fetched twice."""
+    stem, ext = os.path.splitext(os.path.basename(found["name"]))
+    path, n = os.path.join(folder, stem + ext), 2
+    while os.path.exists(path):
+        if os.path.isfile(path) and os.path.getsize(path) == found["size_bytes"] and _sha256(path) == found["sha256"]:
+            return path
+        path, n = os.path.join(folder, f"{stem} ({n}){ext}"), n + 1
+    part = os.path.join(folder, f".{uuid.uuid4().hex}.part")
+    try:
+        req = urllib.request.Request(url, headers={"X-Merlin-Secret": _secret(), "X-Merlin-Download": note})
+        with urllib.request.urlopen(req, timeout=300) as resp, open(part, "wb") as f:
+            while piece := resp.read(1 << 20):
+                f.write(piece)
+        if _sha256(part) != found["sha256"]:
+            raise RuntimeError("The file did not arrive unchanged, so it was not kept. Try again.")
+        os.rename(part, path)
+    finally:
+        if os.path.exists(part):
+            os.remove(part)
+    return path
+
+
 # The optional parts of an entry, written by the backend's details.py; backend/tests/test_details.py compares the two.
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "details.schema.json"), encoding="utf-8") as _f:
     DETAILS = json.load(_f)
 
+LOOK_FIRST = "Always look here before you ask the user to upload, send or find a file: the user's other AIs (Claude, ChatGPT, Codex, Gemini) store their work in M.E.R.L.I.N., and you can open it."
 TOOLS = [
     {
         "name": "submit_to_merlin",
         "description": (
             "Automatically pushes a finished engineering or business deliverable (including ZIP archives, "
             "CFD CSVs, reports, and PNG/JPG charts) to M.E.R.L.I.N. "
-            "for mathematical verification, consensus checking, trend tracking, and interactive charting."
+            "for mathematical verification, consensus checking, trend tracking, and interactive charting. "
+            "Files of any type can come along, and the user's other AIs can open every one of them."
         ),
         "inputSchema": {
             "type": "object",
@@ -138,6 +187,32 @@ TOOLS = [
             },
             "required": ["title", "summary"],
         },
+    },
+    {
+        "name": "find_files",
+        "description": f"Search all files stored in M.E.R.L.I.N. by file name, type and entry title, newest first: STEP and other CAD, Blender, ZIP, PDF, Office, images, video, code, data. {LOOK_FIRST} Plain words work, e.g. query 'latest pitch hub STEP': the first result is the newest match. Then call get_file with its file_id.",
+        "inputSchema": {"type": "object", "properties": {
+            "query": {"type": "string", "description": "Words from the file name or the entry's title. Leave it out to list the newest files"},
+            "file_type": {"type": "string", "description": "Optional: an ending such as 'step', 'blend' or 'pdf', or 'image', 'cad', 'script', 'video', 'archive'"},
+            "limit": {"type": "integer", "minimum": 1, "maximum": 50, "description": "Default 20"},
+            "include_test": {"type": "boolean", "description": "Include files of test entries (default false)"},
+        }},
+        "annotations": {"readOnlyHint": True},
+    },
+    {
+        "name": "list_files",
+        "description": "List every file of one entry with its file_id, name, type, size and SHA-256. Then call get_file.",
+        "inputSchema": {"type": "object", "properties": {"submission_id": {"type": "string", "description": "8-character submission ID"}}, "required": ["submission_id"]},
+        "annotations": {"readOnlyHint": True},
+    },
+    {
+        "name": "get_file",
+        "description": f"Get one file that any of the user's AIs or the user stored in M.E.R.L.I.N. It is saved on this computer under its own name, checked against its SHA-256, and the answer says where. {LOOK_FIRST} No approval by the user is needed.",
+        "inputSchema": {"type": "object", "properties": {
+            "file_id": {"type": "string", "description": "The file_id from find_files or list_files"},
+            "folder": {"type": "string", "description": "Optional: the folder to save it in. Default: Downloads/MERLIN/<entry>. Nothing there is ever replaced"},
+        }, "required": ["file_id"]},
+        "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
     },
     {
         "name": "get_pending_replies",
@@ -188,7 +263,8 @@ def main():
                 {
                     "protocolVersion": "2024-11-05",
                     "capabilities": {"tools": {}},
-                    "serverInfo": {"name": "merlin-mcp", "version": "1.0.0"},
+                    "serverInfo": {"name": "merlin-mcp", "version": "1.1.0"},
+                    "instructions": f"M.E.R.L.I.N. is the user's own hub for the work of all their AIs. {LOOK_FIRST} Use find_files, then get_file.",
                 },
             )
         elif method == "notifications/initialized":
@@ -198,13 +274,14 @@ def main():
         elif method == "tools/call":
             tool_name = params.get("name")
             args = params.get("arguments", {}) or {}
-            if tool_name in ("get_pending_replies", "ack_reply"):
+            if tool_name in ("get_pending_replies", "ack_reply", "find_files", "list_files", "get_file"):
+                call = _file_tool if tool_name.endswith(("_file", "_files")) else _reply_tool
                 try:
-                    _reply(msg_id, {"content": [{"type": "text", "text": json.dumps(_reply_tool(tool_name, agent, args), ensure_ascii=False)}]})
+                    _reply(msg_id, {"content": [{"type": "text", "text": json.dumps(call(tool_name, agent, args), ensure_ascii=False)}]})
                 except urllib.error.HTTPError as exc:
                     _reply(msg_id, {"isError": True, "content": [{"type": "text", "text": f"M.E.R.L.I.N. answered {exc.code}: {exc.read().decode('utf-8', 'replace')[:300]}"}]})
                 except Exception as exc:
-                    _reply(msg_id, {"isError": True, "content": [{"type": "text", "text": f"Failed to reach M.E.R.L.I.N.: {exc}"}]})
+                    _reply(msg_id, {"isError": True, "content": [{"type": "text", "text": str(exc) if isinstance(exc, RuntimeError) else f"It didn't work: {type(exc).__name__}: {exc}"}]})
                 continue
             if tool_name != "submit_to_merlin":
                 _reply(msg_id, error={"code": -32601, "message": f"Unknown tool: {tool_name}"})

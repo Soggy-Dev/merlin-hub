@@ -31,11 +31,14 @@ Disk = namedtuple("Disk", "total used free")
 
 class NameTests(unittest.TestCase):
     def test_a_name_never_leaves_its_folder(self):
-        for given, kept in (("../../etc/wing.step", "wing.step"), ("..\\..\\run.py", "run.py"), ("/abs/a b.CSV", "a_b.CSV"), ("C:\\x\\y.zip", "y.zip"), ("..report.pdf", "report.pdf"), ("a\0b\n.txt", "a_b_.txt"), ("x" * 300 + ".md", "x" * 100 + ".md")):
+        for given, kept in (("../../etc/wing.step", "wing.step"), ("..\\..\\run.py", "run.py"), ("/abs/a b.CSV", "a b.CSV"), ("Flügel (2).step", "Flügel (2).step"), ("C:\\x\\y.zip", "y.zip"), ("..report.pdf", "..report.pdf"), ("a.step. ", "a.step"), ("a\0b\n.txt", "a_b_.txt"), ("x" * 300 + ".md", "x" * 197 + ".md")):
             self.assertEqual(big_files.clean_name(given), kept)
+            self.assertRegex(big_files.disk_name(kept), r"^[A-Za-z0-9_-][A-Za-z0-9._-]*$")
 
-    def test_only_the_allowed_types(self):
-        for bad in ("a.exe", "a.html", "a.svg", "a.jpeg", "a.step.bat", "a", ".py", "..", "a.py/", "a.zip.", ""):
+    def test_every_type_is_kept_but_a_file_needs_a_name(self):
+        for name in ("a.blend", "a.svg", "a.7z", "a.sldasm", "a.exe", "a.html", "a.step.bat", "noending", ".env"):
+            self.assertEqual(big_files.clean_name(name), name)
+        for bad in ("..", ".", "a.py/", "", "  ", "x/.. "):
             with self.assertRaises(big_files.Refused, msg=bad):
                 big_files.clean_name(bad)
 
@@ -225,7 +228,7 @@ class UploadTests(unittest.TestCase):
         self.assertEqual(self.send(token, 2000, self.data[2000:]).json()["status"], "done")
 
     def test_what_a_link_is_refused_for(self):
-        self.refused("not accepted", file_name="run.exe")
+        self.refused("needs a name", file_name="x/..")
         self.refused("too big", size_bytes=big_files.MAX_BYTES + 1)
         for change in ({"size_bytes": 0}, {"size_bytes": True}, {"size_bytes": "5"}, {"sha256": "zz"}, {"submission_id": 5}, {"file_name": " "}):
             self.assertTrue(self.ask(**change)["isError"], change)

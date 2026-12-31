@@ -15,7 +15,7 @@ UPLOAD_ROOT = os.path.abspath(os.getenv("UPLOAD_ROOT", "/app/uploads"))
 HANDOFF_ROOT = os.path.abspath(os.getenv("HANDOFF_ROOT", "/app/handoffs"))
 
 SCRIPT_EXTS = (".py", ".ipynb", ".m", ".jl", ".sh", ".ps1", ".bat", ".js", ".ts", ".scad", ".fcmacro", ".jou", ".scm", ".wbjn", ".c", ".cpp")
-CAD_EXTS = (".step", ".stp", ".iges", ".igs", ".stl", ".x_t", ".x_b", ".sldprt", ".sldasm", ".3mf", ".obj", ".brep", ".f3d")
+CAD_EXTS = (".step", ".stp", ".iges", ".igs", ".stl", ".x_t", ".x_b", ".sldprt", ".sldasm", ".3mf", ".obj", ".brep", ".f3d", ".blend", ".glb", ".gltf", ".fbx", ".dxf")
 
 LARGE = "large"  # the folder inside an entry's own that holds what came in chunks, see big_files.py
 MAX_ZIP_MEMBERS = 5000

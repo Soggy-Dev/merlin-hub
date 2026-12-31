@@ -3,7 +3,7 @@
 Updated 2026-12-31. This file is public, like the whole repo. On the owner's computer, read `local/HANDOFF-private.md` next: private notes, open security findings and the history. How everything works is in `README.md`.
 
 - **Branch**: `phase0`, pushed, not merged, no pull request. `main` is older. Merge only when the owner asks.
-- **State**: everything below runs on the owner's computer; **except the last jobs ("Go deeper", light mode, no background sound)**: router, briefing and hall still run the code from before them. See "Left", 0.
+- **State**: everything below runs on the owner's computer since the restart of 2026-12-31, 15:39.
 
 ## Done
 - **Router** (`router/`, port 8790): checks everything before it leaves this computer, keeps count of each plan, and gives the graphics card to games first.
@@ -121,6 +121,13 @@ The only background sound in the whole app was the hall's fire: a loop of 12 sec
 
 - **Still open: the recordings with the large ears.** M.E.R.L.I.N. was running and had the graphics card, and the owner wanted no test with the backup model. `tools/hall_ears.py` now refuses in that case. With M.E.R.L.I.N. stopped: `local/briefenv/Scripts/python tools/hall_ears.py check --loud` plays all 15 in the hall and in light mode, with his name first, while he talks, and with effects (new scene `effects`), in about 15 minutes. Wanted: 0 or 1 of 92 words wrong in each. The tool itself was tried with a stand-in for the speech model (`local/dev/ears_dry.py`): effects sound before and after a sentence, none starts within one, and each of three sentences arrives once.
 
+### Files between Claude and ChatGPT (2026-12-31)
+Any file one AI sends can be opened by the others. How it works is in `README.md`, "Files between your AIs".
+- **What the two really take** (their documents, and tests others published): Claude reads text and images from an answer and fetches the rest by link in its sandbox. ChatGPT hands files over only through `openai/fileParams`, because its sandbox has no network, so `request_upload` never worked there. That ChatGPT opens a file inside an answer isn't in OpenAI's documents.
+- **Decided on the owner's word**: an entry that only waits for the export question no longer keeps its files from Claude, ChatGPT, Claude Code and Codex. The owner's own switch, on an entry or a topic, still does.
+- **Tested with real files through the public address**: STEP 9.8 MB, .blend 94.7 MB, ZIP 52 MB, PDF, PNG, and a STEP of 71 MB that was already stored. All came back with the same SHA-256. The tool calls went to the hub under each agent's name, the bytes through the tunnel. In the real hall: dropped as a new entry, dropped onto an open one, downloaded.
+- **Uploads can break off on the way** (2 of 4 chunks of the .blend, before they reached the hub). Going on from where it stood worked, as the answer of `request_upload` explains.
+
 ### The daily backup works again (2026-12-31)
 The scripts are outside the repo, beside the backups. No backup had been finished since 2026-12-22, 22:10; that one was restored completely as a check.
 - **Cause**: on Dec 23 three Python test environments with 119,000 files came into `local/`. The backup took them along and ran past the task's limit of one hour. Windows then ended the hidden console but not the script, and the next progress bar failed with "No process is on the other end of the pipe" (0xE9). Reproduced by itself: with progress bars that error, without them none.
@@ -131,14 +138,16 @@ The scripts are outside the repo, beside the backups. No backup had been finishe
 - **Good to know**: Windows shows result 0 for the task even when the backup failed, because the hidden console doesn't pass the script's result on. Believe `last-run.txt`. Windows PowerShell can't start with no console at all, so it has one without a window.
 
 ## Left
-0. **Stop and start M.E.R.L.I.N. with its icons**: "Go deeper" needs the new router and the new briefing together. Then try it by voice; it was tested with real answers, but typed. Last run of `tools/go_deeper.py`, three levels each on Iron Man, jet engines, the Berlin Wall and one own entry: no sentence said twice. A few loose claims are still possible from the fast models. The last change to the instructions (no false "because") was only tried on Iron Man, because the tests had then used their half of the day.
+0. **Files, in the real chats**: refresh the connector in Claude and in ChatGPT, then ask each for a file the other sent, and let ChatGPT send a STEP. Neither has been tried in the apps themselves: ChatGPT's hand-over was only tested with a stand-in for its storage.
+   - **"Go deeper" by voice**: it runs now, but was only tested typed. A few loose claims are still possible from the fast models.
+   - **Sorting stops at every start of the hub** (`sorting stopped: DataError` in its log): one entry has a metric `NaN` in its stored context, which Postgres refuses as JSON. Seen on 2026-12-31, not fixed.
 1. **The fifteen recordings with the large ears**, after the change to the microphone: see "No background sound" above for the command.
 2. **Grok for real**: the short prompt and the 4 steps have not been tried with him. Watch the first answer after his week has started again: if he often stops without one, raise `max_steps` by one.
 3. **A live answer takes about 15 s.** 13 of them are Gemini's program searching and thinking.
 4. **Codex** as a second opinion has never been tried for real: `.venv\Scripts\python tools\try_cli.py codex`. When: see the private notes.
 5. **The owner's own voice**: the fifteen sentences are read and are what `tools/hall_ears.py` plays. The timings of answers come from a computer voice.
 6. **A real game, a real solver and the pause button**: only tested with a stand-in. The hub refuses the button's address to anything but the hall and the dashboard, so it has to be pressed there.
-7. **Light mode with the real services**: tried in a browser with made-up answers, and once with the owner's real list of entries (read only). The hall that was running during the job is still the old one: stop and start M.E.R.L.I.N. with its icons, which builds the new one in about a minute. The launcher's new order and "Ready" are seen then for the first time too. The same start switches the watch over the hall's window on.
+7. **Light mode with the real services**: tried in a browser with made-up answers, and once with the owner's real list of entries (read only). The new hall runs since 2026-12-31, and the launcher's new order went through to "Ready".
 8. **The hall's crash has no known cause.** It was seen twice, both times in a test browser: once minimised with little memory free, and once on Dec 25 with about 5 GB free, on a page that had already failed on purpose. Twelve repeats with the exit codes watched did not crash. The next one in the real hall is written down.
 
 ## Good to know
@@ -170,10 +179,10 @@ The desktop icon starts everything. After a change, restart what changed:
 
 | Tests | Command | Last result |
 |---|---|---|
-| Router | `.venv\Scripts\python -m pytest -q tests` | 243 passed |
-| Hub | `bash local/dev/hubtests.sh v2`, then `v1` | 220 each, 26 skipped |
+| Router | `.venv\Scripts\python -m pytest -q tests` | 247 passed |
+| Hub | `bash local/dev/hubtests.sh v2`, then `v1` | 232 each, 35 skipped; `dbtests.sh` runs those with a throwaway database, 3 skipped |
 | Briefing and voice | `bash local/dev/brief.sh` | 295 passed |
-| Hall | `cd frontend; npm test; npx tsc --noEmit` | 68 passed, no type errors |
+| Hall | `cd frontend; npm test; npx tsc --noEmit` | 73 passed, no type errors |
 
 `bash local/dev/all.sh` runs all four side by side in half a minute, and `bash local/dev/commit.sh "<message>"` runs Betterleaks, commits and pushes. `tools/load.py` measures what each part asks of the computer.
 
