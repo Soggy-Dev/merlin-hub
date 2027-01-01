@@ -3,7 +3,7 @@
 Updated 2026-12-31. This file is public, like the whole repo. On the owner's computer, read `local/HANDOFF-private.md` next: private notes, open security findings and the history. How everything works is in `README.md`.
 
 - **Branch**: `phase0`, pushed, not merged, no pull request. `main` is older. Merge only when the owner asks.
-- **State**: everything below runs on the owner's computer since the restart of 2026-12-31, 15:39.
+- **State**: everything below runs on the owner's computer since the restart of 2026-12-31, 21:34.
 
 ## Done
 - **Router** (`router/`, port 8790): checks everything before it leaves this computer, keeps count of each plan, and gives the graphics card to games first.
@@ -130,6 +130,15 @@ Any file one AI sends can be opened by the others. How it works is in `README.md
 - **Tested with real files through the public address**: STEP 9.8 MB, .blend 94.7 MB, ZIP 52 MB, PDF, PNG, and a STEP of 71 MB that was already stored. All came back with the same SHA-256. The tool calls went to the hub under each agent's name, the bytes through the tunnel. In the real hall: dropped as a new entry, dropped onto an open one, downloaded.
 - **Uploads can break off on the way** (2 of 4 chunks of the .blend, before they reached the hub). Going on from where it stood worked, as the answer of `request_upload` explains.
 
+### Sorting, and files that an entry names but doesn't have (2026-12-31, evening)
+- **Sorting had stopped for two reasons.** (1) Four entries, not one, had `NaN` in what was read from their CSV files, and Postgres refused the whole list over that. (2) The Epic Games launcher, open for days, counted as a game, so the local model never got the graphics card. Sorting and rating both need it.
+- **Now**: `finite` in `backend/db.py` turns NaN and Infinity into empty values on the way in, and each start of the hub mends what was stored before. Lists are read without asking Postgres to parse them, and an entry that can't be read is left out and named in the log (`_dicts`). `_one_by_one` in `backend/auditor.py` does each entry by itself; after three failures in a row it waits ten minutes, and those that failed come last the next time. Trouble with sorting no longer stops rating.
+- The launcher and its overlay are in `not_games` in `config/merlin.toml`. Games in the same folder still count.
+- **Caught up**: the 19 entries that waited are sorted. Ratings (39 waited) follow by themselves, a few each minute.
+- **Files missing** (`backend/missing.py`): worked out from the words of an entry each time it is shown, so it ends by itself when the files arrive. It knows names ("wing_v4.step") and plain words ("Finished Blender file and two STEP models"), not the maker's or another entry's files. Nothing is stored except the names of files that were sent and didn't arrive (`never_came_json`). On the real entries 50 of 188 lacked something, most of them from before files could be stored at all.
+- The answer to a submission says at once what is missing and how that agent adds it. The connector on this computer used to refuse an entry when a path didn't exist; now it saves it, says so, and has `attach_files`. Claude Code and Codex see that tool after their next start.
+- **`request_upload`** took every type since the morning, but the old list was still in what the apps had saved. The text now says so first. Claude has asked for the new list since, and ChatGPT uses `attachments`.
+
 ### The daily backup works again (2026-12-31)
 The scripts are outside the repo, beside the backups. No backup had been finished since 2026-12-22, 22:10; that one was restored completely as a check.
 - **Cause**: on Dec 23 three Python test environments with 119,000 files came into `local/`. The backup took them along and ran past the task's limit of one hour. Windows then ended the hidden console but not the script, and the next progress bar failed with "No process is on the other end of the pipe" (0xE9). Reproduced by itself: with progress bars that error, without them none.
@@ -140,9 +149,8 @@ The scripts are outside the repo, beside the backups. No backup had been finishe
 - **Good to know**: Windows shows result 0 for the task even when the backup failed, because the hidden console doesn't pass the script's result on. Believe `last-run.txt`. Windows PowerShell can't start with no console at all, so it has one without a window.
 
 ## Left
-0. **Files, in the real chats**: refresh the connector in Claude and in ChatGPT, then ask each for a file the other sent, and let ChatGPT send a STEP. Neither has been tried in the apps themselves: ChatGPT's hand-over was only tested with a stand-in for its storage.
+0. **Files, in the real chats**: seen in the hub's log on 2026-12-31: Claude found and opened files, ChatGPT handed over a ZIP of 27 MB. Not seen yet: ChatGPT opening a file that Claude sent.
    - **"Go deeper" by voice**: it runs now, but was only tested typed. A few loose claims are still possible from the fast models.
-   - **Sorting stops at every start of the hub** (`sorting stopped: DataError` in its log): one entry has a metric `NaN` in its stored context, which Postgres refuses as JSON. Seen on 2026-12-31, not fixed.
 1. **The fifteen recordings with the large ears**, after the change to the microphone: see "No background sound" above for the command.
 2. **Grok for real**: the short prompt and the 4 steps have not been tried with him. Watch the first answer after his week has started again: if he often stops without one, raise `max_steps` by one.
 3. **A live answer takes about 15 s.** 13 of them are Gemini's program searching and thinking.
@@ -182,9 +190,9 @@ The desktop icon starts everything. After a change, restart what changed:
 | Tests | Command | Last result |
 |---|---|---|
 | Router | `.venv\Scripts\python -m pytest -q tests` | 247 passed |
-| Hub | `bash local/dev/hubtests.sh v2`, then `v1` | 233 each, 35 skipped; `dbtests.sh` runs those with a throwaway database, 3 skipped |
+| Hub | `bash local/dev/hubtests.sh v2`, then `v1` | 249 each, 42 skipped; `dbpar.sh` runs them all with throwaway databases in half a minute, 3 skipped |
 | Briefing and voice | `bash local/dev/brief.sh` | 295 passed |
-| Hall | `cd frontend; npm test; npx tsc --noEmit` | 74 passed, no type errors |
+| Hall | `cd frontend; npm test; npx tsc --noEmit` | 75 passed, no type errors |
 
 `bash local/dev/all.sh` runs all four side by side in half a minute, and `bash local/dev/commit.sh "<message>"` runs Betterleaks, commits and pushes. `tools/load.py` measures what each part asks of the computer.
 

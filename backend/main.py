@@ -22,12 +22,14 @@ import agents
 import auditor
 import big_files
 import chatgpt_files
+import db
 import details
 import expert
 import light
 import handoffs
 import merlin_router
 import mcp_tools
+import missing
 import quota
 import research
 import room
@@ -388,8 +390,8 @@ async def api_light(on: bool = True):
 def _with_replies(items: List[dict]) -> List[dict]:
     """For our own pages only. The entries that agents read never carry another agent's mail."""
     ids = [i["id"] for i in items]
-    found, large, kept = newest_replies(ids), big_files.attached(ids), stored.for_pages(ids)
-    return [{**i, "reply": found.get(i["id"]), "large_files": large.get(i["id"], []), "stored": kept.get(i["id"], [])} for i in items]
+    found, large, kept, lacks = newest_replies(ids), big_files.attached(ids), stored.for_pages(ids), missing.of_entries(ids)
+    return [{**i, "reply": found.get(i["id"]), "large_files": large.get(i["id"], []), "stored": kept.get(i["id"], []), "files_missing": lacks.get(i["id"], [])} for i in items]
 
 
 @app.get("/api/submissions")
@@ -445,11 +447,31 @@ async def _new_entry_for_files(agent: str, title: str, summary: str, is_test: bo
     sub_id = uuid.uuid4().hex[:8]
     unpacked = {**await asyncio.to_thread(unpack_submission_files, sub_id, agent, more.get("raw_files") or []), "details": more.get("extra") or {}, "coming": sub_id}
     await _start_processing(sub_id, agent, title, summary, more.get("domain"), unpacked, more.get("metrics") or [], is_test)
+    if await _on_record(sub_id):
+        return sub_id
+    raise HTTPException(status_code=503, detail="The entry could not be stored")
+
+
+async def _on_record(sub_id: str) -> bool:
+    """A new entry is stored a moment after it was accepted."""
     for _ in range(100):
         if await asyncio.to_thread(get_submission, sub_id):
-            return sub_id
+            return True
         await asyncio.sleep(0.05)
-    raise HTTPException(status_code=503, detail="The entry could not be stored")
+    return False
+
+
+async def _lacks(sub_id: str, never_came: Optional[List[str]] = None) -> List[str]:
+    """Files that the entry names and doesn't have. The entry is safe by now, so trouble in here is only logged."""
+    try:
+        if not await _on_record(sub_id):
+            return []
+        if never_came:
+            await asyncio.to_thread(db.note_never_came, sub_id, never_came)
+        return (await asyncio.to_thread(missing.of_entries, [sub_id])).get(sub_id, [])
+    except Exception as exc:
+        print(f"[files] {sub_id}: not looked at for missing files: {type(exc).__name__}", flush=True)
+        return []
 
 
 async def _tell_about_file(sub_id: str, agent: str, name: str) -> None:
@@ -518,7 +540,29 @@ async def upload_chunk(request: Request, offset: int = Query(0, ge=0), x_merlin_
     agent = done.pop("agent", "")
     if done["status"] == "done":
         await _tell_about_file(done["submission_id"], agent, done["file_name"])
+        done["files_still_missing"] = await _lacks(done["submission_id"])
     return done
+
+
+@app.post("/api/entry-files", status_code=201)
+async def api_add_file(
+    request: Request, name: str = Query(..., min_length=1, max_length=400), submission_id: str = Query(..., max_length=32), agent: str = Query(..., max_length=32),
+    x_merlin_secret: Optional[str] = Header(default=None),
+):
+    """One file for an entry that is already there, as the raw body, from the connector on this computer (mcp_server/). Only the entry's own sender adds to it."""
+    _require_secret(x_merlin_secret)
+    agent, length = agents.known(agent), request.headers.get("content-length", "")
+    item = await asyncio.to_thread(get_submission, submission_id)
+    if not item or item["deleted_at"] or item["source_agent"] != agent:
+        raise HTTPException(status_code=404, detail=f"No entry with ID {submission_id} that you submitted.")
+    try:
+        done = await big_files.take(submission_id, agent, name, request.stream(), int(length) if length.isdigit() else 0)
+    except big_files.Refused as exc:
+        raise HTTPException(status_code=exc.code, detail=str(exc))
+    except ClientDisconnect:
+        return Response(status_code=400)
+    await _tell_about_file(submission_id, agent, done["file_name"])
+    return {**done, "files_still_missing": await _lacks(submission_id)}
 
 
 class ReplyRequest(BaseModel):
@@ -931,6 +975,10 @@ async def api_delete_submission(sub_id: str):
     return {"status": "deleted", "submission_id": sub_id}
 
 
+def _taken_in(sub_id: str, count: int, lacks: List[str], agent: str, here: bool = False) -> dict:
+    return {"submission_id": sub_id, "status": "ingested", "file_count": count, "files_missing": lacks, "what_is_missing": missing.note(sub_id, lacks, agent, here)}
+
+
 @app.post("/api/ingest")
 async def ingest_multipart(
     source_agent: str = Form("USER"),
@@ -941,6 +989,7 @@ async def ingest_multipart(
     metrics_json: str = Form("[]"),
     details_json: str = Form("{}"),
     is_test: bool = Form(False),
+    never_came_json: str = Form("[]"),
     files: Optional[List[UploadFile]] = File(default=None),
     x_merlin_secret: Optional[str] = Header(default=None),
 ):
@@ -971,7 +1020,12 @@ async def ingest_multipart(
         is_test=is_test,
         extra=extra,
     )
-    return {"submission_id": sub_id, "status": "ingested", "file_count": len(raw_files)}
+    try:
+        never_came = [os.path.basename(str(n).replace("\\", "/"))[:200] for n in json.loads(never_came_json)][:50]
+    except (ValueError, TypeError):
+        never_came = []
+    agent = source_agent.upper()
+    return _taken_in(sub_id, len(raw_files), await _lacks(sub_id, never_came), agent, here=True)
 
 
 @app.post("/api/ingest/json")
@@ -998,7 +1052,7 @@ async def ingest_json(
         is_test=req.is_test,
         extra=extra,
     )
-    return {"submission_id": sub_id, "status": "ingested", "file_count": len(raw_files)}
+    return _taken_in(sub_id, len(raw_files), await _lacks(sub_id), req.source_agent.upper())
 
 
 @app.post("/api/webhooks/github")
@@ -1063,14 +1117,15 @@ def _submit_tool_for(agent: str) -> dict:
     return {**MCP_SUBMIT_TOOL, "description": MCP_SUBMIT_TOOL["description"] + extra}
 
 
-BIG_FILES = "STEP and other large files do not fit here: submit the entry first, then call request_upload with its ID."
+BIG_FILES = "STEP, Blender, ZIP and all other files that aren't short text do not fit here: submit the entry first, then call request_upload with its ID. It takes every file type."
 MCP_SUBMIT_TOOL = {
     "name": "submit_to_merlin",
     "description": (
         "Push a finished engineering or business deliverable to M.E.R.L.I.N. "
         "for mathematical verification, consensus checking, trend tracking, and charting. "
         "Attach the raw scripts behind the work in 'files'; an entry without files stores text only. "
-        f"{BIG_FILES} The user's other AIs can open every file stored here."
+        f"{BIG_FILES} The user's other AIs can open every file stored here. "
+        "Attach every file that you name: the answer says at once which ones are missing."
     ),
     "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": False},
     "inputSchema": {
@@ -1191,7 +1246,12 @@ async def _mcp_submit(msg_id, args: dict, source_agent: str) -> JSONResponse:
         note = "Audit is queued."
     else:
         note = "Auto-audit is paused; it is stored and waiting."
-    return _mcp_tool_text(msg_id, f"Submitted to M.E.R.L.I.N. (ID: {sub_id}) from {source_agent} with {len(raw_files) + len(given)} file(s). {note}{_said_of(arrived)}")
+    lacks = missing.note(sub_id, await _lacks(sub_id, _not_arrived(arrived)), source_agent)
+    return _mcp_tool_text(msg_id, f"Submitted to M.E.R.L.I.N. (ID: {sub_id}) from {source_agent} with {len(raw_files) + len(given)} file(s). {note}{_said_of(arrived)}{lacks and ' ' + lacks}")
+
+
+def _not_arrived(files: List[dict]) -> List[str]:
+    return [f["file_name"] for f in files if f["status"] == "failed"]
 
 
 def _said_of(files: List[dict]) -> str:
@@ -1212,7 +1272,8 @@ async def _mcp_attach(msg_id, args: dict, agent: str) -> JSONResponse:
     except big_files.Refused as exc:
         return _mcp_tool_text(msg_id, str(exc), True)
     files = await _attach(item["id"], agent, given)
-    return _mcp_tool_text(msg_id, json.dumps({"submission_id": item["id"], "files": files}, ensure_ascii=False), all(f["status"] == "failed" for f in files))
+    lacks = await _lacks(item["id"], _not_arrived(files))
+    return _mcp_tool_text(msg_id, json.dumps({"submission_id": item["id"], "files": files, "files_still_missing": lacks}, ensure_ascii=False), all(f["status"] == "failed" for f in files))
 
 
 @app.post("/mcp")
@@ -1248,7 +1309,7 @@ async def mcp_endpoint(request: Request, x_merlin_secret: Optional[str] = Header
             {
                 "protocolVersion": requested if requested in MCP_PROTOCOL_VERSIONS else MCP_PROTOCOL_VERSIONS[0],
                 "capabilities": {"tools": {}},
-                "serverInfo": {"name": "merlin", "version": "1.1.0"},
+                "serverInfo": {"name": "merlin", "version": "1.2.0"},
                 "instructions": mcp_tools.INSTRUCTIONS,
             },
         )

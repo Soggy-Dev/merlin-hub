@@ -133,7 +133,7 @@ resume_after_sec = 120                                    # work goes on this lo
 check_every_sec = 5
 game_folders = ["games\\", "\\common\\"]                  # what the path of a game holds. Wide on purpose: rather too much counts as a game than too little. Your own folders go in local/settings/merlin.toml
 games = []                                                # more programs that count as a game, for example "blender.exe"; also there
-not_games = ["msedge.exe", "chrome.exe", "firefox.exe", "brave.exe", "explorer.exe", "code.exe", "vlc.exe", "powerpnt.exe", "wallpaper32.exe", "wallpaper64.exe", "steamwebhelper.exe"]
+not_games = ["msedge.exe", "chrome.exe", "firefox.exe", "brave.exe", "explorer.exe", "code.exe", "vlc.exe", "powerpnt.exe", "wallpaper32.exe", "wallpaper64.exe", "steamwebhelper.exe", "epicgameslauncher.exe", "eosoverlayrenderer-win64-shipping.exe"]
 
 [npu]                                                     # an optional model server on the NPU, for example FastFlowLM. Not built yet; empty means none.
 endpoint = ""

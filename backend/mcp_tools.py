@@ -11,6 +11,7 @@ from typing import Any, Dict, List
 
 import big_files
 import chatgpt_files
+import missing
 import stored
 import topics
 from artifacts import path_for
@@ -160,12 +161,12 @@ REPLY_TOOL_NAMES = {t["name"] for t in REPLY_TOOLS}
 # For agents that may submit: files that do not fit in submit_to_merlin.
 UPLOAD_TOOL = _tool(
     "request_upload",
-    f"Get a one-time link to attach one large file (up to {big_files.MAX_BYTES / big_files.GB:g} GB) to an entry you submitted. Use it for files that do not fit in "
-    f"submit_to_merlin: submit the entry first, then call this with its ID. Every type is kept, e.g. {', '.join(big_files.EXTS)}. The answer says how to send the file, in chunks "
-    f"of at most {big_files.CHUNK_BYTES // big_files.MB} MB. Large files are stored and listed, not audited or unpacked.",
+    f"Get a one-time link to attach one file of any type, up to {big_files.MAX_BYTES / big_files.GB:g} GB, to an entry you submitted. Every file type works, without exception: {', '.join(big_files.EXTS)} "
+    f"and any other ending, known or not. Use it for every file that does not fit in submit_to_merlin: submit the entry first, then call this with its ID. The answer says how to send the file, in chunks "
+    f"of at most {big_files.CHUNK_BYTES // big_files.MB} MB. The file is stored and listed as it is, not audited or unpacked, and the user's other AIs can open it.",
     {
         "submission_id": {"type": "string", "description": "The ID that submit_to_merlin returned"},
-        "file_name": {"type": "string", "description": "File name, e.g. 'wing_v4.step'"},
+        "file_name": {"type": "string", "description": "File name with its ending, whatever that is, e.g. 'wing_v4.step' or 'scene.blend'"},
         "size_bytes": {"type": "integer", "minimum": 1, "maximum": big_files.MAX_BYTES, "description": "Exact size of the file in bytes"},
         "sha256": {"type": "string", "description": "SHA-256 of the whole file, 64 hex characters"},
     },
@@ -315,6 +316,7 @@ def _detail(item: Dict[str, Any]) -> Dict[str, Any]:
         files=item["files"],
         has_chart=bool(item["plotly_chart"]),  # chart JSON is omitted
         artifacts=item["artifacts"],
+        files_missing=missing.of_entries([item["id"]]).get(item["id"], []),  # named in the entry, but never attached
         large_files=big_files.attached([item["id"]]).get(item["id"], []),
         details=item.get("details", {}),
         worked_out=item.get("worked_out", {}),

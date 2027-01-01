@@ -26,7 +26,7 @@ export interface Entry extends Guarded {
   audit_light?: boolean; audit_route?: "" | "private" | "drone" | "general"; audit_note?: string; audit_ask_usd?: number; audit_ask_neon?: boolean; audit_cost_usd?: number; unconfirmed?: string[];
   opinions?: { by: Asked; model: string; seconds: number; text: string; at: string }[];
   metrics: Metric[]; discrepancies: string[]; trends: string[]; next_steps: string[]; python_verification_output: string; plotly_chart: unknown; files: string[];
-  large_files?: LargeFile[]; stored?: StoredFile[]; reply?: Reply | null; triage_warning?: string; source_notice?: string; archived: boolean; is_test: boolean; is_baseline: boolean;
+  large_files?: LargeFile[]; stored?: StoredFile[]; files_missing?: string[]; reply?: Reply | null; triage_warning?: string; source_notice?: string; archived: boolean; is_test: boolean; is_baseline: boolean;
 }
 
 export type Tone = "green" | "red" | "amber" | "grey";

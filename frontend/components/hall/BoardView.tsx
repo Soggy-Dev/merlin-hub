@@ -152,12 +152,19 @@ function Files({ entry }: { entry: Entry }) {
   return <section className={css.whole}><h3>Files</h3>{rows(all.slice(0, 6))}{all.length > 6 && <Fold name={`${all.length - 6} more`}>{rows(all.slice(6))}</Fold>}</section>;
 }
 
+/** Files the entry names and doesn't have (backend/missing.py). It goes away by itself when they arrive. */
+function Lacks({ entry }: { entry: Entry }) {
+  const all = entry.files_missing ?? [];
+  if (!all.length) return null;
+  return <div className={css.lacks}><p><strong>Files missing</strong></p><ul className={css.files}>{all.slice(0, 5).map((f) => <li key={f}>{f}</li>)}</ul>{all.length > 5 && <Fold name={`${all.length - 5} more`}><ul className={css.files}>{all.slice(5).map((f) => <li key={f}>{f}</li>)}</ul></Fold>}<p className={css.note}>The entry mentions {all.length === 1 ? "it" : "them"}, but {all.length === 1 ? "it was" : "they were"} never attached. You can drag {all.length === 1 ? "it" : "them"} onto this page.</p></div>;
+}
+
 /** One entry in the order it is needed: what it is, what the owner must do, its numbers. The words it came with are folded away underneath. */
 function EntryPage({ entry, who, topic, still, onAudit, onDone, auditing, trouble, reply }: { entry: Entry; who: string; topic: string; onDone: () => void; still: boolean; onAudit: ((wish?: AuditWish) => void) | null; auditing: boolean; trouble: string; reply: React.ReactNode }) {
   const v = toneOf(entry), steps = stepsOf(entry), figure = useMemo(() => chartOf(entry), [entry]), nums = entry.metrics.filter((m) => m.label), big = nums.length <= 6 ? nums : [], sure = entry.details?.confidence, open = entry.unconfirmed ?? [], ask = entry.audit_ask_usd ?? 0, neon = entry.audit_route === "drone", cfd = entry.details?.cfd, wrong = entry.discrepancies.length, mine = waits(entry);
   return (
     <>
-      <section data-lead><h3>In short</h3><p className={css.short}>{entry.preview || sentence(entry.short_title || entry.title)}</p></section>
+      <section data-lead><h3>In short</h3><p className={css.short}>{entry.preview || sentence(entry.short_title || entry.title)}</p><Lacks entry={entry} /></section>
       <section className={css.todo} data-waits={mine}>
         <h3>What you need to do</h3>
         {mine ? <p className={css.short}>{entry.asks ? sentence(entry.asks) : entry.rated_by === "you" ? "You marked this as needing you." : "The audit found something wrong. Look at it below."}</p> : <p className={css.short}>Nothing.</p>}
@@ -178,11 +185,11 @@ function EntryPage({ entry, who, topic, still, onAudit, onDone, auditing, troubl
         <ExportPart entry={entry} topic={topic} onDone={onDone} />
       </section>
       <Opinions entry={entry} onDone={onDone} />
-      {big.length > 0 && <section><h3>Figures</h3><dl className={css.figures}>{big.map((m, i) => <div key={i}><dd>{typeof m.value === "number" ? amount(m.value, m.unit) : `${m.value} ${m.unit ?? ""}`}</dd><dt>{m.label}</dt></div>)}</dl></section>}
+      {big.length > 0 && <section><h3>Figures</h3><dl className={css.figures}>{big.map((m, i) => <div key={i}><dd>{m.value == null || typeof m.value === "number" ? amount(m.value, m.unit) : `${m.value} ${m.unit ?? ""}`}</dd><dt>{m.label}</dt></div>)}</dl></section>}
       {figure && <section className={css.whole}><h3>{figure.title || "Chart"}</h3><Chart className={css.chart} still={still} label={figure.describe} draw={(pen, box, ink, size) => sketchFigure(pen, figure.panels, box, ink, size)} /></section>}
       <Files entry={entry} />
       <Simulation entry={entry} /><Trends entry={entry} still={still} /><Calculations entry={entry} />
-      {!big.length && nums.length > 0 && <section><h3>Figures</h3><dl className={css.rows}>{nums.map((m, i) => <div key={i}><dt>{m.label}</dt><dd>{typeof m.value === "number" ? amount(m.value, m.unit) : `${m.value} ${m.unit ?? ""}`}</dd></div>)}</dl></section>}
+      {!big.length && nums.length > 0 && <section><h3>Figures</h3><dl className={css.rows}>{nums.map((m, i) => <div key={i}><dt>{m.label}</dt><dd>{m.value == null || typeof m.value === "number" ? amount(m.value, m.unit) : `${m.value} ${m.unit ?? ""}`}</dd></div>)}</dl></section>}
       {wrong > 0 && <Fold name={`What the audit remarked (${wrong})`}><ul className={css.wrong}>{entry.discrepancies.map((d, i) => { const q = entry.doubts?.[i]; return <li key={i} data-tone={q?.intentional ? "amber" : "red"}><Badge tone={q?.intentional ? "amber" : "red"} /><div><p>{sentence(d)}</p>{q?.assumption && <p className={css.note}>This assumes: {sentence(q.assumption)}</p>}{q?.intentional && <p className={css.note}>It could be meant this way. Check this.</p>}</div></li>; })}</ul></Fold>}
       {v.audited && entry.executive_summary && <Fold name="The auditor’s summary"><p>{entry.executive_summary}</p><p className={css.note}>{entry.python_verification_output ? "It recalculated the numbers." : "It read the entry but ran no calculation."}</p></Fold>}
       {steps.length > 0 && <Fold name={`Next steps it suggests (${steps.length})`}><ol>{steps.map((s, i) => <li key={i}>{sentence(s)}</li>)}</ol></Fold>}
@@ -239,7 +246,7 @@ function ListPage({ board, records, agents, onOpen }: { board: BoardId; records:
   })();
   const some = parts.filter(([, l]) => l.length);
   if (!some.length) return <p className={css.none}>{board === "needs" ? "Nothing waits for you." : board === "results" ? "No results yet." : "Nothing here yet. Simulations, trends and calculations appear here, and you can move any entry here from its own page."}</p>;
-  return some.map(([name, list]) => <section key={name} data-list>{name && <h3>{name}</h3>}<ul className={css.list}>{list.map((e) => { const v = toneOf(e); return <li key={e.id}><button type="button" onClick={() => onOpen(e.id)}><Badge tone={v.tone} /><span><b>{e.short_title || e.title}</b><small>{nameIn(agents, e.source_agent)}, {ago(e.created_at)}, {v.say.toLowerCase()}</small>{board === "needs" && e.asks && <small className={css.asks}>{sentence(e.asks)}</small>}</span></button></li>; })}</ul></section>);
+  return some.map(([name, list]) => <section key={name} data-list>{name && <h3>{name}</h3>}<ul className={css.list}>{list.map((e) => { const v = toneOf(e); return <li key={e.id}><button type="button" onClick={() => onOpen(e.id)}><Badge tone={v.tone} /><span><b>{e.short_title || e.title}</b><small>{nameIn(agents, e.source_agent)}, {ago(e.created_at)}, {v.say.toLowerCase()}{!!e.files_missing?.length && ", files missing"}</small>{board === "needs" && e.asks && <small className={css.asks}>{sentence(e.asks)}</small>}</span></button></li>; })}</ul></section>);
 }
 
 /** An entry as Merlin reads it: what matters first, then the words it came with. */

@@ -35,6 +35,7 @@
 .money { color: #ddd0b4; font-size: 0.86em; } .audit .money { flex-basis: 100%; } .money[data-stopped="true"] { color: #ffb9a8; }
 .formula { font-family: var(--font-hand), cursive; font-size: 1.32em; color: #ffd27a; } .sum { margin-bottom: 0.7em; } .sum p { margin-bottom: 0.1em; }
 .large { list-style: none; padding: 0 !important; } .large li { display: flex; align-items: center; justify-content: space-between; gap: 1em; padding: 0.25em 0; } .large span { min-width: 0; overflow-wrap: anywhere; } .large small { display: block; font-size: 0.8em; opacity: 0.8; } .large a { display: inline-flex; flex: none; align-items: center; text-decoration: none; }
+.lacks { margin-top: 0.6em; padding: 0.4em 0.8em 0.1em; border-left: 3px solid #ffab4d; background: #ffab4d1c; break-inside: avoid; }
 .files li { overflow-wrap: anywhere; font-size: 0.86em; }
 .chart { position: relative; height: calc(370 * var(--s)); margin-bottom: 0.3em; font-family: var(--font-hand), cursive; } .chart canvas { position: absolute; inset: 0; width: 100%; height: 100%; } .chart svg { position: absolute; left: 0; top: 0; opacity: 0; overflow: visible; }
 

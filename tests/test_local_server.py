@@ -45,6 +45,33 @@ def test_the_tool_names_both():
     assert "ENGINEERING" in fields["domain"]["description"] and "domain" in fields["division"]["description"]
 
 
+def test_an_entry_goes_out_without_the_files_that_aren_t_there(monkeypatch, tmp_path):
+    """It used to be refused. Now the hub hears what is missing, the app hears it back, and attach_files brings it later."""
+    here, gone, sent = tmp_path / "a.step", tmp_path / "b.blend", []
+    here.write_bytes(b"solid")
+
+    def urlopen(req, timeout):
+        sent.append((req.full_url, req.data if isinstance(req.data, bytes) else req.data.read()))
+        return io.BytesIO(json.dumps({"submission_id": "abc12345", "file_count": 1, "what_is_missing": "FILES MISSING: b.blend", "file_name": "a.step", "size_bytes": 5, "sha256": "x", "files_still_missing": ["b.blend"]}).encode())
+
+    def call(name, **args):
+        line = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": args}}
+        monkeypatch.setattr(server.sys, "stdin", Pipe(json.dumps(line) + "\n"))
+        monkeypatch.setattr(server.sys, "stdout", out := Pipe())
+        server.main()
+        return json.loads(out.getvalue())["result"]
+    monkeypatch.setenv("MERLIN_INGEST_SECRET", "made-up")
+    monkeypatch.setattr(server.urllib.request, "urlopen", urlopen)
+    said = call("submit_to_merlin", title="t", summary="s", file_paths=[str(here), str(gone)])
+    form = sent[0][1].decode()
+    assert "isError" not in said and "FILES MISSING: b.blend" in said["content"][0]["text"]
+    assert 'filename="a.step"' in form and 'filename="b.blend"' not in form and json.dumps([str(gone)]) in form
+    later = json.loads(call("attach_files", submission_id="abc12345", file_paths=[str(here), str(gone)])["content"][0]["text"])
+    assert sent[1][1] == b"solid" and "submission_id=abc12345" in sent[1][0]
+    assert [f["file_name"] for f in later["attached"]] == ["a.step"] and later["failed"][0]["path"] == str(gone) and later["files_still_missing"] == ["b.blend"]
+    assert call("attach_files", submission_id="abc12345")["isError"]
+
+
 @pytest.fixture
 def hub(monkeypatch, tmp_path):
     """A stand-in for the hub with one file. `sends` is what its download really answers with."""

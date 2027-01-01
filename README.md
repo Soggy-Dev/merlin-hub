@@ -288,14 +288,15 @@ Any file one of them sends can be opened by the others. The sign-in of the conne
 | `get_file` | one file, with its name, size and SHA-256. Text and images come in the answer; anything else as a link that works for 60 minutes (`MERLIN_DOWNLOAD_LINK_MINUTES`). ChatGPT also gets files up to 7 MB inside the answer. `as: "piece"` gives any file in pieces, for a chat that can't open links |
 | `attach_files` | ChatGPT only: hands over files from the chat. `submit_to_merlin` takes them too, as `attachments` |
 
-- Claude Code and Codex have the first three as well. There `get_file` saves to `Downloads/MERLIN/<entry>`, never replaces a file, and keeps nothing whose SHA-256 is wrong.
+- Claude Code and Codex have the first three as well. `get_file` there saves to `Downloads/MERLIN/<entry>`, never replaces a file, and keeps nothing whose SHA-256 is wrong.
+- **Files missing**: when an entry names a file that isn't attached, it is saved all the same. The sender is told at once what is missing and how to add it, and the entry shows "Files missing" in the hall until the files are there. A file that another entry or a ZIP holds isn't missing; of a ZIP only the list of names is read. Claude adds files with `request_upload`, ChatGPT with `attach_files`, Claude Code and Codex with an `attach_files` of their own that takes paths.
 - **In the hall**: drag files anywhere onto it. With an entry open they are added to it, otherwise they become a new one. Every file on an entry has a Download button.
 - Every type is taken and keeps its name. Nothing is ever run or shown as a page. A file that changed on the disk since it arrived is refused.
 - A link is signed, holds for one file and stops working when the entry is deleted or switched to export controlled. Who has the link can download the file until it runs out.
 - The hub fetches ChatGPT's files only from OpenAI's own storage.
 - After an update of the tools, refresh the connector in Claude and ChatGPT: they keep the old list until then.
 
-The code is `backend/stored.py`, `backend/chatgpt_files.py` and the file tools in `backend/mcp_tools.py`.
+The code is `backend/stored.py`, `backend/missing.py`, `backend/chatgpt_files.py` and the file tools in `backend/mcp_tools.py`.
 
 ### Large files
 

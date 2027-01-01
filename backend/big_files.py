@@ -27,7 +27,7 @@ MAX_BYTES = int(float(os.getenv("MERLIN_UPLOAD_MAX_GB") or 1) * GB)
 SILENCE = timedelta(minutes=float(os.getenv("MERLIN_UPLOAD_LINK_MINUTES") or 30))
 MAX_OPEN = 10  # links of one agent at the same time
 REMEMBER = timedelta(days=7)  # how long a closed link can still say why it is closed
-# What the agents are told. Any other type is kept too, as a plain file: nothing here is ever opened or run.
+# Examples for the agents, never a limit: every type is kept, as a plain file, and nothing here is ever opened or run.
 EXTS = (
     ".step", ".stp", ".stl", ".iges", ".igs", ".dxf", ".f3d", ".sldprt", ".sldasm", ".3mf", ".obj", ".fbx", ".glb", ".gltf", ".blend", ".zip", ".7z", ".pdf", ".docx", ".pptx",
     ".xlsx", ".csv", ".png", ".jpg", ".webp", ".svg", ".mp4", ".md", ".txt", ".json", ".py",

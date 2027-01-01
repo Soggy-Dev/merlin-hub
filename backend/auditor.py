@@ -826,18 +826,45 @@ async def _rate_new(record: Dict[str, Any], event_cb: EventCallback = None) -> N
         await settle_waiting(record, event_cb)
 
 
+_missed: Dict[str, int] = {}  # how often each entry could not be done; those come last, so that the same few never hold up the rest
+GIVE_UP_AFTER = 3  # failures in a row: then it isn't the entries, the local model is away
+
+
+async def _one_by_one(rows: List[Dict[str, Any]], work: Callable[[Dict[str, Any]], Awaitable[bool]], name: str) -> int:
+    """Does each entry by itself. One that fails is named in the log and tried again later; the next one is done all the same. Says how many were done."""
+    done = failed = 0
+    for record in sorted(rows, key=lambda r: _missed.get(r["id"], 0)):
+        try:
+            good = await work(record)
+        except Exception as exc:
+            print(f"[auditor] {record['id']}: {name} failed, the others go on: {type(exc).__name__}: {str(exc)[:300]}", flush=True)
+            good = False
+        if good:
+            done, failed = done + 1, 0
+            _missed.pop(record["id"], None)
+            continue
+        failed += 1
+        _missed[record["id"]] = _missed.get(record["id"], 0) + 1
+        if failed >= GIVE_UP_AFTER:
+            break
+    return done
+
+
+async def sort_later_once() -> None:
+    for name, rows, work in (("sorting", list_unsorted, sort_entry), ("rating", list_unrated, rate_entry)):
+        try:
+            waiting = rows()
+            done = await _one_by_one(waiting, work, name)
+            if waiting:
+                print(f"[auditor] {name}: {done} of {len(waiting)} waiting entries done", flush=True)
+        except Exception as exc:
+            print(f"[auditor] {name} stopped: {type(exc).__name__}: {exc}", flush=True)
+
+
 async def sort_later_loop():
     """Sorts and rates what Gemma has not seen: entries that came in while it was away, and those from before it did this work."""
     while LOCAL_SORT:
-        try:
-            for record in list_unsorted():
-                if not await sort_entry(record):
-                    break
-            for record in list_unrated():
-                if not await rate_entry(record):
-                    break
-        except Exception as exc:
-            print(f"[auditor] sorting stopped: {type(exc).__name__}: {exc}", flush=True)
+        await sort_later_once()
         await asyncio.sleep(SORT_AGAIN_SECONDS)
 
 

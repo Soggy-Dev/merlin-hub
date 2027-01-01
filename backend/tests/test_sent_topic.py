@@ -40,7 +40,8 @@ class SentTopic(unittest.TestCase):
             self.passed.append(kw["domain"])
             return "abc12345"
 
-        for patch in (mock.patch.object(main, "INGEST_SECRET", SECRET), mock.patch.object(main, "trigger_ingest", ingest), mock.patch.dict(agents.AGENTS, {"SENDER": SENDER}, clear=True)):
+        for patch in (mock.patch.object(main, "INGEST_SECRET", SECRET), mock.patch.object(main, "trigger_ingest", ingest), mock.patch.object(main, "_on_record", mock.AsyncMock(return_value=False)),  # nothing is stored here
+                      mock.patch.dict(agents.AGENTS, {"SENDER": SENDER}, clear=True)):
             patch.start()
             self.addCleanup(patch.stop)
         self.client = TestClient(main.app, base_url="http://localhost:8000")

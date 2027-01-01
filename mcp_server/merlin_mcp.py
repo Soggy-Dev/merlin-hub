@@ -4,7 +4,7 @@ M.E.R.L.I.N. Local MCP Server (Zero-Dependency Python Stdlib)
 Connects Claude Desktop, Claude Code, and Codex CLI directly to M.E.R.L.I.N..
 
 Exposes `submit_to_merlin`, so finished CFD ZIPs, reports, wing-section updates, and metrics push automatically to http://localhost:8000,
-`get_pending_replies` and `ack_reply` for what the owner answers, and `find_files`, `list_files` and `get_file` for what any of the
+`get_pending_replies` and `ack_reply` for what the owner answers, `attach_files` for files that an entry still lacks, and `find_files`, `list_files` and `get_file` for what any of the
 owner's AIs has stored: get_file saves the file on this computer, under its own name, and checks that it arrived unchanged.
 """
 import hashlib
@@ -13,6 +13,7 @@ import mimetypes
 import os
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 
@@ -50,10 +51,6 @@ def _secret() -> str:
 
 
 def _post_multipart(fields: dict, file_paths: list) -> dict:
-    missing = [p for p in file_paths or [] if not p or not os.path.isfile(p)]
-    if missing:  # sending the entry without them would store file_count 0 and look like success
-        raise FileNotFoundError(f"Nothing was submitted. Not found: {', '.join(map(str, missing))}")
-
     boundary = f"----MerlinMCP{uuid.uuid4().hex}"
     body = bytearray()
 
@@ -90,6 +87,44 @@ def _reply_tool(name: str, agent: str, args: dict) -> dict:
     req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json", "X-Merlin-Secret": _secret()}, method="POST")
     with urllib.request.urlopen(req, timeout=30) as resp:
         return json.loads(resp.read().decode("utf-8"))
+
+
+def _split(paths: list) -> tuple:
+    """Those that are there, and those that aren't."""
+    there = [p for p in paths if isinstance(p, str) and os.path.isfile(p)]
+    return there, [str(p) for p in paths if p not in there]
+
+
+def _attach(agent: str, args: dict) -> dict:
+    """Adds files to an entry that is already there, one request each, straight from the disk."""
+    there, gone = _split(args.get("file_paths") or [])
+    if not args.get("submission_id") or not there + gone:
+        raise RuntimeError("attach_files needs 'submission_id' and at least one path in 'file_paths'.")
+    done, failed, left = [], [{"path": p, "why": "There is no file at this path."} for p in gone], None
+    for path in there:
+        query = urllib.parse.urlencode({"name": os.path.basename(path), "submission_id": args["submission_id"], "agent": agent})
+        try:
+            with open(path, "rb") as f:
+                headers = {"X-Merlin-Secret": _secret(), "Content-Type": "application/octet-stream", "Content-Length": str(os.path.getsize(path))}
+                req = urllib.request.Request(f"{MERLIN_URL.split('/api/')[0]}/api/entry-files?{query}", data=f, headers=headers, method="POST")
+                with urllib.request.urlopen(req, timeout=600) as resp:
+                    got = json.loads(resp.read().decode("utf-8"))
+            left = got.get("files_still_missing")
+            done.append({k: got.get(k) for k in ("file_name", "size_bytes", "sha256")})
+        except urllib.error.HTTPError as exc:
+            failed.append({"path": path, "why": _why(exc)})
+        except OSError as exc:
+            failed.append({"path": path, "why": f"{type(exc).__name__}: {exc}"})
+    out = {"submission_id": args["submission_id"], "attached": done, "failed": failed}
+    return out if left is None else {**out, "files_still_missing": left}
+
+
+def _why(exc: urllib.error.HTTPError) -> str:
+    """What the hub says is wrong."""
+    try:
+        return str(json.loads(exc.read().decode("utf-8")).get("detail", ""))
+    except (ValueError, AttributeError):
+        return f"the hub answered {exc.code}"
 
 
 FOLDER = os.path.join(os.path.expanduser("~"), "Downloads", "MERLIN")
@@ -164,7 +199,7 @@ TOOLS = [
                 "file_paths": {
                     "type": "array",
                     "items": {"type": "string"},
-                    "description": "Absolute local paths to the raw scripts, ZIPs, CSVs, STEP files, reports or charts. Every path must exist.",
+                    "description": "Absolute local paths to everything the entry names: scripts, ZIPs, CSVs, STEP, STL and Blender files, reports, charts. Every file type works. If one isn't found, the entry is saved all the same and the answer says what is missing.",
                 },
                 "metrics": {
                     "type": "array",
@@ -187,6 +222,15 @@ TOOLS = [
             },
             "required": ["title", "summary"],
         },
+    },
+    {
+        "name": "attach_files",
+        "description": "Add files from this computer to an entry you submitted, e.g. those that submit_to_merlin said are missing. Every file type works, also .blend, .step, .stl and .zip, up to 1 GB each. They arrive whole and unchanged.",
+        "inputSchema": {"type": "object", "properties": {
+            "submission_id": {"type": "string", "description": "The ID that submit_to_merlin returned"},
+            "file_paths": {"type": "array", "items": {"type": "string"}, "minItems": 1, "description": "Absolute local paths"},
+        }, "required": ["submission_id", "file_paths"]},
+        "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
     },
     {
         "name": "find_files",
@@ -263,7 +307,7 @@ def main():
                 {
                     "protocolVersion": "2024-11-05",
                     "capabilities": {"tools": {}},
-                    "serverInfo": {"name": "merlin-mcp", "version": "1.1.0"},
+                    "serverInfo": {"name": "merlin-mcp", "version": "1.2.0"},
                     "instructions": f"M.E.R.L.I.N. is the user's own hub for the work of all their AIs. {LOOK_FIRST} Use find_files, then get_file.",
                 },
             )
@@ -274,8 +318,8 @@ def main():
         elif method == "tools/call":
             tool_name = params.get("name")
             args = params.get("arguments", {}) or {}
-            if tool_name in ("get_pending_replies", "ack_reply", "find_files", "list_files", "get_file"):
-                call = _file_tool if tool_name.endswith(("_file", "_files")) else _reply_tool
+            if tool_name in ("get_pending_replies", "ack_reply", "find_files", "list_files", "get_file", "attach_files"):
+                call = (lambda _, who, given: _attach(who, given)) if tool_name == "attach_files" else _file_tool if tool_name.endswith(("_file", "_files")) else _reply_tool
                 try:
                     _reply(msg_id, {"content": [{"type": "text", "text": json.dumps(call(tool_name, agent, args), ensure_ascii=False)}]})
                 except urllib.error.HTTPError as exc:
@@ -286,6 +330,7 @@ def main():
             if tool_name != "submit_to_merlin":
                 _reply(msg_id, error={"code": -32601, "message": f"Unknown tool: {tool_name}"})
                 continue
+            paths, gone = _split(args.get("file_paths") or [])
             try:
                 res = _post_multipart(
                     fields={
@@ -297,8 +342,9 @@ def main():
                         "metrics_json": json.dumps(args.get("metrics", [])),
                         "details_json": json.dumps({k: args[k] for k in DETAILS if args.get(k) is not None}),
                         "is_test": "true" if args.get("is_test") else "false",
+                        "never_came_json": json.dumps(gone),
                     },
-                    file_paths=args.get("file_paths", []),
+                    file_paths=paths,
                 )
                 _reply(
                     msg_id,
@@ -306,23 +352,20 @@ def main():
                         "content": [
                             {
                                 "type": "text",
-                                "text": f"Submitted to M.E.R.L.I.N. (ID: {res.get('submission_id')}) from {agent} with {res.get('file_count', 0)} file(s). It is stored; the Chief Auditor runs it unless it is a test entry or auto-audit is paused.",
+                                "text": f"Submitted to M.E.R.L.I.N. (ID: {res.get('submission_id')}) from {agent} with {res.get('file_count', 0)} file(s). It is stored; the Chief Auditor runs it unless it is a test entry or auto-audit is paused."
+                                + (f" {res['what_is_missing']}" if res.get("what_is_missing") else ""),
                             }
                         ]
                     },
                 )
             except urllib.error.HTTPError as exc:  # the hub says what is wrong with the entry
-                try:
-                    why = json.loads(exc.read().decode("utf-8")).get("detail", "")
-                except ValueError:
-                    why = ""
-                _reply(msg_id, {"isError": True, "content": [{"type": "text", "text": f"M.E.R.L.I.N. refused the entry ({exc.code}): {why}"}]})
+                _reply(msg_id, {"isError": True, "content": [{"type": "text", "text": f"M.E.R.L.I.N. refused the entry ({exc.code}): {_why(exc)}"}]})
             except Exception as exc:
                 _reply(
                     msg_id,
                     {
                         "isError": True,
-                        "content": [{"type": "text", "text": str(exc) if isinstance(exc, (FileNotFoundError, RuntimeError)) else f"Failed to reach M.E.R.L.I.N. at {MERLIN_URL}: {exc}"}],
+                        "content": [{"type": "text", "text": str(exc) if isinstance(exc, RuntimeError) else f"Failed to reach M.E.R.L.I.N. at {MERLIN_URL}: {exc}"}],
                     },
                 )
         elif msg_id is not None:

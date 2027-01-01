@@ -278,6 +278,58 @@ class StoredTests(unittest.TestCase):
         self.assertEqual(self.client.get("/download", headers={"X-Merlin-Secret": SECRET, "X-Merlin-Download": got["download"]}).content, b"one")
         self.assertEqual((call("get_file", file_id="x").status_code, call("rm").status_code, call("find_files", headers={}).status_code), (404, 404, 401))
 
+    def page(self, sub_id):
+        return self.client.get(f"/api/submissions/{sub_id}").json()["files_missing"]
+
+    def test_an_entry_without_its_files_is_saved_and_says_so_until_they_are_there(self):
+        text = self.mcp("CLAUDE", "submit_to_merlin", title="Hub", summary="Saved as Hub_v4.step and hub scene.blend.", files=[{"name": "hub.py", "content": "1"}])["content"][0]["text"]
+        sub_id = text.split("ID: ")[1][:8]
+        for part in ("FILES MISSING", "Hub_v4.step", "request_upload", sub_id, ".blend"):
+            self.assertIn(part, text)
+        self.assertEqual(self.page(sub_id), ["Hub_v4.step", "scene.blend"])
+        self.assertEqual(self.mcp("CHATGPT", "get_submission", submission_id=sub_id)["structuredContent"]["files_missing"], ["Hub_v4.step", "scene.blend"])
+        for name, left in (("hub_V4.STEP", ["scene.blend"]), ("hub scene.blend", [])):
+            data = name.encode()
+            link = self.mcp("CLAUDE", "request_upload", submission_id=sub_id, file_name=name, size_bytes=len(data), sha256=hashlib.sha256(data).hexdigest())["structuredContent"]["upload_url"]
+            done = self.client.put("/upload?offset=0", headers={"X-Merlin-Secret": SECRET, "X-Merlin-Upload": link.rsplit("/", 1)[1]}, content=data).json()
+            self.assertEqual((done["files_still_missing"], self.page(sub_id)), (left, left))
+        whole = self.mcp("CLAUDE", "submit_to_merlin", title="Notes", summary="All in notes.md", files=[{"name": "notes.md", "content": "x"}])["content"][0]["text"]
+        self.assertNotIn("MISSING", whole)
+
+    def test_a_file_of_another_entry_or_inside_a_zip_isn_t_missing(self):
+        import io
+        import zipfile
+
+        box = io.BytesIO()
+        with zipfile.ZipFile(box, "w") as z:
+            z.writestr("cad/inner.step", "x")
+        self.entry("e1", "Old", [("old wing.step", b"1")])
+        self.entry("e2", "New", summary="Compared with old_wing.step.")
+        self.entry("e3", "Kit", [("kit.zip", box.getvalue())], summary="inner.step and other.step are in kit.zip")
+        self.entry("e4", "Kit", [("kit.7z", b"?")], summary="inner2.step is in kit.7z")
+        self.entry("e5", "Push", who="GITHUB", summary="Modified: a_b.py")
+        self.assertEqual([self.page(f"e{i}") for i in range(1, 6)], [[], [], ["other.step"], [], []])
+
+    def test_what_did_not_arrive_is_kept_by_name(self):
+        def refuse(request):
+            return httpx.Response(403)
+
+        real = httpx.AsyncClient
+        with mock.patch.object(chatgpt_files.httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(refuse), **kw)):
+            text = self.mcp("CHATGPT", "submit_to_merlin", title="Wing", summary="Done.", attachments=[{"download_url": STORE, "file_id": "f", "file_name": "Wing v4.step"}])["content"][0]["text"]
+        self.assertIn("attach_files", text.split("FILES MISSING")[1])
+        self.assertEqual(self.page(text.split("ID: ")[1][:8]), ["Wing v4.step"])
+
+    def test_the_connector_on_this_computer_adds_files_later(self):
+        head = {"X-Merlin-Secret": SECRET}
+        new = self.client.post("/api/ingest", headers=head, data={"source_agent": "CLAUDE_CODE", "title": "Part", "summary": "Done.", "never_came_json": json.dumps(["C:\\cad\\part.stl"])}).json()
+        self.assertEqual(new["files_missing"], ["part.stl"])
+        self.assertIn("file_paths", new["what_is_missing"])
+        add = lambda who, headers=head: self.client.post("/api/entry-files", params={"name": "part.stl", "submission_id": new["submission_id"], "agent": who}, headers=headers, content=b"solid")  # noqa: E731, B006
+        self.assertEqual((add("CODEX").status_code, add("CLAUDE_CODE", {}).status_code), (404, 401))
+        done = add("CLAUDE_CODE")
+        self.assertEqual((done.status_code, done.json()["files_still_missing"], self.page(new["submission_id"])), (201, [], []))
+
     def test_a_stored_page_runs_nothing(self):
         self.entry("e1", "Files", [("a.svg", b"<svg><script>1</script></svg>")])
         pages = TestClient(Starlette(routes=[Mount("/uploads", main.KeptFiles(directory=self.root))]))

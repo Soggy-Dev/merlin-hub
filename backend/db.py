@@ -1,4 +1,5 @@
 import json
+import math
 import os
 import re
 import uuid
@@ -21,6 +22,30 @@ if not DATABASE_URL:
 engine = create_engine(DATABASE_URL, pool_pre_ping=True)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 Base = declarative_base()
+
+
+def finite(value: Any) -> Any:
+    """The same without NaN and Infinity, which are no JSON: an empty cell of a CSV becomes null. Postgres and browsers refuse a whole text over one of them."""
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, dict):
+        return {k: finite(v) for k, v in value.items()}
+    return [finite(v) for v in value] if isinstance(value, (list, tuple)) else value
+
+
+def _json(value: Any) -> str:
+    return json.dumps(finite(value), allow_nan=False)
+
+
+def _dicts(rows: Any) -> List[Dict[str, Any]]:
+    """Every row that can be read. One that can't is named in the log and left out, so it never takes the others with it."""
+    out = []
+    for r in rows:
+        try:
+            out.append(r.to_dict())
+        except Exception as exc:
+            print(f"[db] entry {r.id} can't be read and was left out: {type(exc).__name__}: {exc}", flush=True)
+    return out
 
 
 # Statuses that mean "no LLM audit has happened for this row" (so it is never used as trend context).
@@ -87,6 +112,7 @@ class SubmissionRow(Base):
     why = Column(Text, default="")  # the reason for the rating, in plain words
     on_board = Column(Boolean, nullable=False, default=False, server_default="false")  # moved from the orb to the Great Board
     doubts_json = Column(Text, default="[]")  # per discrepancy: what it rests on, and whether it could be intentional
+    never_came_json = Column(Text, default="[]")  # names of files that the sender wanted to send along and that didn't arrive, see missing.py
     deleted_at = Column(DateTime(timezone=True))  # in the trash since then; removed for good after TRASH_DAYS
 
     def words(self) -> str:
@@ -397,6 +423,7 @@ def init_db():
             ("auto_after", "TIMESTAMPTZ"),
             ("export_state", "VARCHAR(10) NOT NULL DEFAULT ''"),
             ("export_words", "TEXT DEFAULT ''"),
+            ("never_came_json", "TEXT DEFAULT '[]'"),
         ):
             conn.execute(text(f"ALTER TABLE submissions ADD COLUMN IF NOT EXISTS {column} {kind}"))
         conn.execute(text("ALTER TABLE submissions ADD COLUMN IF NOT EXISTS artifacts_json TEXT DEFAULT '[]'"))
@@ -425,21 +452,41 @@ def init_db():
         conn.execute(
             text("CREATE UNIQUE INDEX IF NOT EXISTS ux_handoffs_run ON handoffs (revision, run_id) WHERE revision IS NOT NULL")
         )
+        _mend_numbers(conn)
         _rename_older_topics(conn)
     read_export_topics()
+
+
+def _mend_numbers(conn) -> None:
+    """Takes NaN and Infinity out of what was stored before finite() did that on the way in. Nothing else in the text changes."""
+    for column in ("context_json", "metrics_json", "details_json", "plotly_chart_json"):
+        for sub_id, kept in conn.execute(text(f"SELECT id, {column} FROM submissions WHERE {column} ~ '(NaN|Infinity)'")).all():
+            try:
+                mended = _json(json.loads(kept))
+            except ValueError:
+                print(f"[db] entry {sub_id}: its {column} can't be read, so it stays as it is", flush=True)
+                continue
+            if mended != kept:
+                conn.execute(text(f"UPDATE submissions SET {column} = :kept WHERE id = :id"), {"kept": mended, "id": sub_id})
+                print(f"[db] entry {sub_id}: invalid numbers in its {column} are empty now", flush=True)
+
+
+def _context(kept: Optional[str]) -> Dict[str, Any]:
+    """What is kept beside an entry; empty when it can't be read."""
+    try:
+        found = json.loads(kept or "{}")
+    except ValueError:
+        return {}
+    return found if isinstance(found, dict) else {}
 
 
 def _rename_older_topics(conn) -> None:
     """Moves everything filed under a name that topics.json lists as older. The old name stays with the entry."""
     for old, new in topics.OLDER.items():
         names = {"old": old, "new": new}
-        conn.execute(
-            text(
-                "UPDATE submissions SET domain = :new, context_json = (COALESCE(NULLIF(context_json, ''), '{}')::jsonb "
-                "|| jsonb_build_object('division_by', 'older name', 'older_name', CAST(:old AS text)))::text WHERE domain = :old"
-            ),
-            names,
-        )
+        for sub_id, kept in conn.execute(text("SELECT id, context_json FROM submissions WHERE domain = :old"), {"old": old}).all():
+            context = {**_context(kept), "division_by": "older name", "older_name": old}  # one by one: what can't be read stops nothing
+            conn.execute(text("UPDATE submissions SET domain = :new, context_json = :context WHERE id = :id"), {"new": new, "context": _json(context), "id": sub_id})
         conn.execute(  # at most one hand-off per topic is active
             text("UPDATE handoffs SET is_active = FALSE WHERE division = :old AND is_active AND EXISTS (SELECT 1 FROM handoffs h WHERE h.division = :new AND h.is_active)"),
             names,
@@ -451,9 +498,11 @@ def list_unsorted(limit: int = 200) -> List[Dict[str, Any]]:
     """Entries whose topic nobody has really chosen yet, newest first. Tests and baselines stay where they are."""
     db = SessionLocal()
     try:
-        by = text("(COALESCE(NULLIF(context_json, ''), '{}')::jsonb ->> 'division_by') IN ('older name', 'keywords')")
-        q = db.query(SubmissionRow).filter(SubmissionRow.deleted_at.is_(None), SubmissionRow.is_test.is_(False), SubmissionRow.is_baseline.is_(False), by)
-        return [r.to_dict() for r in q.order_by(SubmissionRow.created_at.desc()).limit(limit).all()]
+        kept = SubmissionRow.context_json
+        q = db.query(SubmissionRow).filter(SubmissionRow.deleted_at.is_(None), SubmissionRow.is_test.is_(False), SubmissionRow.is_baseline.is_(False))
+        q = q.filter(kept.contains('"division_by": "older name"') | kept.contains('"division_by": "keywords"'))  # as text: Postgres would refuse the whole list over one bad entry
+        rows = [r for r in q.order_by(SubmissionRow.created_at.desc()).all() if _context(r.context_json).get("division_by") in ("older name", "keywords")]
+        return _dicts(rows[:limit])
     finally:
         db.close()
 
@@ -468,10 +517,22 @@ def set_topic(sub_id: str, topic: str, chosen_by: str) -> Optional[Dict[str, Any
         if row.is_baseline and row.domain != topic:
             row.is_baseline = not db.query(SubmissionRow).filter(SubmissionRow.domain == topic, SubmissionRow.is_baseline.is_(True)).first()
         row.domain = topic
-        row.context_json = json.dumps({**json.loads(row.context_json or "{}"), "division_by": chosen_by})
+        row.context_json = _json({**_context(row.context_json), "division_by": chosen_by})
         db.commit()
         db.refresh(row)
         return row.to_dict()
+    finally:
+        db.close()
+
+
+def note_never_came(sub_id: str, names: List[str]) -> None:
+    """Files that the sender wanted to send along and that didn't arrive. Once one is there, missing.py no longer names it."""
+    db = SessionLocal()
+    try:
+        row = db.query(SubmissionRow).filter(SubmissionRow.id == sub_id).with_for_update().first()
+        if row and names:
+            row.never_came_json = _json(list(dict.fromkeys([*json.loads(row.never_came_json or "[]"), *names]))[:50])
+            db.commit()
     finally:
         db.close()
 
@@ -482,7 +543,7 @@ def list_unrated(limit: int = 200) -> List[Dict[str, Any]]:
     try:
         q = db.query(SubmissionRow).filter(SubmissionRow.deleted_at.is_(None), SubmissionRow.archived.is_(False))
         q = q.filter((SubmissionRow.rated_by == "") | (SubmissionRow.short_title == ""))
-        return [r.to_dict() for r in q.order_by(SubmissionRow.created_at.desc()).limit(limit).all()]
+        return _dicts(q.order_by(SubmissionRow.created_at.desc()).limit(limit).all())
     finally:
         db.close()
 
@@ -493,7 +554,7 @@ def list_later(entry: Dict[str, Any], limit: int = 200) -> List[Dict[str, Any]]:
     try:
         q = db.query(SubmissionRow).filter(SubmissionRow.deleted_at.is_(None), SubmissionRow.is_test.is_(False), SubmissionRow.id != entry["id"])
         q = q.filter(SubmissionRow.created_at > datetime.fromisoformat(entry["created_at"]))
-        return [r.to_dict() for r in q.order_by(SubmissionRow.created_at.desc()).limit(limit).all()]
+        return _dicts(q.order_by(SubmissionRow.created_at.desc()).limit(limit).all())
     finally:
         db.close()
 
@@ -503,7 +564,7 @@ def list_waiting(limit: int = 40) -> List[Dict[str, Any]]:
     db = SessionLocal()
     try:
         q = db.query(SubmissionRow).filter(SubmissionRow.deleted_at.is_(None), SubmissionRow.archived.is_(False), SubmissionRow.rating == "needs_you", SubmissionRow.rated_by == "gemma")
-        return [r.to_dict() for r in q.order_by(SubmissionRow.created_at.desc()).limit(limit).all()]
+        return _dicts(q.order_by(SubmissionRow.created_at.desc()).limit(limit).all())
     finally:
         db.close()
 
@@ -555,7 +616,7 @@ def backfill_artifacts(scan) -> int:
                 continue
             found = scan(row.id)
             if found:
-                row.artifacts_json = json.dumps(found)
+                row.artifacts_json = _json(found)
                 count += 1
         db.commit()
         return count
@@ -580,7 +641,7 @@ def save_submission(data: Dict[str, Any]) -> Dict[str, Any]:
         if data.get("content_hash"):
             row.content_hash = data["content_hash"]
         if data.get("context") is not None:
-            row.context_json = json.dumps(data["context"])
+            row.context_json = _json(data["context"])
 
         row.source_agent = data.get("source_agent", "USER")
         row.domain = data.get("domain") or topics.DEFAULT
@@ -589,27 +650,27 @@ def save_submission(data: Dict[str, Any]) -> Dict[str, Any]:
         row.local_visual_notes = data.get("local_visual_notes", "")
         row.triage_warning = data.get("triage_warning", "")
         before, row.audit_status = row.audit_status, data.get("audit_status", "PENDING")
-        row.audit_model, row.audit_tries_json = data.get("audit_model", ""), json.dumps(data.get("audit_tries", []))
+        row.audit_model, row.audit_tries_json = data.get("audit_model", ""), _json(data.get("audit_tries", []))
         row.audit_route, row.audit_note = data.get("audit_route") or row.audit_route or "", data.get("audit_note", "")
         row.audit_ask_micros, row.audit_cost_micros = data.get("audit_ask_micros", 0), data.get("audit_cost_micros", 0)
         row.audit_ask_best = bool(data.get("audit_ask_best"))
-        row.unconfirmed_json = json.dumps(data.get("unconfirmed", []))
+        row.unconfirmed_json = _json(data.get("unconfirmed", []))
         if "auto_state" in data:  # only when it comes in: later audits don't touch it
             row.auto_state = data["auto_state"]
         row.executive_summary = data.get("executive_summary", "")
-        row.metrics_json = json.dumps(data.get("metrics", []))
-        row.discrepancies_json = json.dumps(data.get("discrepancies", []))
-        row.doubts_json = json.dumps(data.get("doubts", []))
-        row.trends_json = json.dumps(data.get("trends", []))
-        row.next_steps_json = json.dumps(data.get("next_steps", []))
+        row.metrics_json = _json(data.get("metrics", []))
+        row.discrepancies_json = _json(data.get("discrepancies", []))
+        row.doubts_json = _json(data.get("doubts", []))
+        row.trends_json = _json(data.get("trends", []))
+        row.next_steps_json = _json(data.get("next_steps", []))
         row.python_verification_output = data.get("python_verification_output", "")
-        row.plotly_chart_json = json.dumps(data.get("plotly_chart"))
-        row.images_json = json.dumps(data.get("images", []))
-        row.files_json = json.dumps(data.get("files", []))
+        row.plotly_chart_json = _json(data.get("plotly_chart"))
+        row.images_json = _json(data.get("images", []))
+        row.files_json = _json(data.get("files", []))
         if data.get("details"):  # these, too, are the sender's and outlive a re-audit
-            row.details_json = json.dumps(data["details"])
+            row.details_json = _json(data["details"])
         if data.get("artifacts"):  # a re-audit without them must never erase what was stored
-            row.artifacts_json = json.dumps(data["artifacts"])
+            row.artifacts_json = _json(data["artifacts"])
 
         if new and not row.is_test and (found := export_mentions(row.words())):  # nothing reads it before the owner has answered
             row.export_state, row.export_words = "held", ", ".join(found)
@@ -651,7 +712,7 @@ def list_submissions(
         if topics.resolve(domain):
             q = q.filter(SubmissionRow.domain == topics.resolve(domain))
         rows = q.order_by(SubmissionRow.created_at.desc()).limit(limit).all()
-        return [r.to_dict() for r in rows]
+        return _dicts(rows)
     finally:
         db.close()
 
@@ -893,7 +954,7 @@ def add_opinion(sub_id: str, opinion: Dict[str, Any]) -> None:
         row = db.query(SubmissionRow).filter(SubmissionRow.id == sub_id).with_for_update().first()
         if row:
             kept = [o for o in json.loads(row.opinions_json or "[]") if o["by"] != opinion["by"]]
-            row.opinions_json = json.dumps([{**opinion, "at": datetime.now(timezone.utc).isoformat()}, *kept])
+            row.opinions_json = _json([{**opinion, "at": datetime.now(timezone.utc).isoformat()}, *kept])
             db.commit()
 
 
@@ -914,7 +975,7 @@ def list_auto(now: datetime, limit: int = 5) -> List[Dict[str, Any]]:
             SubmissionRow.export_state != "held",
             (SubmissionRow.auto_state == "waiting") | ((SubmissionRow.auto_state == "retry") & (SubmissionRow.auto_after <= now)),
         )
-        return [r.to_dict() for r in q.order_by(SubmissionRow.created_at.asc()).limit(limit).all()]
+        return _dicts(q.order_by(SubmissionRow.created_at.asc()).limit(limit).all())
     finally:
         db.close()
 
@@ -932,7 +993,7 @@ def get_context(sub_id: str) -> Dict[str, Any]:
     db = SessionLocal()
     try:
         row = db.query(SubmissionRow).filter(SubmissionRow.id == sub_id).first()
-        return json.loads(row.context_json or "{}") if row else {}
+        return _context(row.context_json) if row else {}
     finally:
         db.close()
 
@@ -977,7 +1038,7 @@ def create_handoff(data: Dict[str, Any]) -> Dict[str, Any]:
             summary=data.get("summary", ""),
             commit_sha=data["commit_sha"],
             manifest_sha256=data["manifest_sha256"],
-            artifacts_json=json.dumps(data.get("artifacts", [])),
+            artifacts_json=_json(data.get("artifacts", [])),
             revision=data.get("revision"),
             run_id=data.get("run_id"),
             iteration_id=data.get("iteration_id"),
@@ -1030,7 +1091,7 @@ def list_handoffs(division: Optional[str] = None, limit: int = 100) -> List[Dict
         q = db.query(HandoffRow)
         if division:
             q = q.filter(HandoffRow.division == division)
-        return [r.to_dict() for r in q.order_by(HandoffRow.created_at.desc()).limit(limit).all()]
+        return _dicts(q.order_by(HandoffRow.created_at.desc()).limit(limit).all())
     finally:
         db.close()
 
@@ -1073,7 +1134,7 @@ def ack_handoff(handoff_id: str, agent: str, commit_sha: str, manifest_sha256: s
             "matches_handoff": commit_sha == row.commit_sha and manifest_sha256 == row.manifest_sha256,
         }
         acks.append(ack)
-        row.acks_json = json.dumps(acks)
+        row.acks_json = _json(acks)
         db.commit()
         return {**ack, "already_acknowledged": False}
     finally:
