@@ -1,6 +1,6 @@
 # M.E.R.L.I.N. hand-off
 
-Updated 2026-12-31. This file is public, like the whole repo. On the owner's computer, read `local/HANDOFF-private.md` next: private notes, open security findings and the history. How everything works is in `README.md`.
+Updated 2027-01-01. This file is public, like the whole repo. On the owner's computer, read `local/HANDOFF-private.md` next: private notes, open security findings and the history. How everything works is in `README.md`.
 
 - **Branch**: `phase0`, pushed, not merged, no pull request. `main` is older. Merge only when the owner asks.
 - **State**: everything below runs on the owner's computer since the restart of 2026-12-31, 21:34.
@@ -139,11 +139,22 @@ Any file one AI sends can be opened by the others. How it works is in `README.md
 - The answer to a submission says at once what is missing and how that agent adds it. The connector on this computer used to refuse an entry when a path didn't exist; now it saves it, says so, and has `attach_files`. Claude Code and Codex see that tool after their next start.
 - **`request_upload`** took every type since the morning, but the old list was still in what the apps had saved. The text now says so first. Claude has asked for the new list since, and ChatGPT uses `attachments`.
 
+### A locked file no longer stops the backup (2027-01-01)
+- **Cause**: `local/dev/out/restart_router.txt`, two lines of output. The running router had it open since its restart, because it takes over the output of the script that starts it. Nothing was left over, so nothing was closed. Don't send the output of `local/dev/restart.ps1` to a file.
+- **Now**: the backup reads files that other programs have open, also while they write (a log that grows comes along up to where it was). Each copy is compared with its source.
+- **Left out in `local/dev/out`**: only known logs of test runs (`.log`, no ending, `build.txt` and the like, `dbcopy/`). Recordings, measurements, pictures, STEP files and anything new there are kept. `left-out.txt` in the archive names what was left out.
+- **A file that can't be read at all** is tried five times, then skipped. The result in `last-run.txt` is then `PARTIAL`, never `OK`, with each missing file and the reason, and the archive is called `-partial` with a `SKIPPED.txt` inside. The warning comes up unless only output of test runs or logs are missing. The same goes for the database: the files are saved without it, with a warning.
+- **Partial backups never push out complete ones**: the three newest complete ones always stay. A large archive is named after what is really in it, so one with a file missing is never taken for the whole one.
+- A busy `backup.log` or `last-run.txt`, or a busy file in OneDrive while tidying up, doesn't stop it either.
+- **Packing writes straight to the disk.** Windows' own command kept the whole archive in memory, several GB for the large one. Now at most 162 MB.
+- **Test**: `test-backup.ps1`, beside the scripts, holds files open and looks at what comes back (about a minute, all right). Not during the daily backup.
+- **Proven**: run by the real scheduled task with M.E.R.L.I.N. and its router running and another real file held open on purpose: complete at 18:11 in 7.7 minutes, nothing skipped. Then restored separately from OneDrive: every file the same, the database in a server of its own.
+
 ### The daily backup works again (2026-12-31)
 The scripts are outside the repo, beside the backups. No backup had been finished since 2026-12-22, 22:10; that one was restored completely as a check.
 - **Cause**: on Dec 23 three Python test environments with 119,000 files came into `local/`. The backup took them along and ran past the task's limit of one hour. Windows then ended the hidden console but not the script, and the next progress bar failed with "No process is on the other end of the pipe" (0xE9). Reproduced by itself: with progress bars that error, without them none.
 - **Now**: no progress bars, nothing written to a screen. Python environments under `local/` are left out, and `python-environments.txt` in the backup lists their packages. The task may take 3 hours, and the script gives up by itself after 2.5 and says at which step. Each step is in `backup.log`, the result in `last-run.txt`. The popup for real failures is still there and comes after the private temporary folder is gone.
-- **It may run while M.E.R.L.I.N. works**: the database copy and its checksums come from one snapshot (before, an entry that came in meanwhile made the backup fail). A file deleted meanwhile is left out and named in the log, a busy one is tried five times, and more than 100 gone stop it.
+- **It may run while M.E.R.L.I.N. works**: the database copy and its checksums come from one snapshot (before, an entry that came in meanwhile made the backup fail). A file deleted meanwhile is left out and named in the log. More than 100 gone make the backup partial.
 - **Old large archives** are only removed when no kept daily file needs them (`which-large-archive.csv`). Before, the next good run would have removed one that older backups need.
 - **Proven**: run by the real scheduled task in 24.6 minutes, then restored separately from OneDrive into a temporary folder and a database of its own.
 - **Good to know**: Windows shows result 0 for the task even when the backup failed, because the hidden console doesn't pass the script's result on. Believe `last-run.txt`. Windows PowerShell can't start with no console at all, so it has one without a window.
